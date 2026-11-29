@@ -473,3 +473,53 @@ test('CLI read-only main iterates every registered synthetic ledger without savi
     assert.equal(fs.existsSync(path.join(home, 'ArchiveIN/automation/locks/imweb-member-groups.lock')), false);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('unrelated confirmed purchase with null flags does not stop expired group removal', () => {
+  const f = fixture();
+  const other = { orderNo: 101, memberCode: code, orderStatus: 'CLOSED',
+    sections: [{ orderSectionStatus: 'PURCHASE_CONFIRMATION', returnInfo: { isRefund: null, isExchange: null },
+      sectionItems: [{ productInfo: { groupPassCode: 'paid', groupPassDayCnt: 40 } }] }],
+    payments: [{ paymentStatus: 'PAYMENT_COMPLETE', isCancel: 'N', paymentCompleteTime: '2026-11-20T01:00:00Z' }] };
+  const run = args => args[0] === 'order' ? { data: { list: [other], currentPage: 1, totalCount: 1, totalPage: 1 } } : f.run(args);
+  const now = Date.parse(end);
+  assert.equal(reconcile(f.s, { now, run })[0].action, 'remove_group_only');
+  assert.equal(f.writes, 0);
+  reconcile(f.s, { now, run, apply: true, save: f.save });
+  assert.equal(f.writes, 1);
+  assert.deepEqual(f.live.group, ['paid', 'staff']);
+});
+
+test('same-video or unknown purchase ambiguity holds only that member, before dry-run or write', () => {
+  const second = 'm20261018abcdff';
+  for (const productInfo of [{ groupPassCode: GROUP, groupPassDayCnt: 40 }, { prodNo: 5 }]) {
+    const f = fixture();
+    f.s.manualImmediateGrants[second] = structuredClone(grant);
+    f.s.entitlements[second] = entitlementFromGrant(second, grant, Date.parse(start));
+    const first = { ...member, uid: 'held' };
+    let live = { ...member, memberCode: second, uid: 'later' };
+    let dryRuns = 0, writes = 0;
+    const order = { orderNo: 102, memberCode: code, orderStatus: 'CLOSED', sections: [
+      { orderSectionStatus: 'PURCHASE_CONFIRMATION', returnInfo: { isRefund: null }, sectionItems: [{ productInfo }] }] };
+    const run = args => {
+      if (args[0] === 'config') return f.run(args);
+      if (args[0] === 'order') return { data: { list: [order], currentPage: 1, totalCount: 1, totalPage: 1 } };
+      if (args[1] === 'list') return { data: { list: [first, live], hasNext: false } };
+      if (args[1] === 'get') return { data: structuredClone(args[2] === first.uid ? first : live) };
+      if (args[1] === 'groups') return { data: { list: [first, live].filter(m => m.group.includes(args[3])) } };
+      assert.equal(args[3], 'later');
+      if (args.includes('--dry-run')) { dryRuns++; return { confirmation_token: 'scoped' }; }
+      writes++;
+      live = { ...live, group: JSON.parse(args[args.indexOf('--data') + 1]).groupCodes };
+      return {};
+    };
+    const original = structuredClone(f.s.entitlements[code]);
+    const now = Date.parse(end);
+    assert.deepEqual(reconcile(f.s, { now, run }).map(row => row.action), ['purchase_review_required', 'remove_group_only']);
+    assert.equal(dryRuns, 0);
+    assert.deepEqual(reconcile(f.s, { now, run, apply: true, save: f.save }).map(row => row.action),
+      ['purchase_review_required', 'remove_group_only']);
+    assert.equal(dryRuns, 1); assert.equal(writes, 1);
+    assert.deepEqual(f.s.entitlements[code], original);
+    assert.deepEqual(live.group, ['paid', 'staff']);
+  }
+});

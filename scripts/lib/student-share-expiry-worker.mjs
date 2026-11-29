@@ -103,7 +103,14 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
     const after = expiryPlan(readLedgers(), now());
     if (after.status === 'blocked_unknown_result') throw Error('EXPIRY_RESULT_UNVERIFIED');
     const removed = results.flatMap(row => row.outcomes).filter(row => ['remove_group_only','reconcile_absent_unknown','already_absent'].includes(row.action)).length;
-    state = { ...state, ...after, lastRunAt: new Date(now()).toISOString(), removed,
+    const purchaseHolds = results.flatMap(row => row.outcomes)
+      .filter(row => row.action === 'purchase_review_required').length;
+    state = { ...state, ...after, lastRunAt: new Date(now()).toISOString(), removed, purchaseHolds };
+    if (purchaseHolds) {
+      if (purchaseHolds > after.due) throw Error('EXPIRY_PURCHASE_HOLD_MISMATCH');
+      throw Object.assign(Error('EXPIRY_PURCHASE_REVIEW_REQUIRED'), { code: 'EXPIRY_PURCHASE_REVIEW_REQUIRED' });
+    }
+    state = { ...state,
       nextReviewAt: after.due ? new Date(Math.min(now() + 24 * HOUR, Date.parse(after.nextExpiryAt) || Infinity)).toISOString() : null,
       lastErrorCode: null, lastErrorKey: null };
     delete state.notifiedKey; delete state.firstFailureAt;
@@ -112,7 +119,7 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
   } catch (error) {
     if (!apply || !state || error.message === 'INVALID_EXPIRY_CHECKPOINT') throw error;
     const busy = error.code === 'STUDIOMATE_BROWSER_BUSY';
-    const code = busy ? 'EXPIRY_SHARED_LOCK_BUSY' : error.code === 'EXPIRY_UNKNOWN_RESULT' ? error.code : 'EXPIRY_REVIEW_REQUIRED';
+    const code = busy ? 'EXPIRY_SHARED_LOCK_BUSY' : ['EXPIRY_UNKNOWN_RESULT', 'EXPIRY_PURCHASE_REVIEW_REQUIRED'].includes(error.code) ? error.code : 'EXPIRY_REVIEW_REQUIRED';
     const key = hash([code, state.fingerprint || null]);
     const current = new Date(now()).toISOString();
     state = { ...state, status: busy ? 'deferred_lock' : 'review_required', lastErrorCode: code,
