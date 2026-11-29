@@ -112,8 +112,9 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
     const plan = removalPlan(before, entry, now, source);
     outcomes.push({ memberCode: code, action: plan.action, expiresAt: entry.expiresAt });
     if (plan.action === 'review_unknown_result') throw Error('Prior removal result unresolved; do not repeat write');
-    if (!apply || ['terminal', 'not_due', 'staff_access_preserved'].includes(plan.action)) continue;
+    if (['terminal', 'not_due', 'staff_access_preserved'].includes(plan.action)) continue;
     if (plan.action === 'reconcile_absent_unknown') {
+      if (!apply) continue;
       const receipt = entry.revocation;
       if (!Array.isArray(receipt.beforeGroups) || !Array.isArray(receipt.afterGroups)
           || !isDeepStrictEqual(receipt.beforeGroups.filter(group => group !== GROUP), receipt.afterGroups)
@@ -126,19 +127,28 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
       entry.verifiedAt = new Date(now).toISOString(); save(state); continue;
     }
     if (plan.action === 'already_absent') {
+      if (!apply) continue;
       verifyGroupAbsence(code);
       entry.status = 'removed_externally';
       entry.verifiedAt = new Date(now).toISOString(); save(state); continue;
     }
+    const orders = staffPages(run, ['order', 'list', '--unit-code', IMWEB_REFERRAL_SCOPE.unitCode]);
+    try {
+      if (protectedPurchaseGroups(orders, code, now, { onlyGroup: GROUP }).includes(GROUP)) {
+        outcomes.at(-1).action = 'purchased_access_preserved'; continue;
+      }
+    } catch (error) {
+      // Isolate only member-local purchase ambiguity, before any write intent.
+      // Provider/pagination, scope and unexpected failures still stop the run.
+      if (error.code !== 'ERR_ASSERTION' || !/^Ambiguous (?!now\b)/.test(error.message)) throw error;
+      outcomes.at(-1).action = 'purchase_review_required'; continue;
+    }
+    if (!apply) continue;
     const args = ['member', 'update', 'groups', before.uid, '--data', JSON.stringify({
       unitCode: IMWEB_REFERRAL_SCOPE.unitCode, groupCodes: plan.afterGroups,
     })];
     const dry = run([...args, '--dry-run']);
     if (typeof dry.confirmation_token !== 'string' || !dry.confirmation_token) throw Error('Missing confirmation token');
-    const orders = staffPages(run, ['order', 'list', '--unit-code', IMWEB_REFERRAL_SCOPE.unitCode]);
-    if (protectedPurchaseGroups(orders, code, now).includes(GROUP)) {
-      outcomes.at(-1).action = 'purchased_access_preserved'; continue;
-    }
     const fresh = memberFor(code);
     verifyRemoval(before, fresh, plan.beforeGroups);
     entry.revocation = { status: 'intent', attemptedAt: new Date(now).toISOString(),

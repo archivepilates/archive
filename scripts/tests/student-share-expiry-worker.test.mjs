@@ -602,3 +602,23 @@ test('runExpiryWorker protected-expiry backoff never skips the next future expir
   assert.equal(f.releases, 3);
   assert.equal(f.held, false);
 });
+
+test('member-local purchase hold keeps verified progress and emits a distinct review once', async t => {
+  const f = fixture(t);
+  f.execute = () => {
+    const pending = f.rows[0];
+    f.rows = terminal(f.rows);
+    f.rows[0] = pending;
+    return results(['purchase_review_required', ...STUDENT_SHARE_SOURCES.slice(1).map(() => 'remove_group_only')]);
+  };
+  const output = await f.run();
+  assert.equal(output.errorCode, 'EXPIRY_PURCHASE_REVIEW_REQUIRED');
+  const state = f.readState();
+  assert.equal(state.removed, STUDENT_SHARE_SOURCES.length - 1);
+  assert.equal(state.purchaseHolds, 1);
+  assert.equal(state.due, 1);
+  assert.equal(state.fingerprint, expiryPlan(f.rows, f.clock).fingerprint);
+  assert.equal(f.notices.length, 1);
+  assert.equal((await f.run()).status, 'backoff');
+  assert.equal(f.notices.length, 1);
+});

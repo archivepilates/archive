@@ -123,10 +123,26 @@ function subscription(item) {
   return { code, days: count };
 }
 
+// A known different product is not evidence for the expiring group.
+// Unknown product mappings must not be silently discarded.
+function targetsPurchaseGroup(item, group) {
+  const product = item?.productInfo;
+  assert.ok(product && typeof product === 'object' && !Array.isArray(product),
+    'Ambiguous productInfo');
+  const code = product.groupPassCode;
+  const days = product.groupPassDayCnt;
+  if (code === group) return true;
+  if (nonempty(code)) return false;
+  assert.ok((code === null || code === '') && (days == null || days === 0 || days === '0' || days === ''),
+    'Ambiguous subscription groupPassCode');
+  return false;
+}
+
 // Callers must supply all order pages from the already-verified site/unit scope.
-export function protectedPurchaseGroups(orders, memberCode, now) {
+export function protectedPurchaseGroups(orders, memberCode, now, { onlyGroup } = {}) {
   assert.ok(Array.isArray(orders), 'orders must be a completely paginated array');
   assert.ok(nonempty(memberCode), 'Invalid memberCode');
+  assert.ok(onlyGroup === undefined || nonempty(onlyGroup), 'Invalid target purchase group');
   const nowTime = instant(now, 'now');
   const protectedCodes = new Set();
   for (const order of orders) {
@@ -134,14 +150,16 @@ export function protectedPurchaseGroups(orders, memberCode, now) {
     if (order.memberCode !== memberCode) continue;
     if (order.siteCode !== undefined) assert.equal(order.siteCode, SITE, 'Unexpected order siteCode');
     if (order.unitCode !== undefined) assert.equal(order.unitCode, UNIT, 'Unexpected order unitCode');
-    if (NON_GRANT_ORDERS.has(order.orderStatus) || canceled(order)) continue;
+    if (NON_GRANT_ORDERS.has(order.orderStatus) || (!onlyGroup && canceled(order))) continue;
     assert.ok(Array.isArray(order.sections), 'Ambiguous order sections');
     const subscriptions = [];
     for (const section of order.sections) {
-      assert.ok(section && typeof section === 'object', 'Invalid section');
-      if (NON_GRANT_SECTIONS.has(section.orderSectionStatus) || canceled(section)) continue;
+      assert.ok(section && typeof section === 'object' && !Array.isArray(section), 'Ambiguous section shape');
+      if (NON_GRANT_SECTIONS.has(section.orderSectionStatus) || (!onlyGroup && canceled(section))) continue;
       assert.ok(Array.isArray(section.sectionItems), 'Ambiguous sectionItems');
-      const relevant = section.sectionItems.map(subscription).filter(Boolean);
+      const items = onlyGroup ? section.sectionItems.filter(item => targetsPurchaseGroup(item, onlyGroup)) : section.sectionItems;
+      if (!items.length || (onlyGroup && (canceled(order) || canceled(section)))) continue;
+      const relevant = items.map(subscription).filter(Boolean);
       if (!relevant.length) continue;
       assert.ok(SUCCESS_SECTIONS.has(section.orderSectionStatus), 'Ambiguous subscription section state');
       subscriptions.push(...relevant);
