@@ -11,6 +11,7 @@ import { archiveAutomationRoot } from './lib/archive-automation-paths.mjs';
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const HOME = '/Users/archivepilates';
 export const PRIVATE_ROOT = HOME + '/archive-automation/operations/team-lesson-videos-261120';
+export const METHOD10_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-lesson-videos-261128-29';
 export const RELEASE_TARGETS = Object.freeze(Object.fromEntries(Object.entries({
   classroom: { site: 'archive-pilates-home', resource: '/assets/imweb-my-classroom-20260723a.js',
     source: 'official-home/assets/imweb-my-classroom-20260723a.js' },
@@ -60,7 +61,7 @@ export function oneFileManifest(files, resource, baseHash, newHash) {
 // This store never overwrites an existing intent on entry, nor follows nested symlinks.
 export function privateReleaseStore(target, io = fs, { privateRoot = PRIVATE_ROOT } = {}) {
   if (!Object.hasOwn(RELEASE_TARGETS, target)) throw Error('Unknown store target');
-  if (![PRIVATE_ROOT, HOME + '/archive-automation/operations/team-lesson-videos-261121'].includes(privateRoot)) {
+  if (![PRIVATE_ROOT, HOME + '/archive-automation/operations/team-lesson-videos-261121', METHOD10_PRIVATE_ROOT].includes(privateRoot)) {
     throw Error('Unknown Team release ledger');
   }
   const file = path.join(privateRoot, `${target}-release.json`);
@@ -144,7 +145,7 @@ export async function releaseTeamClassroom({ args = process.argv.slice(2), root 
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim(),
   fetchImpl = fetch, store: suppliedStore, lessonLabel = '261120',
 } = {}) {
-  if (!['261120', '261121'].includes(lessonLabel)) throw Error('Unknown Team lesson');
+  if (!['261120', '261121', '261128'].includes(lessonLabel)) throw Error('Unknown Team lesson');
   const { target, baseCommit, apply, expectedVersion } = releaseArguments(args);
   const selected = RELEASE_TARGETS[target], pattern = versionPattern(selected.site);
   const commit = git(['rev-parse', 'HEAD']);

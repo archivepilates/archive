@@ -44,9 +44,19 @@ export const TEAM261121_SHARE = Object.freeze({
   revocation: 'team261121_group_only', lane: 'student-share-team-261121', storage: 'automation_operations',
   lessonIds: Object.freeze(['98585018', '98585168']), lessonDate: '2026-11-21',
 });
+export const METHOD10_A261128_SHARE = Object.freeze({
+  policyId: 'method10-a261128-grant-40d-v1', groupCode: 'g202611293333afdf6360c',
+  revocation: 'method10_a261128_group_only', lane: 'student-share-method10-a-261128', storage: 'automation_operations',
+  lessonIds: Object.freeze(['98589860', '98589880']), lessonDate: '2026-11-28',
+});
+export const METHOD10_B261128_SHARE = Object.freeze({
+  policyId: 'method10-b261128-grant-40d-v1', groupCode: 'g2026112916a164bfbc8fe',
+  revocation: 'method10_b261128_group_only', lane: 'student-share-method10-b-261128', storage: 'automation_operations',
+  lessonIds: Object.freeze(['98589861', '98589879']), lessonDate: '2026-11-28',
+});
 export const STUDENT_SHARE_SOURCES = Object.freeze([
   E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE,
-  TEAM261120_SHARE, TEAM261121_SHARE,
+  TEAM261120_SHARE, TEAM261121_SHARE, METHOD10_A261128_SHARE, METHOD10_B261128_SHARE,
 ]);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = () => { throw Error('Student-share evidence missing or inconsistent; no staff group removal'); };

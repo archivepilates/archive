@@ -278,7 +278,7 @@ test('runExpiryWorker rejects unapproved policy or a source other than approved 
   }
 });
 
-test('runExpiryWorker due invokes exactly --apply, then validates a fresh six-source reread', async t => {
+test('runExpiryWorker due invokes exactly --apply, then validates a fresh full-source reread', async t => {
   const f = fixture(t);
   const original = copyLedgers(f.rows);
   f.execute = () => {

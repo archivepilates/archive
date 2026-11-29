@@ -13,7 +13,6 @@ import { LESSON_VIDEO_ELIGIBILITY_POLICY_ID, isRegisteredLessonAttendance } from
 import { acquireStudioMateBrowserLock } from './lib/studiomate-browser-lock.mjs';
 import { isLocalImwebWriteQuotaFailure } from './lib/imweb-read-failure.mjs';
 
-const source = TEAM261121_SHARE;
 const ROOT = '/Users/archivepilates/archive-automation/operations/team-lesson-videos-261121';
 const LEDGER = '/Users/archivepilates/archive-automation/operations/student-share-team-261121/state.json';
 const EXPECTED_PATH = '/private-lesson-team-261121';
@@ -22,14 +21,14 @@ const same = (a, b) => isDeepStrictEqual([...a].sort(), [...b].sort());
 const hash = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const phone = v => String(v ?? '').replace(/\D/g, '');
 
-function fingerprint(name, v) {
+function fingerprint(name, v, fingerprintScope) {
   if (!/^010\d{8}$/.test(v)) return null;
   let h = 2166136261;
-  for (const char of `team261121-roster|${name}|${v}`) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
+  for (const char of `${fingerprintScope}|${name}|${v}`) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
   return (h >>> 0).toString(16);
 }
 
-export function validateNativeRoster(proof, now) {
+export function validateNativeRoster(proof, now, source = TEAM261121_SHARE) {
   assert(proof?.source === 'StudioMate live lesson-detail DOM' && proof.date === source.lessonDate
     && proof.studio === '5330' && proof.sessions?.length === 2
     && same(proof.sessions.map(x => x.lessonId), source.lessonIds), 'Exact native sessions required');
@@ -50,9 +49,9 @@ export function validateNativeRoster(proof, now) {
   });
 }
 
-export function matchNativeAccount(target, members) {
+export function matchNativeAccount(target, members, fingerprintScope = 'team261121-roster') {
   const named = members.filter(m => m.name?.normalize('NFC').trim() === target.name);
-  const exact = named.filter(m => fingerprint(target.name, phone(m.callnum)) === target.check);
+  const exact = named.filter(m => fingerprint(target.name, phone(m.callnum), fingerprintScope) === target.check);
   if (exact.length !== 1) return { status: named.length ? 'hold_identity' : 'no_member' };
   const m = exact[0];
   if (members.filter(x => phone(x.callnum) === phone(m.callnum)).length !== 1) return { status: 'hold_identity' };
@@ -60,14 +59,14 @@ export function matchNativeAccount(target, members) {
   return { status: 'matched', member: m };
 }
 
-export async function main(apply) {
-  const release = await acquireStudioMateBrowserLock({ lockPath: MEMBER_GROUP_LOCK, owner: 'team-261121-video-access',
+export async function runPairedStudentShare({ apply, source, root, ledger, watchPath, fingerprintScope, expectedMatches }) {
+  const release = await acquireStudioMateBrowserLock({ lockPath: MEMBER_GROUP_LOCK, owner: source.lane + '-video-access',
     waitMs: 45000, staleMs: 600000 });
   try {
-    const proof = readPrivate(path.join(ROOT, 'registered-roster.json'));
-    const targets = validateNativeRoster(proof, Date.now());
-    const ready = apply ? readPrivate(path.join(ROOT, 'protected-delivery-ready.json')) : null;
-    const state = readPrivate(LEDGER);
+    const proof = readPrivate(path.join(root, 'registered-roster.json'));
+    const targets = validateNativeRoster(proof, Date.now(), source);
+    const ready = apply ? readPrivate(path.join(root, 'protected-delivery-ready.json')) : null;
+    const state = readPrivate(ledger);
     assert(state.siteCode === SITE && state.unitCode === UNIT && state.scope?.lessonDate === source.lessonDate
       && state.scope.groupCode === source.groupCode && same(state.scope.lessonIds, source.lessonIds), 'Ledger scope mismatch');
     const beforeEntitlements = validatedShareEntries(state, source, Date.now());
@@ -79,11 +78,11 @@ export async function main(apply) {
       if (!apply) return;
       assert(ready.protectedPagePlaybackVerified === true && ready.unauthenticatedDirectBlocked === true && ready.videos?.length === 2
         && same(ready.videos.map(v => v.lessonId), source.lessonIds)
-        && ready.videos.every(v => v.watchPath === EXPECTED_PATH && v.groupCode === source.groupCode), 'Unexpected delivery proof');
+        && ready.videos.every(v => v.watchPath === watchPath && v.groupCode === source.groupCode), 'Unexpected delivery proof');
       validateVideoReadiness(ready);
       const page = run(['site', 'menu', '--unit-code', UNIT]).data;
       const objects = v => Array.isArray(v) ? v.flatMap(objects) : v && typeof v === 'object' ? [v, ...Object.values(v).flatMap(objects)] : [];
-      const matching = objects(page).filter(x => x.url === EXPECTED_PATH.slice(1));
+      const matching = objects(page).filter(x => x.url === watchPath.slice(1));
       assert(matching.length === 1 && matching[0].accessPermission?.type === 'group'
         && same(matching[0].accessPermission.groupCodes, [source.groupCode, STAFF_GROUP]), 'Native group protection changed');
     };
@@ -95,14 +94,22 @@ export async function main(apply) {
     };
     checkDelivery();
     const matches = staffMembers(run);
+    const selections = targets.map(target => matchNativeAccount(target, matches, fingerprintScope));
+    if (expectedMatches !== undefined) {
+      assert.equal(selections.filter(row => row.status === 'matched').length, expectedMatches,
+        'Current exact match count differs from approved scope');
+      const matchedCodes = selections.filter(row => row.status === 'matched').map(row => row.member.memberCode).sort();
+      assert(isDeepStrictEqual(matchedCodes, [...proof.approvedMemberCodes].sort()),
+        'Current exact matches differ from approved native roster accounts');
+    }
     const results = [];
-    for (const target of targets) {
+    for (const [index, target] of targets.entries()) {
       const report = status => results.push({ name: target.name, status });
-      const selected = matchNativeAccount(target, matches);
+      const selected = selections[index];
       if (selected.status !== 'matched') { report(selected.status); continue; }
       const { uid, memberCode } = selected.member;
       const before = run(['member', 'get', uid, '--unit-code', UNIT]).data;
-      assert(matchNativeAccount(target, [before]).status === 'matched' && before.uid === uid && before.memberCode === memberCode);
+      assert(matchNativeAccount(target, [before], fingerprintScope).status === 'matched' && before.uid === uid && before.memberCode === memberCode);
       if (beforeEntitlements.has(memberCode)) {
         const entry = beforeEntitlements.get(memberCode);
         assert(entry.adopted && entry.status === 'active' && Date.parse(entry.expiresAt) > Date.now()
@@ -115,7 +122,7 @@ export async function main(apply) {
       const command = ['member', 'update', 'groups', uid, '--data', JSON.stringify({ unitCode: UNIT, groupCodes: afterGroups })];
       const dry = validateDryRun(run([...command, '--dry-run']), afterGroups);
       if (!apply) { report('planned_grant'); continue; }
-      validateNativeRoster(readPrivate(path.join(ROOT, 'registered-roster.json')), Date.now());
+      validateNativeRoster(readPrivate(path.join(root, 'registered-roster.json')), Date.now(), source);
       checkDelivery();
       assertMemberPreserved(before, run(['member', 'get', uid, '--unit-code', UNIT]).data, before.group);
       const receipt = { status: 'intent', intentAt: stamp(), memberCode, beforeGrade: before.grade,
@@ -127,7 +134,7 @@ export async function main(apply) {
         } };
       state.grantAttempts ??= {};
       state.grantAttempts[memberCode] = receipt;
-      savePrivate(LEDGER, state);
+      savePrivate(ledger, state);
       try {
         validateVideoReadiness(ready);
         run([...command, '--yes', '--confirm-token', dry.confirmation_token, ...(dry.safety?.bulk_confirmation_required_for_execute
@@ -141,16 +148,21 @@ export async function main(apply) {
         state.entitlements[memberCode] = { ...window, status: 'active', memberCode, groupCode: source.groupCode,
           policyId: source.policyId, grantEvidence: 'first_verified_transition' };
         delete state.grantAttempts[memberCode];
-        savePrivate(LEDGER, state);
+        savePrivate(ledger, state);
         report('group_verified');
       } catch (error) {
         receipt.status = isLocalImwebWriteQuotaFailure(error) ? 'blocked_before_dispatch' : 'result_unknown';
-        savePrivate(LEDGER, state);
+        savePrivate(ledger, state);
         throw Object.assign(new Error(receipt.status), { code: receipt.status });
       }
     }
     return results;
   } finally { await release(); }
+}
+
+export function main(apply) {
+  return runPairedStudentShare({ apply, source: TEAM261121_SHARE, root: ROOT, ledger: LEDGER,
+    watchPath: EXPECTED_PATH, fingerprintScope: 'team261121-roster' });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

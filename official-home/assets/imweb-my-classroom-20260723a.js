@@ -101,7 +101,9 @@
     {"code":"C261025","path":"/private-lesson-external-feedback2-c-261025","title":"10/25 외부 피드백2 C팀 · 수강생 공유","group":"PRIVATE LESSON EXTERNAL FEEDBACK2 C 261025 40D","private":true},
     {"code":"D261025","path":"/private-lesson-external-feedback2-d-261025","title":"10/25 외부 피드백2 D팀 · 수강생 공유","group":"PRIVATE LESSON EXTERNAL FEEDBACK2 D 261025 40D","private":true},
     {"code":"Team261120","path":"/private-lesson-team-261120","title":"11/20 Team 강사레슨 · 수강생 공유","group":"PRIVATE LESSON TEAM 261120 40D","private":true},
-    {"code":"Team261121","path":"/private-lesson-team-261121","title":"11/21 Team 강사레슨 · 수강생 공유","group":"PRIVATE LESSON TEAM 261121 40D","private":true}
+    {"code":"Team261121","path":"/private-lesson-team-261121","title":"11/21 Team 강사레슨 · 수강생 공유","group":"PRIVATE LESSON TEAM 261121 40D","private":true},
+    {"code":"Method10A261128","path":"/private-lesson-method10-a-261128","title":"11/28 #10 전신 통합 움직임 A팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 A 261128 40D","private":true},
+    {"code":"Method10B261128","path":"/private-lesson-method10-b-261128","title":"11/28 #10 전신 통합 움직임 B팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 B 261128 40D","private":true}
   ]);
   var M={
     "d43dd28704f02dbdf0ff891b31450e359240d62d":"all",

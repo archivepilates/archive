@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE, TEAM261120_SHARE, TEAM261121_SHARE, STUDENT_SHARE_DAYS, STUDENT_SHARE_WINDOW_MS, STUDENT_SHARE_SOURCES,
+  METHOD10_A261128_SHARE, METHOD10_B261128_SHARE,
   firstVerifiedShareWindow, shareInstant, validatedShareEntries, protectedStudentShareGroups,
 } from '../lib/imweb-student-share-policy.mjs';
 import { SITE, UNIT, STAFF_GRADE } from '../lib/imweb-staff-video-policy.mjs';
@@ -156,12 +157,17 @@ const sources = (state, selected = E261017_SHARE) => STUDENT_SHARE_SOURCES.map(s
 const entries = (state, now = NOW) => validatedShareEntries(state, E261017_SHARE, now);
 const protectedGroups = (state, now = NOW, code = MEMBER) => protectedStudentShareGroups(sources(state), code, now);
 
-test('registry preserves the five original forty-day policies and registers both Team cohorts separately', () => {
+test('registry preserves the legacy forty-day policies and registers both Method 10 teams separately', () => {
   const legacy = [E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE];
   assert.deepEqual(STUDENT_SHARE_SOURCES.slice(0, 5), legacy);
-  assert.deepEqual(STUDENT_SHARE_SOURCES, [...legacy, TEAM261120_SHARE, TEAM261121_SHARE]);
+  assert.deepEqual(STUDENT_SHARE_SOURCES, [...legacy, TEAM261120_SHARE, TEAM261121_SHARE,
+    METHOD10_A261128_SHARE, METHOD10_B261128_SHARE]);
   assert.deepEqual(TEAM261121_SHARE.lessonIds, ['98585018', '98585168']);
   assert.equal(TEAM261121_SHARE.lessonDate, '2026-11-21');
+  assert.deepEqual(METHOD10_A261128_SHARE.lessonIds, ['98589860', '98589880']);
+  assert.deepEqual(METHOD10_B261128_SHARE.lessonIds, ['98589861', '98589879']);
+  assert.equal(METHOD10_A261128_SHARE.lessonDate, '2026-11-28');
+  assert.equal(METHOD10_B261128_SHARE.lessonDate, '2026-11-28');
   assert.equal(E261017_SHARE.lane, 'student-share-e-261017');
   assert.equal(E261017_SHARE.policyId, 'e261017-grant-40d-v1');
   assert.equal(GROUP, 'g2026101715ef28611dff4');
@@ -181,6 +187,23 @@ test('registry preserves the five original forty-day policies and registers both
   assert.equal(validatedShareEntries(team.state, TEAM261120_SHARE, NOW).size, 0);
   assert.equal(STUDENT_SHARE_DAYS, 40);
   assert.equal(STUDENT_SHARE_WINDOW_MS, 40 * 86400000);
+});
+
+test('Method 10 team evidence cannot cross teams, and each first grant has its own clock', () => {
+  const a = METHOD10_A261128_SHARE, b = METHOD10_B261128_SHARE;
+  const aGrant = registeredReceipt(a), bGrant = registeredReceipt(b);
+  const bStart = STAFF_START_MS + 3600000;
+  bGrant.verifiedAt = new Date(bStart).toISOString();
+  assert.deepEqual(firstVerifiedShareWindow(aGrant, a.groupCode, bStart), { grantedAt: STAFF_START, expiresAt: STAFF_END });
+  assert.deepEqual(firstVerifiedShareWindow(bGrant, b.groupCode, bStart), {
+    grantedAt: bGrant.verifiedAt, expiresAt: new Date(bStart + STUDENT_SHARE_WINDOW_MS).toISOString(),
+  });
+  assert.throws(() => firstVerifiedShareWindow({
+    ...aGrant, afterGroups: bGrant.afterGroups,
+  }, b.groupCode, bStart));
+  assert.throws(() => firstVerifiedShareWindow({
+    ...bGrant, afterGroups: aGrant.afterGroups,
+  }, a.groupCode, bStart));
 });
 
 test('shareInstant accepts explicit offsets and real leap days without changing the instant', () => {
