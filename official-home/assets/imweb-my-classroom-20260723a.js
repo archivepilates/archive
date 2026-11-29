@@ -103,7 +103,9 @@
     {"code":"Team261120","path":"/private-lesson-team-261120","title":"11/20 Team 강사레슨 · 수강생 공유","group":"PRIVATE LESSON TEAM 261120 40D","private":true},
     {"code":"Team261121","path":"/private-lesson-team-261121","title":"11/21 Team 강사레슨 · 수강생 공유","group":"PRIVATE LESSON TEAM 261121 40D","private":true},
     {"code":"Method10A261128","path":"/private-lesson-method10-a-261128","title":"11/28 #10 전신 통합 움직임 A팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 A 261128 40D","private":true},
-    {"code":"Method10B261128","path":"/private-lesson-method10-b-261128","title":"11/28 #10 전신 통합 움직임 B팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 B 261128 40D","private":true}
+    {"code":"Method10B261128","path":"/private-lesson-method10-b-261128","title":"11/28 #10 전신 통합 움직임 B팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 B 261128 40D","private":true},
+    {"code":"Method10C261129","path":"/private-lesson-method10-c-261129","title":"11/29 #10 전신 통합 움직임 C팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 C 261129 40D","private":true},
+    {"code":"Method10D261129","path":"/private-lesson-method10-d-261129","title":"11/29 #10 전신 통합 움직임 D팀 · 수강생 공유","group":"PRIVATE LESSON METHOD10 D 261129 40D","private":true}
   ]);
   var M={
     "d43dd28704f02dbdf0ff891b31450e359240d62d":"all",

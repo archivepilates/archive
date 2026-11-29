@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE, TEAM261120_SHARE, TEAM261121_SHARE, STUDENT_SHARE_DAYS, STUDENT_SHARE_WINDOW_MS, STUDENT_SHARE_SOURCES,
-  METHOD10_A261128_SHARE, METHOD10_B261128_SHARE,
+  METHOD10_A261128_SHARE, METHOD10_B261128_SHARE, METHOD10_C261129_SHARE, METHOD10_D261129_SHARE,
   firstVerifiedShareWindow, shareInstant, validatedShareEntries, protectedStudentShareGroups,
 } from '../lib/imweb-student-share-policy.mjs';
 import { SITE, UNIT, STAFF_GRADE } from '../lib/imweb-staff-video-policy.mjs';
@@ -161,13 +161,17 @@ test('registry preserves the legacy forty-day policies and registers both Method
   const legacy = [E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE];
   assert.deepEqual(STUDENT_SHARE_SOURCES.slice(0, 5), legacy);
   assert.deepEqual(STUDENT_SHARE_SOURCES, [...legacy, TEAM261120_SHARE, TEAM261121_SHARE,
-    METHOD10_A261128_SHARE, METHOD10_B261128_SHARE]);
+    METHOD10_A261128_SHARE, METHOD10_B261128_SHARE, METHOD10_C261129_SHARE, METHOD10_D261129_SHARE]);
   assert.deepEqual(TEAM261121_SHARE.lessonIds, ['98585018', '98585168']);
   assert.equal(TEAM261121_SHARE.lessonDate, '2026-11-21');
   assert.deepEqual(METHOD10_A261128_SHARE.lessonIds, ['98589860', '98589880']);
   assert.deepEqual(METHOD10_B261128_SHARE.lessonIds, ['98589861', '98589879']);
   assert.equal(METHOD10_A261128_SHARE.lessonDate, '2026-11-28');
   assert.equal(METHOD10_B261128_SHARE.lessonDate, '2026-11-28');
+  assert.deepEqual(METHOD10_C261129_SHARE.lessonIds, ['98589862', '98589882']);
+  assert.deepEqual(METHOD10_D261129_SHARE.lessonIds, ['98589863', '98589881']);
+  assert.equal(METHOD10_C261129_SHARE.lessonDate, '2026-11-29');
+  assert.equal(METHOD10_D261129_SHARE.lessonDate, '2026-11-29');
   assert.equal(E261017_SHARE.lane, 'student-share-e-261017');
   assert.equal(E261017_SHARE.policyId, 'e261017-grant-40d-v1');
   assert.equal(GROUP, 'g2026101715ef28611dff4');
