@@ -16,6 +16,39 @@ const amount=n=>n.toLocaleString('ko-KR')+'원';
 const passLine=pass=>pass.name+' · '+(pass.perPerson?'1인 ':'')+amount(pass.price)+' · '+pass.duration;
 const minuteValue=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3,5));
 
+const products=/기간권|횟수권/u;
+const contrast=/비교|차이|다르|달라|다른|둘.{0,4}중/u;
+const explanation=/설명|알려|뭔지|뭐(?:야|예요|에요)|어떤\s*(?:상품|수강권|회원권)|어떻게\s*(?:쓰|이용)/u;
+const operations=/홀딩|연장|정지|쉬고|멈추|환불|만료|유효기간\s*(?:끝|지나)|남은\s*횟수|예약|취소|결제/u;
+const money=/가격|수강료|비용|얼마(?!나)|프로모션|특가/u;
+const shortOption=/^(?:(?:그럼|그러면)\s*)?(기간권|횟수권)\s*(?:은|는|도|요|이요|은요|는요|이에요)?[.?!~\s]*$/u;
+const irregular=/불규칙|들쑥날쑥|매주.{0,12}(?:달라|바뀌)|주마다.{0,12}(?:달라|바뀌)|교대\s*근무/u;
+export function publicPassExplanation(q,previous,plan){
+  const explicit=products.test(q), short=shortOption.exec(q), active=previous.passProducts===true;
+  const variable=irregular.test(q);
+  if(operations.test(q)||money.test(q))return null;
+  // A ticket type in a holding flow answers the existing policy question; it
+  // is not a request for a new subscription unless they ask for a comparison.
+  if(previous.context==='hold'&&!contrast.test(q))return null;
+  if(!(explicit&&(contrast.test(q)||explanation.test(q)||active&&short)
+    ||variable&&recommend.test(q)
+    ||active&&(contrast.test(q)||variable||readFrequency(q))))return null;
+  const period=q.includes('기간권'), count=q.includes('횟수권');
+  const comparison=period===count||contrast.test(q);
+  const fixed='기간권은 정해진 주당 횟수에 맞춰 꾸준히 다니는 이용권이에요.';
+  const flexible='횟수권은 정해진 유효기간 안에 구매한 횟수를 나눠 쓰는 이용권이에요.';
+  const options=[...(comparison||period?[fixed]:[]),...(comparison||count?[flexible]:[])];
+  if(comparison)options.push(variable
+    ?'매주 가능한 날이 달라진다면 횟수권부터 보시는 게 좋아요. 실제로 갈 수 있는 수업과 남은 자리는 별도로 확인해 주세요.'
+    :plan.frequency===2
+    ?'주 2회를 매주 꾸준히 지킬 수 있으면 기간권, 야근 등으로 주마다 일정이 달라지면 횟수권부터 비교해 보세요.'
+    :'매주 비슷한 횟수로 다니면 기간권, 주마다 일정이 달라지면 횟수권이 더 편할 수 있어요.');
+  if(!comparison)options.push(period
+    ?'예를 들어 주 2회 기간권은 매주 두 번 정도 꾸준히 다니려는 분이 볼 만해요.'
+    :'예를 들어 이번 주 한 번, 다음 주 두 번처럼 방문 횟수를 다르게 잡고 싶을 때 볼 만해요.');
+  return {text:options.join('\n\n'),topic:'pricing',officialOnly:true,localProduct:true};
+}
+
 function readFrequency(q){
   if(/^(?:주\s*)?두세\s*(?:회|번)(?:이요|요|정도)?[.?!\s]*$/u.test(q))return [2,3];
   const match=q.match(frequencyPattern);
