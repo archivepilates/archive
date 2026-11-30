@@ -246,6 +246,12 @@ test('fixed booking definition leads with monthly setup and continuation, not ju
   assert.match(end.text,/마지막 영업일까지 데스크/);assert.equal(end.localPolicy,true);
   assert.equal(conversationTurn(q,{}, {now:nov}).text,base);
  }
+ for(const q of ['고정예약 다음 달부터 안 갈 거예요','고정예약 다음 달부터 못 다닐 것 같아요']){
+  const ending=conversationTurn(q,{}, {rules,now:nov});
+  assert.match(ending.text,/마지막 영업일까지 데스크/u);
+  assert.equal(ending.localPolicy,true);
+  assert.doesNotMatch(ending.text,/한 달치 수업을 미리 예약/u);
+ }
 });
 
 
