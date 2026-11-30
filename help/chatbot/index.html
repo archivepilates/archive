@@ -11,7 +11,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <title>상담 도우미 · ARCHIVE PILATES</title>
 <link rel="stylesheet" href="/chatbot/chatbot.css">
-<script src="/chatbot/app.js?v=20261130-7" type="module"></script>
+<script src="/chatbot/app.js?v=20261130-8" type="module"></script>
 <script src="/chatbot/recommendation-ui.js" type="module"></script>
 </head>
 <body>
@@ -59,14 +59,14 @@
         <label class="sr-only" for="query">궁금한 내용</label>
         <div class="input-row">
           <input id="query" maxlength="160" required autocomplete="off" enterkeyhint="send" aria-describedby="chat-privacy-note" placeholder="궁금한 내용">
-          <button id="chat-send" type="submit" class="icon-button send" aria-label="보내기" title="보내기">
+          <button id="chat-send" type="submit" class="icon-button send" aria-label="GPT로 보내기" title="GPT로 보내기">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.7 3.7 22 12 3.7 20.3 6 12l-2.3-8.3ZM6 12h16"/></svg>
-            <span id="chat-gpt-label" hidden>GPT</span>
+            <span id="chat-gpt-label">GPT</span>
           </button>
-          <button id="chat-basic-send" type="submit" class="basic-send" hidden>기본 안내</button>
+          <button id="chat-basic-send" type="submit" class="basic-send">기본 안내</button>
         </div>
       </form>
-      <p class="privacy-note" id="chat-privacy-note"><span id="chat-gpt-notice" hidden>GPT 전송 시 질문과 최근 대화 2차례가 OpenAI에 전달돼요. </span>개인정보·건강정보는 입력하지 마세요. <a href="/privacy.html">개인정보 안내</a></p>
+      <p class="privacy-note" id="chat-privacy-note"><span id="chat-gpt-notice">GPT 전송 시 질문과 최근 대화 2차례가 OpenAI에 전달돼요. </span>개인정보·건강정보는 입력하지 마세요. <a href="/privacy.html">개인정보 안내</a></p>
     </div>
   </section>
 

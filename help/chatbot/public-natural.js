@@ -25,13 +25,23 @@ export function validatedDialogue(value){
     ||(value.day!==null&&!dialogueDays.includes(value.day))||(value.time!==null&&!dialogueTimes.includes(value.time)))return null;
   return {topic:value.topic,frequency:value.frequency,day:value.day,time:value.time,next:value.next};
 }
+export function recoveryDialogue(state){
+  if(!['plan','pricing'].includes(state?.topic))return null;
+  const p=state.plan??{};
+  const frequency=Number.isInteger(p.frequency)&&p.frequency>=1&&p.frequency<=7?p.frequency:null;
+  const day=dialogueDays.includes(p.day)?p.day:null;
+  const time=dialogueTimes.includes(p.time)?p.time:null;
+  const next=state.guidedNext==='frequency'?'frequency':
+    state.passProducts?'passType':state.topic==='plan'&&frequency?(!day&&!p.band?'day':!time?'time':'none'):'none';
+  return validatedDialogue({topic:state.topic,frequency,day,time,next});
+}
 export async function supportsNaturalChat(fetcher=fetch){
   try{
     const response=await fetcher(endpoint+'?capabilities=natural&version=4',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(2000)});
-    if(!response.ok)return 0;
+    if(!response.ok)return null;
     const value=await response.json();
-    return value.natural===true?(value.version===4?4:3):0;
-  }catch{return 0;}
+    return value.natural===true?(value.version===4?4:3):value.natural===false?0:null;
+  }catch{return null;}
 }
 function publicText(text){
   return Boolean(text)&&!privateInput(text)&&!healthInput.test(text)&&!privateTopic.test(text)&&!identityHint.test(text)
@@ -73,12 +83,14 @@ function dialogueState(state,dialogue){
   const topic=dialogue.topic==='general'?'':dialogue.topic;
   if(topic==='schedule')return {...state,topic};
   const plan=topic==='plan'?{
-    ...(state.plan?.days?{days:state.plan.days}:{}),
-    ...(dialogue.frequency?{frequency:dialogue.frequency}:{}),...(dialogue.day?{day:dialogue.day}:{}),
+    ...state.plan,
+    ...(dialogue.frequency?{frequency:dialogue.frequency}:{}),...(dialogue.day&&!state.plan?.band?{day:dialogue.day}:{}),
     ...(dialogue.time?{time:dialogue.time}:{})
-  }:topic===state.topic?state.plan:{};
+  }:topic===state.topic||topic==='pricing'?state.plan:{};
   return {topic,plan,context:topic==='holding'?'hold':topic===state.topic?state.context:'',
     ...(topic==='holding'&&state.holdingType?{holdingType:state.holdingType}:{}),
+    ...(topic==='pricing'&&state.priceUnavailable?{priceUnavailable:true}:{}),
+    ...(topic==='pricing'&&state.pricingScope?{pricingScope:state.pricingScope}:{}),
     ...(topic==='pricing'&&state.topic==='pricing'&&state.passConsultation?{passConsultation:state.passConsultation}:{}),
     ...(dialogue.next==='frequency'&&['plan','pricing'].includes(topic)?{guidedNext:'frequency'}:{})};
 }

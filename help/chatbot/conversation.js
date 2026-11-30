@@ -14,6 +14,7 @@ const monthly=/한\s*달|4\s*주|월\s*몇\s*(?:회|번)/u;
 const hold=/홀딩|일시\s*(?:정지|중지)|(?:수강권|회원권).{0,26}(?:멈추|멈출|멈춰|쉬|정지)|(?:여행|출장|휴가).{0,34}(?:멈추|멈출|멈춰|쉬|정지|얼려)/u;
 const scheduleAsk=/시간표|스케줄|수업\s*일정|수업\s*목록|오늘\s*수업|빈\s*자리|실시간\s*좌석|몇\s*시.{0,7}수업|자리\s*(?:남|있)/u;
 const rateAsk=/수강료|가격|비용|얼마(?!나)|프로모션|특가|블랙프라이데이|11\s*월.{0,10}수강권/u;
+const bareRates=/^(?:수강료|가격|이용료|그룹\s*수강료)\s*[.?!~]*$/u;
 const otherMember=/(?:친구|가족|배우자|타인|다른\s*회원).{0,14}(?:수강권|잔여|출석|이력)/u;
 const personal=/(?:내|제|저의)\s*(?:수강권|시간표|예약|출석)|잔여\s*횟수|몇\s*(?:회|번)\s*남|수강\s*이력|출석\s*기록|패스키|회원\s*인증|(?:기간권|횟수권).{0,16}(?:만료일|만료\s*날짜).{0,14}(?:확인|어디|조회)/u;
 const booking=/예약|취소|고정|(?:자유\s*예약)|(?:해지|종료)/u;
@@ -28,7 +29,13 @@ const prospectOpening=/(?:필라테스|수업).{0,22}(?:들어\s*보|시작해\s
 const trialRequest=/체험.{0,12}(?:가능|되|돼|있|해\s*볼|할\s*수)|(?:체험\s*수업|체험\s*레슨).{0,8}(?:문의|신청|추천)/u;
 const directionsRequest=/어디로\s*(?:가|오)면|오시는\s*길|(?:센터|명지점|매장).{0,12}(?:어디|위치)|주소.{0,8}(?:알려|어디|뭐)/u;
 const twoWeeks=/^(?:(?:그럼|그러면)\s*)?(?:2|두)\s*주\s*(?:정도)?\s*(?:도)?\s*(?:되나요|돼요|될까요|가능해요|가능할까요)\s*[?.!]*$/u;
-const greeting=/^(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!?~.\s\p{Extended_Pictographic}]*$/iu;
+const greeting=/^(?:(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!\s]*){1,3}[!?~.\s\p{Extended_Pictographic}]*$/iu;
+const dayBand=/^(?:그럼\s*)?(평일|주말)(?:[에는은만]|\s)*(?:(오전|아침|오후|저녁|퇴근\s*후)\s*)?(?:이요|요|이에요|에요)?[.!?~\s]*$/u;
+const askCheap=/가장\s*(?:저렴|싼)|제일\s*(?:저렴|싼)|최저가|저렴한\s*(?:거|것|걸|수강권)/u;
+const askValue=/합리적|가성비|어느\s*쪽.*낫|뭐가\s*(?:낫|좋)/u;
+const asksUnit=/회\s*당|한\s*번\s*당|한\s*회\s*당/u;
+const otherPricing=/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u;
+const weightGoal=/^(?:목표는\s*)?(?:다이어트|체중\s*관리|감량)(?:이요|요|예요|하려고요|가\s*목표예요)?[.!?~\s]*$/u;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
 const parking=/주차(?:장)?|출차|차량\s*등록/u;
 const bookingOpen=/(?:예약|일정).{0,16}(?:언제\s*(?:열|오픈|시작|부터)|열리|오픈|개시)/u;
@@ -43,30 +50,37 @@ const routineChoice={
   studio:/센터(?:에서|에|요|이요)|센터\s*수업|수업만|수업을\s*매일/u
 };
 const amount=n=>n.toLocaleString('ko-KR')+'원';
+const priceLine=r=>r.name+' · '+amount(r.price)+' · '+r.duration;
 const teamProfiles={김기효:'kihyo',배민진:'minjin',정은영:'eunyoung',이초림:'chorim',정유리:'yuri'};
 
 function rule(rules,id){return rules?.rules?.find(row=>row.id===id)?.text??'';}
 function planText(p,question){
   const first=p.beginner?'처음이시면 기본 동작을 설명하는 입문 수업부터 알아보는 게 좋아요.':'꾸준히 다닐 수 있는 시간대를 먼저 기준으로 잡으면 좋아요.';
-  const day=p.days?.length?p.days.map(d=>d+'요일').join('·'):p.day?p.day+'요일':'', time=p.time??'', freq=p.frequency;
+  const day=p.days?.length?p.days.map(d=>d+'요일').join('·'):p.day?p.day+'요일':p.band??'', time=p.time??'', freq=p.frequency;
   const where=[day,time].filter(Boolean).join(' ');
   if(p.onlyDay&&day&&freq)return {text:where+'만 가능하면 한 번씩 다니는 기준으로 주 1회, 4주에 4회예요. 실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.',appGuide};
   if(monthly.test(question)&&freq)return {text:'주 '+freq+'회라면 4주에 '+freq*4+'회예요. 달력상 한 달 횟수는 시작일과 요일에 따라 달라질 수 있어요.'};
   const questionText=!freq?'일주일에 몇 번 정도 오실 수 있으세요?':!day?'어느 요일이 가장 편하세요?':!time?'오전, 오후, 저녁 중 어느 시간대가 편하세요?':'실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.';
   const conditions=[where,freq?'주 '+freq+'회':''].filter(Boolean).join(' · ');
-  return {text:[first,conditions?conditions+' 기준으로 비교해 볼 수 있어요.':'',questionText].filter(Boolean).join(' '),...(day&&freq&&time?{appGuide}:{}),...(!freq?{guidanceStep:'frequency',choices:['주 1회','주 2회','주 3회']}:day&&!time?{choices:['오전','오후','저녁']}:{})};
+  return {text:[first,conditions?conditions+' 기준으로 비교해 볼 수 있어요.':'',questionText].filter(Boolean).join(' '),...(day&&freq&&time?{appGuide}:{}),...(!freq?{guidanceStep:'frequency',choices:['주 1회','주 2회','주 3회']}:day&&!time?{choices:['오전','오후','저녁']}:!day?{choices:['평일','주말']}:{})};
 }
 function nextPlan(previous,q,askedFrequency){
   const p={...previous};
   const match=planFrequency(q,askedFrequency);
   const day=q.match(/([월화수목금토일])요일/u)?.[1];
   const multiDay=q.match(pairOfDays);
+  const band=q.match(dayBand)?.[1];
   if(match)p.frequency=match;
   if(multiDay&&multiDay[1]!==multiDay[2]){
+    delete p.band;
     p.day=multiDay[1];p.days=multiDay.slice(1);p.onlyDay=false;
   }else if(day){
+    delete p.band;
     delete p.days;
     p.day=day;p.onlyDay=/밖에|요일\s*만/u.test(q);
+  }else if(band){
+    delete p.day;delete p.days;
+    p.band=band;p.onlyDay=false;
   }
   const time=q.match(/오전|아침|오후|저녁|퇴근/u)?.[0];
   if(time)p.time=timing[time];
@@ -89,7 +103,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   });
   const kst=calendar.format(now);
   const november=kst>='2026-11-01'&&kst<='2026-11-30';
-  const anotherMonth=/다음\s*달|12\s*월|십이월/u.test(q);
+  const anotherMonth=/(?:다음|지난|저번)\s*달|(?<!\d)(?!11\s*월)\d{1,2}\s*월(?!요일)|십이\s*월|내년|작년|(?!2026)20\d{2}\s*년/u.test(q);
   const asksRefund=refund.test(q)&&!/홀딩이나\s*환불/u.test(q);
   const shelf=hold.test(q)||previous.context==='hold'&&/^(?:기간권|횟수권|잘 모르겠어요)[이예요인데요.\s?]*$/u.test(q);
   const existing=options=>respond(q,{rules,now,mode:'member',...options});
@@ -174,16 +188,56 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   }
   const pass=publicPassConsultation(q,previous,now);
   if(pass)return {...pass.result,state:{...state,topic:'pricing',passConsultation:pass.context}};
+  const cheap=askCheap.test(q), value=askValue.test(q), explicitPrice=/수강료|수강권|회원권|가격|비용/u.test(q);
+  const otherScope=otherPricing.test(q)||!/그룹/u.test(q)&&previous.topic==='pricing'&&previous.pricingScope==='other';
+  if((cheap||value)&&(previous.topic==='pricing'||explicitPrice)){
+    const available=november&&!anotherMonth&&(explicitPrice||!previous.priceUnavailable);
+    if(!available){
+      const reply=close({text:'현재 적용되는 수강료를 확인하지 못했어요. 지난달 가격을 기준으로 추천하지는 않아요.',
+        topic:'pricing',inquiry:'staff',localProduct:true});
+      return {...reply,state:{...reply.state,priceUnavailable:true}};
+    }
+    if(otherScope){
+      const reply=close({text:'개인·듀엣 등 정규 그룹권과 다른 상품은 같은 기준으로 가격을 비교할 수 없어요. 요청하신 상품의 공개 조건은 원문에서, 실제 판매 여부는 직원에게 확인해 주세요.',
+        source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true});
+      return {...reply,state:{...reply.state,pricingScope:'other'}};
+    }
+    const cheapest=regularNov.reduce((a,b)=>a.price<=b.price?a:b);
+    const unit=asksUnit.test(q);
+    const rows=regularNov.map(r=>({...r,unit:r.price/(Number(r.name.match(/횟수권\s+(\d+)회/u)?.[1])||r.frequency*Number(r.duration.match(/^(\d+)주$/u)?.[1]))}));
+    const cheapestUnit=rows.reduce((a,b)=>a.unit<=b.unit?a:b);
+    const headline=unit?'11월 정규 그룹권을 안내 횟수만큼 모두 이용했을 때, 회당 금액이 가장 낮은 건 '+priceLine(cheapestUnit)+'으로 회당 '+amount(cheapestUnit.unit)+'이에요.':
+      cheap?'11월 정규 그룹권 중 결제 총액이 가장 낮은 건 '+priceLine(cheapest)+'이에요.':
+      '처음이라면 결제 총액이 낮은 8회권부터, 일정이 안정적이라면 실제로 소진할 횟수를 기준으로 비교해 보세요.';
+    const notes=plan.frequency>=4
+      ?'말씀하신 주 '+plan.frequency+'회라면 4주에 약 '+plan.frequency*4+'회예요. 8회권은 시작 비용은 낮지만 그 속도라면 약 '+(8/plan.frequency).toLocaleString('ko-KR',{maximumFractionDigits:1})+'주 분량이에요. 11월 공개표에는 주 4회 이상 기간권이 없어, 꾸준히 다닐 계획이라면 20회권도 함께 비교할 만해요.'
+      :'총액이 가장 낮은 것과 한 번당 비용이 가장 낮은 건 달라요. 주 몇 회 정도 다니실지 알려주시면 실제로 쓸 횟수 기준으로 비교해드릴게요.';
+    return close({text:[headline,notes,...(!cheap?[priceLine(cheapest),priceLine(regularNov.find(r=>r.name.includes('20회')))]:[])].join('\n\n'),
+      source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing',localProduct:true,officialOnly:true});
+  }
   if(rateAsk.test(q)||previous.topic==='pricing'&&(suppliedFrequency||/^(?:주\s*[1-7]\s*(?:회|번)|[1-7]\s*(?:회|번))[\s.요만]*$/u.test(q))){
-    if(!november||anotherMonth)return close({text:'현재 확인된 수강료가 없어요. 적용 월과 상품을 직원에게 확인해 주세요.',inquiry:'staff',topic:'pricing'});
-    if(/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u.test(q))return close({text:'11월 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing'});
+    if(!november||anotherMonth){
+      const reply=close({text:'현재 확인된 수강료가 없어요. 적용 월과 상품을 직원에게 확인해 주세요.',inquiry:'staff',topic:'pricing',
+        ...(bareRates.test(q)?{localProduct:true,officialOnly:true}:{})});
+      return {...reply,state:{...reply.state,priceUnavailable:true}};
+    }
+    if(otherPricing.test(q)){
+      const reply=close({text:'11월 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing'});
+      return {...reply,state:{...reply.state,pricingScope:'other'}};
+    }
     if(weekly.test(q)||/^[1-7]\s*(?:회|번)/u.test(q)||suppliedFrequency){
       const compared=suppliedFrequency?respond('수강료 주 '+plan.frequency+'회',{rules,now,mode:'member'}):existing();
       return close({...rateResponse(compared),topic:'pricing'});
     }
     return close({text:['11월 명지점 정규 그룹 수강료예요. 부가세가 포함되며 기간은 첫 수업일부터 계산해요.',
-      ...regularNov.map(r=>r.name+' · '+amount(r.price)+' · '+r.duration),'주 몇 회 방문할 수 있는지 알려주시면 비교해 드릴게요.'].join('\n'),
-      source:rates,sourceLabel:'11월 수강료 원문',choices:['주 1회','주 2회','주 3회'],topic:'pricing'});
+      ...regularNov.map(priceLine),plan.frequency?'말씀하신 주 '+plan.frequency+'회 기준으로 비교해드릴게요.':'주 몇 회 방문할 수 있는지 알려주시면 비교해 드릴게요.'].join('\n'),
+      source:rates,sourceLabel:'11월 수강료 원문',choices:plan.frequency?['가장 저렴한 거','뭐가 가장 합리적이야']:['주 1회','주 2회','주 3회'],topic:'pricing',
+      ...(bareRates.test(q)?{localProduct:true,officialOnly:true}:{}),...(plan.frequency?{}:{guidanceStep:'frequency'})});
+  }
+  if(weightGoal.test(q)){
+    const p=planText(plan,q);
+    return close({...p,text:'체중 관리가 목표군요. 필라테스만으로 감량을 보장할 수는 없어서, 우선 꾸준히 갈 수 있는 일정부터 잡아볼게요.\n\n'+p.text,
+      topic:'plan',localPlan:true,localGoal:true});
   }
   const atHome=routineChoice.home.test(q), atStudio=routineChoice.studio.test(q);
   if(dailyRoutine.test(q)||previous.routine==='daily'&&(atHome||atStudio)){
@@ -199,11 +253,11 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     topic:'plan',planDetail:detail});
     return {...result,state:{...result.state,routine:'daily'}};
   }
-  if(!bookingIntent.test(q)&&(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency))){
+  if(!bookingIntent.test(q)&&(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||dayBand.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency))){
     if(starter)plan.beginner=true;
-    const canOffer=plan.day&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
+    const canOffer=(plan.day||plan.band)&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
     const guidedStart=starter||previous.guidedStarter===true&&previous.topic==='plan'&&
-      Boolean(suppliedFrequency||pairOfDays.test(q)||shortWeekday.test(q)||shortTime.test(q));
+      Boolean(suppliedFrequency||pairOfDays.test(q)||shortWeekday.test(q)||dayBand.test(q)||shortTime.test(q));
     const local=planText(plan,q);
     const readyTime=Boolean(canOffer&&previous.topic==='plan'&&shortTime.test(q));
     const result=close({...local,...(canOffer?{text:local.text+' 기간권과 횟수권 중 어떤 방식이 더 편한지도 비교해 볼까요?',

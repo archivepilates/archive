@@ -1,6 +1,6 @@
 import { reusableQuestion } from './engine.js';
 import {conversationTurn} from './conversation.js';
-import {applyNaturalReply,publicNaturalPacket,rememberPublicExchange,requestNaturalReply,supportsNaturalChat} from './public-natural.js';
+import {applyNaturalReply,publicNaturalPacket,recoveryDialogue,rememberPublicExchange,requestNaturalReply,supportsNaturalChat} from './public-natural.js';
 import {createMemberConnection} from './member-connection.js';
 import {chatQuestion,memberPlanIntent,memberPlanText,clarification} from './member-plan.js';
 
@@ -14,21 +14,26 @@ const shell=stream.closest('.help'), viewport=window.visualViewport;
 const atLatest=()=>stream.scrollHeight-stream.clientHeight-stream.scrollTop<=32;
 let viewportFrame=0, followOnFocus=false;
 let state={},rules=null,lastChoices,pendingAi=null;
-let naturalEnabled=0,naturalHistory=[],naturalDialogue=null,memberPreferences=null;
+let naturalEnabled=null,naturalProbe=null,naturalHistory=[],naturalDialogue=null,memberPreferences=null;
 function clearPublicContext(){naturalHistory=[];naturalDialogue=null;}
 function updateAiControls(connected){
-  const enabled=naturalEnabled>0&&!connected;
+  const enabled=naturalEnabled!==0&&!connected;
   get('chat-gpt-notice').hidden=!enabled;
   get('chat-gpt-label').hidden=!enabled;
   basicSend.hidden=!enabled;
   sendButton.setAttribute('aria-label',enabled?'GPT로 보내기':'보내기');
   sendButton.title=enabled?'GPT로 보내기':'보내기';
 }
-void supportsNaturalChat().then(enabled=>{
-  if(!enabled)return;
-  naturalEnabled=enabled;
-  updateAiControls(member.isConnected());
-});
+function probeNatural(){
+  if(naturalEnabled!==null)return Promise.resolve(naturalEnabled);
+  if(!naturalProbe)naturalProbe=supportsNaturalChat().then(enabled=>{
+    naturalEnabled=enabled;
+    updateAiControls(member.isConnected());
+    return enabled;
+  }).finally(()=>{naturalProbe=null;});
+  return naturalProbe;
+}
+void probeNatural();
 fetch('/assets/member-inquiry-guidance.json',{cache:'no-store',referrerPolicy:'no-referrer'})
   .then(r=>r.ok?r.json():null).then(v=>{if(Array.isArray(v?.rules)&&v?.sources)rules=v;}).catch(()=>{});
 
@@ -254,14 +259,15 @@ function ask(question,{focusInput=true,useAi=false}={}){
   }
   // Only visitor-selected GPT sending takes this route. Authenticated sessions,
   // direct shortcuts and the basic button never send their text or preferences.
-  const safePacket=connected?null:publicNaturalPacket(q,naturalHistory,{version:naturalEnabled||3,dialogue:naturalDialogue});
+  const safePacket=connected?null:publicNaturalPacket(q,naturalHistory,{version:naturalEnabled||4,dialogue:naturalDialogue});
   const allowed=!(fallback.hideInput||fallback.memberLookup||fallback.inquiry==='refund'||
     fallback.localProduct||fallback.localRenewal||fallback.localPolicy||fallback.localPlanReady);
-  const natural=useAi&&naturalEnabled&&allowed?safePacket:null;
+  const natural=useAi&&naturalEnabled!==0&&allowed?safePacket:null;
   if(!natural){
     const reply=fallback;
     if(!reply.clarify)memberPreferences=null;
     clearPublicContext();
+    if(useAi&&safePacket&&(reply.localProduct||reply.localPlanReady))naturalDialogue=recoveryDialogue(reply.state);
     finishTurn(q,!safePacket&&!connected?{...reply,hideInput:true}:reply,focusInput);return;
   }
   clearChoices();
@@ -271,21 +277,39 @@ function ask(question,{focusInput=true,useAi=false}={}){
   const request={q,controller:new AbortController(),loading};
   pendingAi=request;
   if(focusInput)input.focus({preventScroll:true});
-  void requestNaturalReply(natural,request.controller).then(answer=>{
+  void (async()=>{
+    // A transient capability failure never disables AI for a whole visit.
+    let version=await probeNatural();
+    if(version===null&&pendingAi===request&&!request.controller.signal.aborted)version=await probeNatural();
+    if(!version||pendingAi!==request||request.controller.signal.aborted||member.isConnected())return null;
+    const packet=publicNaturalPacket(q,natural.history,{version,dialogue:natural.dialogue});
+    if(!packet)return null;
+    return {packet,answer:await requestNaturalReply(packet,request.controller)};
+  })().then(response=>{
     if(pendingAi!==request)return;
     const follow=atLatest();
     pendingAi=null;loading.remove();
     const reply=basicReply(q);
+    const answer=response?.answer;
     const unavailableSchedule=reply.localSchedule&&!reply.timetable;
     const knownNext=state.guidedNext==='frequency'&&reply.localPlan&&reply.state.plan?.frequency;
     const mismatchedPlan=knownNext&&answer?.dialogue&&(answer.dialogue.topic!=='plan'||answer.dialogue.frequency!==knownNext||answer.link==='pricing');
-    const result=unavailableSchedule||mismatchedPlan||answer?.link==='clarify'&&!reply.clarify?reply:
+    const chosenBand=reply.localPlan&&reply.state.plan?.band&&!state.plan?.band;
+    const repeatedGoalQuestion=reply.localGoal&&reply.state.plan?.frequency&&answer&&
+      (answer.dialogue?.topic!=='plan'||answer.dialogue.next==='frequency'||/몇\s*(?:번|회)/u.test(answer.answer));
+    const result=unavailableSchedule||mismatchedPlan||repeatedGoalQuestion||chosenBand&&answer&&answer.dialogue?.topic!=='plan'||answer?.link==='clarify'&&!reply.clarify?reply:
       answer?applyNaturalReply(reply.state,answer,new Date(),q):
-      reply.clarify?{...reply,...clarification}:{...reply,aiUnavailable:true};
+      {...reply,...(reply.clarify?clarification:{}),aiUnavailable:true};
     if(answer&&(result.aiAssisted||result.officialOnly)){
-      naturalHistory=rememberPublicExchange(natural,answer.answer);
+      naturalHistory=rememberPublicExchange(response.packet,answer.answer);
       naturalDialogue=answer.dialogue??null;
     }else if(result.localSchedule)clearPublicContext();
+    else if(!answer||repeatedGoalQuestion){
+      // Only a failed, explicitly consented GPT turn seeds recovery. Never
+      // recover raw basic-only or protected text into a later provider request.
+      naturalHistory=[];
+      naturalDialogue=recoveryDialogue(result.state);
+    }
     finishTurn(q,result,false,true,follow);
   });
 }
