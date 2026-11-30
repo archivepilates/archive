@@ -90,6 +90,7 @@ function dialogueState(state,dialogue){
   return {topic,plan,context:topic==='holding'?'hold':topic===state.topic?state.context:'',
     ...(topic==='holding'&&state.holdingType?{holdingType:state.holdingType}:{}),
     ...(topic==='pricing'&&state.priceUnavailable?{priceUnavailable:true}:{}),
+    ...(topic==='pricing'&&state.pricingScope?{pricingScope:state.pricingScope}:{}),
     ...(topic==='pricing'&&state.topic==='pricing'&&state.passConsultation?{passConsultation:state.passConsultation}:{}),
     ...(dialogue.next==='frequency'&&['plan','pricing'].includes(topic)?{guidedNext:'frequency'}:{})};
 }

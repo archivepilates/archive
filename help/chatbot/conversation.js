@@ -34,6 +34,7 @@ const dayBand=/^(?:그럼\s*)?(평일|주말)(?:[에는은만]|\s)*(?:(오전|�
 const askCheap=/가장\s*(?:저렴|싼)|제일\s*(?:저렴|싼)|최저가|저렴한\s*(?:거|것|걸|수강권)/u;
 const askValue=/합리적|가성비|어느\s*쪽.*낫|뭐가\s*(?:낫|좋)/u;
 const asksUnit=/회\s*당|한\s*번\s*당|한\s*회\s*당/u;
+const otherPricing=/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u;
 const weightGoal=/^(?:목표는\s*)?(?:다이어트|체중\s*관리|감량)(?:이요|요|예요|하려고요|가\s*목표예요)?[.!?~\s]*$/u;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
 const parking=/주차(?:장)?|출차|차량\s*등록/u;
@@ -188,12 +189,18 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const pass=publicPassConsultation(q,previous,now);
   if(pass)return {...pass.result,state:{...state,topic:'pricing',passConsultation:pass.context}};
   const cheap=askCheap.test(q), value=askValue.test(q), explicitPrice=/수강료|수강권|회원권|가격|비용/u.test(q);
+  const otherScope=otherPricing.test(q)||!/그룹/u.test(q)&&previous.topic==='pricing'&&previous.pricingScope==='other';
   if((cheap||value)&&(previous.topic==='pricing'||explicitPrice)){
     const available=november&&!anotherMonth&&(explicitPrice||!previous.priceUnavailable);
     if(!available){
       const reply=close({text:'현재 적용되는 수강료를 확인하지 못했어요. 지난달 가격을 기준으로 추천하지는 않아요.',
         topic:'pricing',inquiry:'staff',localProduct:true});
       return {...reply,state:{...reply.state,priceUnavailable:true}};
+    }
+    if(otherScope){
+      const reply=close({text:'개인·듀엣 등 정규 그룹권과 다른 상품은 같은 기준으로 가격을 비교할 수 없어요. 요청하신 상품의 공개 조건은 원문에서, 실제 판매 여부는 직원에게 확인해 주세요.',
+        source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true});
+      return {...reply,state:{...reply.state,pricingScope:'other'}};
     }
     const cheapest=regularNov.reduce((a,b)=>a.price<=b.price?a:b);
     const unit=asksUnit.test(q);
@@ -214,7 +221,10 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
         ...(bareRates.test(q)?{localProduct:true,officialOnly:true}:{})});
       return {...reply,state:{...reply.state,priceUnavailable:true}};
     }
-    if(/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u.test(q))return close({text:'11월 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing'});
+    if(otherPricing.test(q)){
+      const reply=close({text:'11월 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:'11월 수강료 원문',topic:'pricing'});
+      return {...reply,state:{...reply.state,pricingScope:'other'}};
+    }
     if(weekly.test(q)||/^[1-7]\s*(?:회|번)/u.test(q)||suppliedFrequency){
       const compared=suppliedFrequency?respond('수강료 주 '+plan.frequency+'회',{rules,now,mode:'member'}):existing();
       return close({...rateResponse(compared),topic:'pricing'});

@@ -37,6 +37,14 @@ test('pricing follow-ups do not show expired or unverified month figures',()=>{
     assert.doesNotMatch(cheap.text,/200,000원/u);
   }
 });
+test('price comparison stays in the requested lesson type',()=>{
+  for(const q of ['개인 수강료 중 가장 저렴한 거 알려줘','듀엣 수강료 가장 싼 게 뭐야?']){
+    assert.doesNotMatch(turn(q).text,/200,000원|그룹 횟수권 8회/u);
+  }
+  const scope=turn('듀엣 수강료',{}).state;
+  assert.doesNotMatch(turn('가장 저렴한 거',scope).text,/200,000원|그룹 횟수권 8회/u);
+  assert.match(turn('그룹 수강권 중 가장 저렴한 거',scope).text,/그룹 횟수권 8회/u);
+});
 test('AI wording preserves band and weekly frequency when switching topics',()=>{
   const s={topic:'plan',plan:{frequency:4,band:'평일'}};
   const a=applyNaturalReply(s,{answer:'공식 가격을 볼까요?',details:[],link:'pricing',
