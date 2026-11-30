@@ -17,13 +17,16 @@ const rateAsk=/수강료|가격|비용|얼마(?!나)|프로모션|특가|블랙�
 const otherMember=/(?:친구|가족|배우자|타인|다른\s*회원).{0,14}(?:수강권|잔여|출석|이력)/u;
 const personal=/(?:내|제|저의)\s*(?:수강권|시간표|예약|출석)|잔여\s*횟수|몇\s*(?:회|번)\s*남|수강\s*이력|출석\s*기록|패스키|회원\s*인증|(?:기간권|횟수권).{0,16}(?:만료일|만료\s*날짜).{0,14}(?:확인|어디|조회)/u;
 const booking=/예약|취소|고정|(?:자유\s*예약)|(?:해지|종료)/u;
+const bookingIntent=/예약|취소|(?:고정|자유)\s*(?:수업|예약).{0,12}(?:변경|해지|종료|가능)/u;
 const refund=/환불|돈.{0,8}돌려/u;
 const expiredPass=/만료\s*(?:됐|됬|되었|된|됨)|(?:기간|기한)(?:이|은)?\s*(?:끝났|끝난|끝나서|지났|지난|지나서)|이미\s*끝(?:났|난)/u;
 const unusedPass=/남(?:은|았|아)|잔여|미사용|연장|다시\s*(?:시작|등록)/u;
 const passType=/^(?:(?:그럼|그러면)\s*)?(기간권|횟수권)\s*(?:은|는|도|요|이요|은요|는요|이에요)?[.?!~\s]*$/u;
 const pairOfDays=/(?:^|\s)([월화수목금토일])(?:요일)?\s*(?:[,·/]|과|와|랑|하고)\s*([월화수목금토일])(?:요일)?(?=$|[\s.?!]|이요|요|에)/u;
 const shortTime=/^(?:오전|아침|오후|저녁|퇴근\s*후)\s*(?:이요|요|이에요|에요|에|으로)?[.!?~\s]*$/u;
-const prospectOpening=/(?:필라테스|수업).{0,22}(?:들어\s*보(?:려|고\s*싶)|시작해\s*보(?:려|고\s*싶)|배워\s*보(?:려|고\s*싶)|처음\s*(?:해|들어)\s*보)/u;
+const prospectOpening=/(?:필라테스|수업).{0,22}(?:들어\s*보|시작해\s*보|배워\s*보|처음\s*(?:해|들어)\s*보)(?:려고(?:\s*(?:하는데(?:요)?|해요|합니다|요))?|고\s*싶(?:어요|습니다|은데(?:요)?))\s*[.?!~]*$/u;
+const trialRequest=/체험.{0,12}(?:가능|되|돼|있|해\s*볼|할\s*수)|(?:체험\s*수업|체험\s*레슨).{0,8}(?:문의|신청|추천)/u;
+const directionsRequest=/어디로\s*(?:가|오)면|오시는\s*길|(?:센터|명지점|매장).{0,12}(?:어디|위치)|주소.{0,8}(?:알려|어디|뭐)/u;
 const twoWeeks=/^(?:(?:그럼|그러면)\s*)?(?:2|두)\s*주\s*(?:정도)?\s*(?:도)?\s*(?:되나요|돼요|될까요|가능해요|가능할까요)\s*[?.!]*$/u;
 const greeting=/^(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!?~.\s\p{Extended_Pictographic}]*$/iu;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
@@ -161,6 +164,14 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     return {text:text||'정확한 안내는 카카오톡으로 직원에게 문의해 주세요.',state:previous,direct:true,
       ...(!text?{inquiry:'staff'}:{})};
   }
+  if(trialRequest.test(q)){
+    return close({text:'체험수업 개설 여부와 가능한 시간은 직원에게 확인해 주세요. 처음이시면 가능한 요일과 시간대를 같이 알려주시면 좋아요.',
+      inquiry:'staff',topic:'trial',localPolicy:true});
+  }
+  if(directionsRequest.test(q)){
+    return close({text:'아카이브필라테스 명지점 위치는 공식 홈페이지에서 확인해 주세요.',
+      source:'https://archivepilates.com/',sourceLabel:'명지점 공식 홈페이지',topic:'directions',localPolicy:true});
+  }
   const pass=publicPassConsultation(q,previous,now);
   if(pass)return {...pass.result,state:{...state,topic:'pricing',passConsultation:pass.context}};
   if(rateAsk.test(q)||previous.topic==='pricing'&&(suppliedFrequency||/^(?:주\s*[1-7]\s*(?:회|번)|[1-7]\s*(?:회|번))[\s.요만]*$/u.test(q))){
@@ -188,7 +199,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     topic:'plan',planDetail:detail});
     return {...result,state:{...result.state,routine:'daily'}};
   }
-  if(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency)){
+  if(!bookingIntent.test(q)&&(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency))){
     if(starter)plan.beginner=true;
     const canOffer=plan.day&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
     const guidedStart=starter||previous.guidedStarter===true&&previous.topic==='plan'&&
@@ -205,6 +216,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const result=rateResponse(existing({context:continuation?previous.context:''}));
   if(result.unknown)return clarify();
   return close({...result,...(result.memberApp?{appGuide}:{}),
+    ...(bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
     ...(booking.test(q)&&!(result.choices?.length)?{inquiry:'staff'}:{}),
     topic:result.memberLookup?'member':booking.test(q)||continuation?'booking':result.context==='pass'?'pricing':''});
 }

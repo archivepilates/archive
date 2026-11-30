@@ -72,6 +72,23 @@ test('existing holder: ticket type after holding still selects policy, not a pur
   assert.equal(duration.localPolicy,true);
   assert.equal(turn('기간권 홀딩은 어떻게 해요?',{}).state.topic,'holding');
 });
+test('an introduction does not displace the actual cancellation, trial or directions question',()=>{
+  const cancellation=turn('수업 들어보려고 하는데 당일 예약 취소는 어떻게 해요?');
+  assert.match(cancellation.text,/고정 예약인가요, 자유 예약인가요/u);
+  assert.equal(cancellation.localPolicy,true);
+  const trial=turn('필라테스 수업 들어보고 싶은데 체험할 수 있을까요?');
+  assert.equal(trial.inquiry,'staff');
+  assert.equal(trial.state.topic,'trial');
+  const route=turn('필라테스 수업 들어보려고 하는데 어디로 가면 돼요?');
+  assert.equal(route.source,'https://archivepilates.com/');
+  for(const result of [cancellation,trial,route]){
+    assert.equal(result.localPlanReady,undefined);
+    assert.doesNotMatch(result.text,/몇 번/u);
+  }
+  const workingHours=turn('퇴근 시간이 고정이라 필라테스 수업 들어보려고 하는데');
+  assert.equal(workingHours.localPlanReady,true);
+  assert.match(workingHours.text,/몇 번/u);
+});
 test('returning member: expired product clarification keeps the renewal context without promising an extension',()=>{
   const first=turn('수강권 기간이 끝났는데 남은 횟수가 좀 있어요. 다시 시작하려면 어떻게 해요?');
   assert.equal(first.localRenewal,true);
