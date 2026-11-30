@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Timestamp} from '../../firebase/kangsain-functions/functions/node_modules/firebase-admin/lib/firestore';
+import {createHelpQaTranscriptHandler,helpQaStore,parseHelpQaCommand,HELP_QA_CONSENT} from '../../firebase/kangsain-functions/functions/src/memberInquiries/helpQaTranscript';
+
+const now=Date.parse('2026-11-30T14:00:00Z');
+const session='6293817a-d577-481c-9243-afb08fbd02ff';
+const body={action:'record',consent:HELP_QA_CONSENT,session,step:1,question:'가격은 얼마예요?',answer:'공개 가격이에요.',mode:'official',topic:'pricing',clarify:false};
+test('strict voluntary consent schema rejects contact, health, member, authentication and surplus fields',()=>{
+  assert.ok(parseHelpQaCommand(body));
+  for(const question of ['김가람','123456','010-1234-5678','저는 김가람입니다','거북목이 있는데','내 수강권 며칠 남았어요?','회원 인증할게요','demo@example.com']){
+    assert.equal(parseHelpQaCommand({...body,question}),null,question);
+  }
+  for(const bump of [{consent:false},{session:'member-123'},{step:41},{answer:'개인 수강 이력'},{memberId:'secret'}]){
+    assert.equal(parseHelpQaCommand({...body,...bump}),null);
+  }
+});
+function fakeDb(){
+  const docs=new Map<string,any>([['helpQaPilotControl/active',{enabled:true,consent:HELP_QA_CONSENT,startedAt:Timestamp.fromMillis(now-1000),endsAt:Timestamp.fromMillis(now+50000)}]]);
+  const snap=(key:string)=>({exists:docs.has(key),data:()=>docs.get(key),get:(field:string)=>docs.get(key)?.[field]});
+  const fake={collection:(name:string)=>({doc:(id:string)=>({key:name+'/'+id,get:async()=>snap(name+'/'+id)})}),
+    runTransaction:async (run:any)=>run({get:async(ref:any)=>snap(ref.key),set:(ref:any,value:any)=>docs.set(ref.key,value),
+      create:(ref:any,value:any)=>{assert.equal(docs.has(ref.key),false);docs.set(ref.key,value);}})};
+  return {store:helpQaStore(fake as any),docs};
+}
+test('never records before a start, idempotently groups turns, and withdrawal removes content and rejects later writes',async()=>{
+  const {store,docs}=fakeDb(),key='helpQaPilotSessions/'+session;
+  const record=parseHelpQaCommand(body)!;
+  assert.equal(await store.apply(record,now),'closed');
+  assert.equal(await store.apply({action:'start',session},now),'started');
+  assert.equal(await store.apply(record,now),'recorded');
+  assert.equal(await store.apply(record,now),'duplicate');
+  assert.equal(docs.get(key).turns['1'].question,body.question);
+  assert.equal(docs.get(key).expireAt.toMillis(),now+28*86400000);
+  assert.equal(await store.apply({action:'withdraw',session},now),'withdrawn');
+  assert.deepEqual(Object.keys(docs.get(key)).sort(),['expireAt','withdrawn']);
+  assert.equal(await store.apply(record,now),'closed');
+  assert.equal((await store.status(now+50001)).active,false);
+});
+test('HTTP handler declines non same-origin and does not pass sensitive content to Firestore',async()=>{
+  const {store}=fakeDb(),handler=createHelpQaTranscriptHandler(store,()=>now);
+  const send=async(method:string,value:any,source='same-origin')=>{
+    let status=0,result:any;
+    const res={set:()=>res,status:(v:number)=>{status=v;return res;},json:(v:any)=>result=v};
+    await handler({method,rawBody:Buffer.from(JSON.stringify(value)),body:value,is:()=>true,
+      get:(key:string)=>key==='origin'?'https://help.archivepilates.com':source} as any,res);
+    return {status,result};
+  };
+  assert.equal((await send('GET',{})).result.enabled,true);
+  assert.equal((await send('POST',{action:'start',session,consent:HELP_QA_CONSENT},'cross-site')).status,403);
+  assert.equal((await send('POST',{...body,answer:'010-1234-5678'})).status,400);
+  assert.equal((await send('POST',{action:'start',session,consent:HELP_QA_CONSENT})).status,200);
+  assert.equal((await send('POST',body)).status,200);
+});

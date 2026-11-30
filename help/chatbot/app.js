@@ -2,6 +2,7 @@ import { reusableQuestion } from './engine.js';
 import {conversationTurn} from './conversation.js';
 import {applyNaturalReply,publicNaturalPacket,recoveryDialogue,rememberPublicExchange,requestNaturalReply,supportsNaturalChat} from './public-natural.js';
 import {createMemberConnection} from './member-connection.js';
+import {createQaPilot} from './qa-pilot.js';
 import {chatQuestion,memberPlanIntent,memberPlanText,clarification} from './member-plan.js';
 
 const staffChat='https://pf.kakao.com/_KxdDWxj/chat';
@@ -9,6 +10,7 @@ const memberPilot=new URLSearchParams(location.search).get('member-pilot')==='1'
 
 const get=id=>document.getElementById(id);
 const stream=get('conversation'), input=get('query'), prompts=get('prompts');
+const qa=createQaPilot({panel:get('help-qa-pilot'),allowed:!memberPilot});
 const sendButton=get('chat-send'), basicSend=get('chat-basic-send');
 const shell=stream.closest('.help'), viewport=window.visualViewport;
 const atLatest=()=>stream.scrollHeight-stream.clientHeight-stream.scrollTop<=32;
@@ -179,6 +181,7 @@ const member=createMemberConnection({
     memberPreferences=null;
     updateAiControls(connected);
     if(connected){
+      qa.member();
       prompts.prepend(endMember,ownPlan);
       prompts.scrollLeft=0;
     }else{endMember.remove();ownPlan.remove();}
@@ -203,7 +206,7 @@ function greetingArt(){
   return art;
 }
 function clearChoices(){lastChoices?.remove();lastChoices=null;}
-function finishTurn(q,result,focusInput,userShown=false,follow=true){
+function finishTurn(q,result,focusInput,userShown=false,follow=true,qaSession=qa.session){
   let intent=result.memberIntent??null;
   if(result.memberLookup){
     const question=q.normalize('NFKC');
@@ -222,6 +225,8 @@ function finishTurn(q,result,focusInput,userShown=false,follow=true){
   clearChoices();
   if(!userShown&&reusableQuestion(q)&&!result.hideInput)append('user',{text:q});
   const actions=append('assistant',result,follow);
+  if(intent||result.memberLookup||member.isConnected())qa.member();
+  else if(qaSession)qa.record(q,result,qaSession);
   if(intent)void member.offer(actions,intent);
   if(focusInput)input.focus({preventScroll:true});
 }
@@ -232,7 +237,7 @@ function finishPending(){
   previous.controller.abort();
   previous.loading.remove();
   clearPublicContext();
-  finishTurn(previous.q,basicReply(previous.q),false,true);
+  finishTurn(previous.q,basicReply(previous.q),false,true,true,previous.qaSession);
 }
 function ask(question,{focusInput=true,useAi=false}={}){
   const q=question.trim();
@@ -274,7 +279,7 @@ function ask(question,{focusInput=true,useAi=false}={}){
   append('user',{text:q});
   const loading=element('p','답변을 작성하고 있어요.','chat-pending');
   loading.setAttribute('role','status');stream.append(loading);stream.scrollTop=stream.scrollHeight;
-  const request={q,controller:new AbortController(),loading};
+  const request={q,controller:new AbortController(),loading,qaSession:qa.session};
   pendingAi=request;
   if(focusInput)input.focus({preventScroll:true});
   void (async()=>{
@@ -310,11 +315,11 @@ function ask(question,{focusInput=true,useAi=false}={}){
       naturalHistory=[];
       naturalDialogue=recoveryDialogue(result.state);
     }
-    finishTurn(q,result,false,true,follow);
+    finishTurn(q,result,false,true,follow,request.qaSession);
   });
 }
 function welcome(){
-  pendingAi?.controller.abort();pendingAi=null;
+  pendingAi?.controller.abort();pendingAi=null;qa.reset();
   state={};clearPublicContext();memberPreferences=null;clearChoices();input.value='';prompts.scrollLeft=0;stream.replaceChildren();
   append('assistant',{welcome:true,text:'안녕하세요! ARCHIVE PILATES 명지점이에요.'});
 }

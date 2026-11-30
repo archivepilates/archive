@@ -91,6 +91,7 @@
       "owns": [
         "memberInquiryApi",
         "helpPublicChatIntent",
+        "helpQaTranscript",
         "memberInquiryStaff",
         "getCoreAirConditioners",
         "operatorControlCoreAirConditioner",

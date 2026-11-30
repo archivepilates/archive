@@ -1,6 +1,7 @@
 import { coreCleaningChecklistHandler } from "../callable/coreCleaningChecklist";
 import { onCall, onRequest } from "firebase-functions/v2/https";
 import { memberInquiryApiHandler, memberInquiryStaffHandler } from "../memberInquiries/handlers";
+import { createHelpQaTranscriptHandler } from "../memberInquiries/helpQaTranscript";
 import { createHelpPublicChatHandler, helpPublicOpenAiApiKey } from "../memberInquiries/publicChatIntent";
 import { operatorCaptureStudioMateReferralHandler, getStudioMateReferralDashboardHandler } from "../callable/studiomateReferral";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
@@ -87,6 +88,10 @@ export const helpPublicChatIntent = onRequest({
   region: REGION, invoker: "public", secrets: [helpPublicOpenAiApiKey],
   minInstances: 0, maxInstances: 1, concurrency: 4, timeoutSeconds: 12, memory: "256MiB",
 }, createHelpPublicChatHandler());
+export const helpQaTranscript = onRequest({
+  region: REGION, invoker: "public", minInstances: 0, maxInstances: 1,
+  concurrency: 8, timeoutSeconds: 12, memory: "256MiB",
+}, createHelpQaTranscriptHandler());
 export const memberInquiryStaff = onCall(secretlessCallableOptions, async request => {
   try { return await memberInquiryStaffHandler(request); } catch (error) { throw toHttpsError(error); }
 });

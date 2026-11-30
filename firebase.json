@@ -956,6 +956,13 @@
           }
         },
         {
+          "source": "/api/help-qa-transcript",
+          "function": {
+            "functionId": "helpQaTranscript",
+            "region": "asia-northeast3"
+          }
+        },
+        {
           "source": "/api/member-access/**",
           "function": {
             "functionId": "helpMemberConsultation",
