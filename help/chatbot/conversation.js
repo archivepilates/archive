@@ -1,6 +1,6 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
-import { fixedBookingDefinition, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
+import { fixedBookingDefinition, fixedBookingKeepIntent, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
@@ -126,6 +126,11 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   }
   if(fixedPassRenewal(q,previous.context)){
     return close({...existing({context:previous.context}),topic:'booking',officialOnly:true,localPolicy:true});
+  }
+  const keepFixed=fixedBookingKeepIntent(q,previous.context);
+  if(keepFixed){
+    return close({...existing({context:previous.context}),topic:'booking',officialOnly:true,localPolicy:true,
+      ...(keepFixed==='keep'?{appGuide}:{})});
   }
   if(fixedBookingDefinition(q,previous.context)){
     return close({...existing({context:previous.context}),topic:'booking',context:'fixed',officialOnly:true,localPolicy:true});

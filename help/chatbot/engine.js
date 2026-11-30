@@ -14,11 +14,24 @@ const futureMonth=/(?:다음|다다음|오는)\s*달|내달|\d{1,2}\s*월(?!요�
 const futureSeries=/(?:다음|다다음|오는)\s*달|내달|\d{1,2}\s*월(?!요일)|앞으로|(?:이달|이번\s*달)\s*이후/u;
 const startsLater=/앞으로/u;
 const monthModifiesFixed=/(?:다음\s*달|다다음\s*달|오는\s*달|내달|\d{1,2}\s*월)\s*(?:의\s*)?고정\s*(?:예약|반|수업)/u;
+// A policy word inside "don't cancel" is not an instruction to cancel.
+const skipEnding=/(?:(?:해지|종료|중단|취소)(?:을|를|은|는|도)?\s*(?:말고|대신|없이|하지\s*(?:않[가-힣]*|말[가-힣]*)|안\s*(?:하[가-힣]*|했[가-힣]*|할[가-힣]*|한[가-힣]*)|(?:하|할)고\s*싶지\s*않[가-힣]*)|(?<![\p{L}\p{N}])안\s*(?:해지|종료|중단|취소)(?:하[가-힣]*|했[가-힣]*|할[가-힣]*)?)/gu;
+const temporaryFixedPause=/(?:이번\s*(?:주|수업|회차)|다음\s*주|오늘|내일|모레|한\s*(?:번|주|회차)|\d{1,2}\s*일).{0,9}(?:만\s*)?(?:쉬|빠지|빠질|빼|못\s*갈|못\s*가|취소)|(?:한\s*번|한\s*회차|1\s*회)\s*만/u;
+export function fixedBookingKeepIntent(q,context=''){
+ if(!fixedTerm.test(q)&&context!=='fixed')return '';
+ if(/자유\s*예약|환불|홀딩|일시\s*정지|수강료|가격/u.test(q))return '';
+ const remaining=q.replace(skipEnding,' ');
+ if(remaining===q||fixedBookingEndIntent.test(remaining))return '';
+ if(temporaryFixedPause.test(remaining))return 'pause';
+ if(/취소|변경/u.test(remaining))return '';
+ return 'keep';
+}
 export const fixedCancelChoices=['한 회차 취소','다음 달부터 고정예약 중단'];
 export function fixedCancellationScope(q,context=''){
  const explicit=fixedTerm.test(q);
  if(!explicit&&context!=='fixed')return '';
  if(/자유\s*예약/u.test(q))return '';
+ q=q.replace(skipEnding,' ');
  const withoutStart=q.replace(dateStart,' ');
  const single=oneClass.test(withoutStart);
  if(fixedBookingEndIntent.test(q)&&(!single||/해지|종료/u.test(q)))return 'end';
@@ -31,7 +44,7 @@ export function fixedCancellationScope(q,context=''){
 }
 export function fixedPassRenewal(q,context=''){
  return (fixedTerm.test(q)||context==='fixed')&&/수강권|회원권/u.test(q)&&
-  /갱신|자동\s*(?:결제|재등록|연장)|끝나면|만료되면/u.test(q)&&!/취소|변경|해지|환불|홀딩/u.test(q);
+  /갱신|자동\s*(?:결제|재등록|연장)|끝나면|만료되면/u.test(q)&&!/취소|변경|해지|환불|홀딩/u.test(q.replace(skipEnding," "));
 }
 export function fixedBookingDefinition(q,context=''){
  const mentionsFixed=fixedTerm.test(q);
@@ -74,6 +87,15 @@ export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}
  if(/홀딩이나 환불/.test(q))return {text:'홀딩(일시정지)과 환불 중 무엇을 확인할까요?',context:'hold-choice',choices:['홀딩','환불']};
  const fixed=/고정/.test(q), flex=/자유/.test(q);
  if(fixedPassRenewal(q,context))return {text:'고정예약이 다음 달에도 이어지는 건 현재 수강권으로 이용할 수 있는 범위 안에서예요. 고정예약이 이어진다는 안내는 새 수강권이 자동으로 결제되거나 갱신된다는 뜻이 아니에요. 새 수강권 등록 여부는 직원에게 확인해 주세요.',context:'fixed',inquiry:'staff'};
+ const keep=fixedBookingKeepIntent(q,context);
+ if(keep==='pause'){
+   const result=fromRule(rules,'booking-fixed','고정예약 수업은 회차별 취소·변경이 불가해요. 예외 상담이 필요하면 직원에게 문의해 주세요.');
+   return {...result,context:'fixed',inquiry:'staff',text:'고정예약 자체는 유지하고 일부 수업만 쉬려는 거군요. '+result.text};
+ }
+ if(keep==='keep'){
+   const result=fromRule(rules,'fixed-base',fixedBase);
+   return {...result,context:'fixed',text:'고정예약을 중단하지 않으면 현재 수강권의 이용 한도 안에서 다음 달 예약도 이어져요. 실제 예약 일정은 회원 앱에서 확인해 주세요.'};
+ }
  if(fixedBookingDefinition(q,context))return {...fromRule(rules,'fixed-base',fixedBase),context:'fixed',fixedDefinition:true};
  const fixedScope=fixedCancellationScope(q,context);
  if(fixedScope==='clarify')return {text:'예약한 수업 한 회차를 취소하려는 건가요, 아니면 다음 달부터 고정예약 자체를 중단하려는 건가요?',context:'fixed',choices:fixedCancelChoices};
