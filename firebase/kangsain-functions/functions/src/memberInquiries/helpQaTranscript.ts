@@ -1,3 +1,5 @@
+import {createHmac} from "node:crypto";
+import {isIP} from "node:net";
 import type {Request} from "firebase-functions/v2/https";
 import {Timestamp} from "firebase-admin/firestore";
 import {db} from "../config/firebase";
@@ -16,7 +18,7 @@ const storedFor=20*day; // Leave space for asynchronous TTL and the existing 7-d
 type Schedule={period:string;day:string;slots:{time:string;staff:string}[]};
 type Turn={question:string;answer:string;mode:string;topic:string;clarify:boolean;schedule?:Schedule};
 type Command={action:"start"|"withdraw";session:string}|{action:"record";session:string;step:number;turn:Turn};
-type Settings={active:boolean;startedAt:number;endsAt:number};
+type Settings={active:boolean;startedAt:number;endsAt:number;limiterKey:string};
 type Result = "started"|"recorded"|"duplicate"|"closed"|"limited"|"withdrawn";
 function parseSchedule(value:unknown):Schedule|null{
   if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="day,period,slots")return null;
@@ -41,17 +43,36 @@ export function parseHelpQaCommand(value:unknown):Command|null{
   if(v.schedule!=null&&!schedule)return null;
   return {action:"record",session:v.session,step:v.step,turn:{question:v.question,answer:v.answer,mode:v.mode,topic:v.topic,clarify:v.clarify,...(schedule?{schedule}:{})}};
 }
+export function helpQaSource(network:unknown):string|null{
+  if(typeof network!=="string")return null;
+  const ip=network.trim().toLowerCase();
+  const version=isIP(ip);
+  if(version===4)return ip;
+  if(version!==6||ip.includes("%"))return null;
+  if(/^::ffff:[0-9]+[.]/.test(ip))return ip.slice(7);
+  // Normalize IPv6 before limiting by /64 so privacy-address rotation cannot mint new buckets.
+  const canonical=new URL("http://["+ip+"]").hostname.slice(1,-1);
+  const mapped=canonical.match(/^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/);
+  if(mapped){
+    const hi=parseInt(mapped[1],16),lo=parseInt(mapped[2],16);
+    return [hi>>8,hi&255,lo>>8,lo&255].join(".");
+  }
+  const [lead,tail]=canonical.split("::");
+  const a=lead?lead.split(":"):[],b=tail?tail.split(":"):[];
+  return (tail===undefined?a:[...a,...Array(8-a.length-b.length).fill("0"),...b]).slice(0,4).join(":")+"::/64";
+}
 function settings(value:FirebaseFirestore.DocumentData|undefined,now:number):Settings{
   const startedAt=value?.startedAt instanceof Timestamp?value.startedAt.toMillis():0;
   const endsAt=value?.endsAt instanceof Timestamp?value.endsAt.toMillis():0;
-  return {active:value?.enabled===true&&value?.consent===HELP_QA_CONSENT&&startedAt>0&&startedAt<=now&&
-    endsAt>now&&endsAt>startedAt&&endsAt-now<=21*day,startedAt,endsAt};
+  const limiterKey=typeof value?.limiterKey==="string"&&/^[a-f0-9]{64}$/.test(value.limiterKey)?value.limiterKey:"";
+  return {active:!!limiterKey&&value?.enabled===true&&value?.consent===HELP_QA_CONSENT&&startedAt>0&&startedAt<=now&&
+    endsAt>now&&endsAt>startedAt&&endsAt-now<=21*day,startedAt,endsAt,limiterKey};
 }
 export function helpQaStore(firestore:FirebaseFirestore.Firestore){
   const control=firestore.collection(HELP_QA_CONTROL).doc("active");
   return {
     async status(now:number){return settings((await control.get()).data(),now);},
-    async apply(cmd:Command,now:number):Promise<Result>{
+    async apply(cmd:Command,now:number,source:string|null):Promise<Result>{
       const document=firestore.collection(HELP_QA_RECORDS).doc(cmd.session);
       return firestore.runTransaction(async tx=>{
         const current=await tx.get(document);
@@ -63,8 +84,10 @@ export function helpQaStore(firestore:FirebaseFirestore.Firestore){
           return "withdrawn";
         }
         const config=settings((await tx.get(control)).data(),now);
-        if(!config.active||current.get("withdrawn"))return "closed";
-        const ledger=firestore.collection(HELP_QA_CONTROL).doc("daily_"+Math.floor(now/day));
+        if(!config.active||!source||current.get("withdrawn"))return "closed";
+        const bucket=Math.floor(now/day);
+        const digest=createHmac("sha256",Buffer.from(config.limiterKey,"hex")).update(bucket+":"+source).digest("hex");
+        const ledger=firestore.collection(HELP_QA_CONTROL).doc("quota_"+bucket+"_"+digest);
         const tally=await tx.get(ledger);
         const submitted=current.get("turns")??{};
         const createdAt=current.get("createdAt");
@@ -72,10 +95,13 @@ export function helpQaStore(firestore:FirebaseFirestore.Firestore){
           createdAt.toMillis()+storedFor<=now))return "closed";
         if(cmd.action==="start"&&current.exists)return "closed";
         if(cmd.action==="record"&&Object.hasOwn(submitted,String(cmd.step)))return "duplicate";
-        // The public write budget is bounded across devices; no IP, account ID or cookie is recorded.
-        const count=tally.get("count")??0;
-        if(!Number.isSafeInteger(count)||count<0||count>=600)return "limited";
-        tx.set(ledger,{count:count+1,expireAt:Timestamp.fromMillis(now+2*day)});
+        // Source and operation quotas are independent; one network cannot use another network's quota.
+        // Only the short-lived daily HMAC is stored in the quota key, never in transcripts or responses.
+        const field=cmd.action==="start"?"starts":"turns";
+        const limit=field==="starts"?16:180;
+        const count=tally.get(field)??0;
+        if(!Number.isSafeInteger(count)||count<0||count>=limit)return "limited";
+        tx.set(ledger,{[field]:count+1,expireAt:Timestamp.fromMillis((bucket+2)*day)},{merge:true});
         if(cmd.action==="start"){
           tx.create(document,{consent:HELP_QA_CONSENT,createdAt:Timestamp.fromMillis(now),expireAt:Timestamp.fromMillis(now+storedFor),turns:{}});
           return "started";
@@ -110,7 +136,11 @@ export function createHelpQaTranscriptHandler(store:Store=helpQaStore(db),clock=
       }
       const cmd=parseHelpQaCommand(req.body);
       if(!cmd){res.status(400).json({ok:false});return;}
-      const result=await store.apply(cmd,now);
+      // The Functions framework trusts proxy headers and req.ip may pick a caller's prefix.
+      // Use only the nearest address appended by the Cloud Run ingress, not the leftmost entry.
+      const source=helpQaSource(req.ips?.at(-1));
+      if(cmd.action!=="withdraw"&&!source){res.status(503).json({ok:false});return;}
+      const result=await store.apply(cmd,now,source);
       res.status(result==="closed"?409:result==="limited"?429:200).json({ok:["started","recorded","duplicate","withdrawn"].includes(result)});
     }catch{res.status(503).json({ok:false});}
   };

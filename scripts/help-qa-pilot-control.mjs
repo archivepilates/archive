@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require=createRequire(new URL('../firebase/kangsain-functions/functions/package.json',import.meta.url));
@@ -17,7 +18,7 @@ const records=db.collection('helpQaPilotSessions');
 const now=Date.now();
 function summary(snap){
   const d=snap.data();
-  return {configured:snap.exists,enabled:d?.enabled===true&&d?.consent===consent&&d?.endsAt?.toMillis()>now,
+  return {configured:snap.exists,enabled:d?.enabled===true&&d?.consent===consent&&/^[a-f0-9]{64}$/.test(d?.limiterKey??"")&&d?.endsAt?.toMillis()>now,
     endsAt:d?.endsAt?.toDate().toISOString()??null};
 }
 if(action==='status')console.log(JSON.stringify(summary(await control.get())));
@@ -27,7 +28,7 @@ if(action==='enable'){
   await db.runTransaction(async tx=>{
     const prev=await tx.get(control), previous=prev.data();
     const continuing=summary(prev).enabled;
-    tx.set(control,{enabled:true,consent,
+    tx.set(control,{enabled:true,consent,limiterKey:continuing?previous.limiterKey:randomBytes(32).toString("hex"),
       startedAt:continuing?previous.startedAt:Timestamp.fromMillis(now),endsAt:Timestamp.fromMillis(end)});
   });
   console.log(JSON.stringify(summary(await control.get())));
