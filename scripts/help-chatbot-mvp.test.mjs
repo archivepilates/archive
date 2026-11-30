@@ -321,6 +321,26 @@ test('negated fixed-booking ending does not trigger the desk termination reply',
  assert.match(conversationTurn('고정예약 해지 안 하면 수강권도 갱신돼요?',fixed,opts).text,/자동으로 결제되거나 갱신된다는 뜻이 아니에요/u);
 });
 
+test('an unavailable quote month stays in scope until the member requests current prices',()=>{
+ const opts={rules,now:nov}, start=conversationTurn('12월 수강료 알려주세요',{},opts);
+ assert.equal(start.localProduct,true);
+ for(const q of ['그럼 가장 저렴한 수강권은?','가장저렴한거','수강료 다시 보여줘','주 2회 수강권 추천해줘','블랙프라이데이 가격은요?','그럼 횟수권은?']){
+  const r=conversationTurn(q,start.state,opts);
+  assert.equal(r.localProduct,true,q);assert.equal(r.state.priceUnavailable,true,q);
+  assert.doesNotMatch(r.text,/200,000|398,000|450,000|570,000|블랙프라이데이 공개/u,q);
+  assert.equal(r.source,undefined,q);
+ }
+ const conceptual=conversationTurn('기간권과 횟수권 차이가 뭐예요?',start.state,opts);
+ assert.match(conceptual.text,/기간권은/u);
+ assert.equal(conceptual.state.priceUnavailable,true);
+ assert.doesNotMatch(conversationTurn('그럼 가장 저렴한 수강권은?',conceptual.state,opts).text,/200,000/u);
+ for(const q of ['지금 기준으로 가장 저렴한 수강권은?','11월 기준 가장 저렴한 수강권은?','이번 달 수강료 보여줘']){
+  assert.match(conversationTurn(q,start.state,opts).text,/200,000/u,q);
+  assert.doesNotMatch(conversationTurn(q,start.state,{rules,now:december}).text,/200,000|398,000/u,q);
+ }
+ assert.doesNotMatch(conversationTurn('12월 수강료 지금 기준으로 가장 저렴한 수강권은?',start.state,opts).text,/200,000/u);
+});
+
 test('static desk contact works independently of scripts on both paths',()=>{
  for(const file of ['../help/index.html','../help/chatbot/index.html']){
   const html=fs.readFileSync(new URL(file,import.meta.url),'utf8');
