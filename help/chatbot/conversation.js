@@ -1,7 +1,7 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
 import { respond, reusableQuestion } from './engine.js';
-import { publishedTimetable } from './timetable.js';
+import { hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation } from './pass-consultation.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
@@ -24,7 +24,10 @@ const parking=/주차(?:장)?|출차|차량\s*등록/u;
 const bookingOpen=/(?:예약|일정).{0,16}(?:언제\s*(?:열|오픈|시작|부터)|열리|오픈|개시)/u;
 const dailyRoutine=/매일|날마다|매\s*일|하루(?:에)?\s*(?:한|1)\s*(?:번|회)|하루도\s*안\s*쉬/u;
 const shortDaily=/^(?:그럼\s*|그러면\s*)?(?:매일|날마다)\s*(?:은|는|도|요|이요)?[.!?~\s]*$/u;
-const shortDate=/^(?:그럼\s*|그러면\s*)?(?:오늘|내일|모레|어제)\s*(?:은|는|도|요|이요)?[.!?~\s]*$/u;
+const scheduleContinuation=/^(?:(?:그럼|그러면)\s*)?(?:(?:오전|오후|저녁|아침|퇴근\s*후)\s*(?:엔|에는|은|는|에|요|이요|에도)?(?:요)?|(?:몇\s*시|몇\s*시부터)(?:예요|인가요|요)?)[.!?~\s]*$/u;
+const shortWeekday=/^(?:(?:그럼|그러면|혹시)\s*)?(?:[월화수목금토일]\s*(?:요일|욜)|주말)(?:\s*(?:오전|아침|오후|저녁|퇴근\s*후))?\s*(?:인가요|이요|요|엔|에는|은|는|도|에|에도|만)?(?:요)?[.!?~\s]*$/u;
+const freshScheduleDate=/오늘|내일|모레|어제|(?:이번|다음|지난)\s*(?:주(?!말)|달)|(?:^|[^\d])\d{1,2}\s*[월일](?!요일)|\d[/.\-]\s*\d|내년|작년|십이월/u;
+const shortDate=/^(?:그럼\s*|그러면\s*)?(?:오늘|내일|모레|어제)\s*(?:은|는|도|요|이요)?(?:요)?[.!?~\s]*$/u;
 const repairAsk=/^(?:지금\s*)?(?:계속\s*)?(?:이상해(?:요)?|그게\s*아니(?:에요|야)|그거\s*아닌데(?:요)?|다시\s*(?:설명해\s*줘|말해\s*줘))(?:[.!?~\s]*)$/u;
 const routineChoice={
   home:/집(?:에선|에서|에서도|이요|요)|홈트|혼자\s*운동/u,
@@ -40,9 +43,9 @@ function planText(p,question){
   const where=[day,time].filter(Boolean).join(' ');
   if(p.onlyDay&&day&&freq)return {text:where+'만 가능하면 한 번씩 다니는 기준으로 주 1회, 4주에 4회예요. 실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.',appGuide};
   if(monthly.test(question)&&freq)return {text:'주 '+freq+'회라면 4주에 '+freq*4+'회예요. 달력상 한 달 횟수는 시작일과 요일에 따라 달라질 수 있어요.'};
-  const questionText=!freq?'일주일에 몇 번 정도 오실 수 있으세요?':!day?'어느 요일이 가장 편하세요?':'실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.';
+  const questionText=!freq?'일주일에 몇 번 정도 오실 수 있으세요?':!day?'어느 요일이 가장 편하세요?':!time?'오전, 오후, 저녁 중 어느 시간대가 편하세요?':'실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.';
   const conditions=[where,freq?'주 '+freq+'회':''].filter(Boolean).join(' · ');
-  return {text:[first,conditions?conditions+' 기준으로 비교해 볼 수 있어요.':'',questionText].filter(Boolean).join(' '),...(day&&freq?{appGuide}:{}),...(!freq?{guidanceStep:'frequency',choices:['주 1회','주 2회','주 3회']}:{})};
+  return {text:[first,conditions?conditions+' 기준으로 비교해 볼 수 있어요.':'',questionText].filter(Boolean).join(' '),...(day&&freq&&time?{appGuide}:{}),...(!freq?{guidanceStep:'frequency',choices:['주 1회','주 2회','주 3회']}:day&&!time?{choices:['오전','오후','저녁']}:{})};
 }
 function nextPlan(previous,q,askedFrequency){
   const p={...previous};
@@ -78,7 +81,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const shelf=hold.test(q)||previous.context==='hold'&&/^(?:기간권|횟수권|잘 모르겠어요)[이예요인데요.\s?]*$/u.test(q);
   const existing=options=>respond(q,{rules,now,mode:'member',...options});
   const rateResponse=result=>result.source===sourcePrice?{...result,source:rates,sourceLabel:'11월 수강료 원문'}:result;
-  const planAsk=/어떤\s*수업|수업.{0,8}추천|처음|초보|일정을\s*짜/u.test(q)||weekly.test(q)&&/운동|다니|가고|방문|가능|퇴근/u.test(q);
+  const planAsk=/어떤\s*수업|수업.{0,8}추천|처음|초보|일정을\s*짜|(?:뭐|뭘|무엇)\s*(?:(?:부터|먼저)\s*)?(?:들어|들으면|시작)/u.test(q)||weekly.test(q)&&/운동|다니|가고|방문|가능|퇴근/u.test(q);
 
   if(asksRefund)return close({...respond('환불 상담',{rules,now,mode:'member'}),inquiry:'refund',topic:'refund'});
   if((!rateAsk.test(q)&&personal.test(q))||previous.topic==='member'&&(shortDate.test(q)||/^(?:그럼|그러면).*(?:언제까지|예약|몇\s*(?:회|번))/u.test(q))){
@@ -104,13 +107,19 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     const base=/여행|출장|휴가/u.test(q)?rule(rules,'holding-base'):'';
     return close({...result,text:[base,result.text].filter(Boolean).join(' '),inquiry:'staff',topic:'holding'});
   }
-  if(scheduleAsk.test(q)||['schedule','plan'].includes(previous.topic)&&shortDate.test(q)
-    ||previous.topic==='schedule'&&/다음\s*달|\d{1,2}\s*월|[월화수목금토일]\s*요일|주말|내일|모레/u.test(q)&&!rateAsk.test(q)&&!booking.test(q)){
-    const timetable=publishedTimetable(q,now);
-    return close({
-      text:timetable?'명지점 월간 예정표예요. 남은 자리와 당일 변경은 회원 앱에서 확인해 주세요.':
-        '이 날짜에 적용할 확인된 월간 예정표가 없어요. 명지점 시간표와 남은 자리는 회원 앱의 수업 목록에서 확인해 주세요.',
-      ...(timetable?{timetable,source:timetable.source,sourceLabel:'11월 명지점 시간표 원문'}:{}),appGuide,topic:'schedule'});
+  const scheduleFollow=previous.topic==='schedule'&&!rateAsk.test(q)&&!booking.test(q)&&
+    (shortWeekday.test(q)||shortDate.test(q)||scheduleContinuation.test(q)||
+      hasScheduleDate(q)&&/수업|시간|언제|몇\s*시|있어요|있나요/u.test(q));
+  if(scheduleAsk.test(q)||scheduleFollow||previous.topic==='plan'&&shortDate.test(q)){
+    const scheduleQuestion=scheduleFollow&&!hasScheduleDate(q)?previous.scheduleQuestion||q:q;
+    const keepUnverified=scheduleFollow&&previous.scheduleUnavailable&&!freshScheduleDate.test(q);
+    const scheduleDay=scheduleQuestion===previous.scheduleQuestion?previous.scheduleDay:null;
+    const timetable=keepUnverified?null:publishedTimetable(scheduleQuestion,now,{suggestedDay:scheduleDay});
+    const reply=close({
+      ...(timetable?{text:'명지점 월간 예정표예요. 남은 자리와 당일 변경은 회원 앱에서 확인해 주세요.',
+        timetable,source:timetable.source,sourceLabel:'11월 명지점 시간표 원문',appGuide}:unavailableTimetable),
+      localSchedule:!timetable||scheduleFollow,topic:'schedule'});
+    return {...reply,state:{...reply.state,scheduleQuestion,scheduleDay:timetable?.selectedDay??scheduleDay,scheduleUnavailable:!timetable}};
   }
   const commonRule=parking.test(q)?'other-facility':bookingOpen.test(q)&&!/취소|변경|해지/u.test(q)?'other-booking':'';
   if(commonRule){

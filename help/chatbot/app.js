@@ -252,7 +252,7 @@ function ask(question,{focusInput=true,useAi=false}={}){
   }
   if(!reply.clarify)memberPreferences=null;
   const packet=reply.memberLookup||reply.hideInput||connected?null:publicNaturalPacket(q,naturalHistory);
-  const natural=useAi&&naturalEnabled&&!reply.localPlan&&normalized!=='시간표'&&q!=='수업 시간'&&q!=='수강료'&&q!=='운동 계획'?packet:null;
+  const natural=useAi&&naturalEnabled&&!reply.localPlan&&!reply.localSchedule&&normalized!=='시간표'&&q!=='수업 시간'&&q!=='수강료'&&q!=='운동 계획'?packet:null;
   if(!natural){
     naturalHistory=[];
     finishTurn(q,!packet&&!connected?{...reply,hideInput:true}:reply,focusInput);return;
@@ -268,11 +268,13 @@ function ask(question,{focusInput=true,useAi=false}={}){
     if(pendingAi!==request)return;
     const follow=atLatest();
     pendingAi=null;loading.remove();
-    if(answer&&answer.link!=='clarify'){
+    const result=answer?.link==='clarify'&&!reply.clarify?reply:
+      answer?applyNaturalReply(reply.state,answer,new Date(),q):
+      reply.clarify?{...reply,...clarification}:{...reply,aiUnavailable:true};
+    if(answer&&(result.aiAssisted||result.officialOnly)){
       naturalHistory=[...natural.history,{role:'user',text:natural.question},
         {role:'assistant',text:answer.answer.normalize('NFKC')}].slice(-4);
-    }
-    const result=answer?applyNaturalReply(state,answer):reply.clarify?{...reply,...clarification}:{...reply,aiUnavailable:true};
+    }else if(result.localSchedule)naturalHistory=[];
     finishTurn(q,result,false,true,follow);
   });
 }

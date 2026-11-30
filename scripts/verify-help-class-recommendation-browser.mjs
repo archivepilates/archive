@@ -49,6 +49,12 @@ try{
           page.on('pageerror',err=>errors.push(err.message));
           await ctx.route('**/*',route=>{
             const req=route.request();
+            const requestUrl=new URL(req.url());
+            // Availability uses POST for the empty, consultation-bound preflight. Mock it
+            // without letting OTP, contact details or any real request leave the browser.
+            if(requestUrl.origin===origin&&requestUrl.pathname==='/api/member-access/availability'&&
+              req.method()==='POST'&&req.postData()==='{}'&&/^[a-zA-Z0-9_-]{43}$/.test(req.headers()['x-archive-conversation']||''))
+              return route.fulfill({json:{ok:true,remoteOtp:false}});
             if(!['GET','HEAD'].includes(req.method())){writes.push(req.method());return route.abort();}
             return new URL(req.url()).origin===origin?route.continue():route.abort();
           });
