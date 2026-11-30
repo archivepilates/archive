@@ -7,12 +7,13 @@ const {getFirestore,Timestamp}=require('firebase-admin/firestore');
 const consent='help-quality-2026-11-v1', day=86400000;
 const project='archive-pilates';
 const [action,...args]=process.argv.slice(2);
-if(!['status','enable','report','stop-and-purge','purge-expired'].includes(action)||
+if(!['status','retention','enable','report','stop-and-purge','purge-expired'].includes(action)||
   (['enable','stop-and-purge','purge-expired'].includes(action)?args[0]!==project:args.length>0)||
   (action==='enable'?args.length!==2:['stop-and-purge','purge-expired'].includes(action)&&args.length!==1))
-  throw Error('Use status/report, enable archive-pilates <ISO end>, or stop-and-purge/purge-expired archive-pilates');
+  throw Error('Use status/retention/report, enable archive-pilates <ISO end>, or stop-and-purge/purge-expired archive-pilates');
 if(process.env.FIRESTORE_EMULATOR_HOST)throw Error('Explicit production-only operator tool; emulator variable is set');
-const db=getFirestore(initializeApp({projectId:project,credential:applicationDefault()}));
+const credential=applicationDefault();
+const db=getFirestore(initializeApp({projectId:project,credential}));
 const control=db.collection('helpQaPilotControl').doc('active');
 const records=db.collection('helpQaPilotSessions');
 const now=Date.now();
@@ -21,10 +22,25 @@ function summary(snap){
   return {configured:snap.exists,enabled:d?.enabled===true&&d?.consent===consent&&/^[a-f0-9]{64}$/.test(d?.limiterKey??"")&&d?.endsAt?.toMillis()>now,
     endsAt:d?.endsAt?.toDate().toISOString()??null};
 }
+async function assertRetentionPolicies(){
+  const token=await credential.getAccessToken();
+  const expected=['helpQaPilotSessions','helpQaPilotControl'];
+  await Promise.all(expected.map(async group=>{
+    const resource='projects/'+project+'/databases/(default)/collectionGroups/'+group+'/fields/expireAt';
+    const response=await fetch('https://firestore.googleapis.com/v1/'+resource,{
+      headers:{Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(10000)});
+    const field=response.ok?await response.json():null;
+    if(field?.name!==resource||field.ttlConfig?.state!=='ACTIVE'){
+      throw Error('Pilot TTL is not independently confirmed ACTIVE: '+group);
+    }
+  }));
+}
+if(action==='retention'){await assertRetentionPolicies();console.log(JSON.stringify({active:true}));}
 if(action==='status')console.log(JSON.stringify(summary(await control.get())));
 if(action==='enable'){
   const end=Date.parse(args[1]);
   if(!Number.isFinite(end)||end<=now||end>now+21*day)throw Error('Pilot end must be in the next 21 days');
+  await assertRetentionPolicies();
   await db.runTransaction(async tx=>{
     const prev=await tx.get(control), previous=prev.data();
     const continuing=summary(prev).enabled;
