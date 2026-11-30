@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, lstatSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { archiveAutomationPath } from './lib/archive-automation-paths.mjs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { conversationTurn } from '../help/chatbot/conversation.js';
@@ -67,7 +67,8 @@ export function summarize(sessions) {
 }
 
 function outputDirectory() {
-  const parent=realpathSync(join(homedir(),'archive-automation','automation','state'));
+  const parent=archiveAutomationPath('automation','state');
+  if(realpathSync(parent)!==parent)throw new Error('QA output parent cannot be a nested symlink');
   const folder=join(parent,'help-synthetic-qa');
   try{mkdirSync(folder,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}
   const info=lstatSync(folder);
