@@ -1,6 +1,6 @@
 import { reusableQuestion } from './engine.js';
 import {conversationTurn} from './conversation.js';
-import {applyNaturalReply,publicNaturalPacket,requestNaturalReply,supportsNaturalChat} from './public-natural.js';
+import {applyNaturalReply,publicNaturalPacket,rememberPublicExchange,requestNaturalReply,supportsNaturalChat} from './public-natural.js';
 import {createMemberConnection} from './member-connection.js';
 import {chatQuestion,memberPlanIntent,memberPlanText,clarification} from './member-plan.js';
 
@@ -14,9 +14,10 @@ const shell=stream.closest('.help'), viewport=window.visualViewport;
 const atLatest=()=>stream.scrollHeight-stream.clientHeight-stream.scrollTop<=32;
 let viewportFrame=0, followOnFocus=false;
 let state={},rules=null,lastChoices,pendingAi=null;
-let naturalEnabled=false,naturalHistory=[],memberPreferences=null;
+let naturalEnabled=0,naturalHistory=[],naturalDialogue=null,memberPreferences=null;
+function clearPublicContext(){naturalHistory=[];naturalDialogue=null;}
 function updateAiControls(connected){
-  const enabled=naturalEnabled&&!connected;
+  const enabled=naturalEnabled>0&&!connected;
   get('chat-gpt-notice').hidden=!enabled;
   get('chat-gpt-label').hidden=!enabled;
   basicSend.hidden=!enabled;
@@ -169,7 +170,7 @@ const member=createMemberConnection({
     stream.querySelectorAll('[data-member-private]').forEach(row=>row.remove());
   },
   onAuthChange:connected=>{
-    naturalHistory=[];
+    clearPublicContext();
     memberPreferences=null;
     updateAiControls(connected);
     if(connected){
@@ -225,6 +226,7 @@ function finishPending(){
   const previous=pendingAi;pendingAi=null;
   previous.controller.abort();
   previous.loading.remove();
+  clearPublicContext();
   finishTurn(previous.q,basicReply(previous.q),false,true);
 }
 function ask(question,{focusInput=true,useAi=false}={}){
@@ -234,28 +236,32 @@ function ask(question,{focusInput=true,useAi=false}={}){
   member.interrupt();
   finishPending();
   if(/^(?:[0-9][\s-]*){6}$|인증\s*(?:번호|코드)[^0-9]{0,12}(?:[0-9][\s-]*){5}[0-9]/u.test(q.normalize('NFKC'))){
-    naturalHistory=[];
+    clearPublicContext();
     finishTurn(q,{text:'인증번호는 채팅이 아닌 회원 인증 창에 입력해 주세요.',state,hideInput:true},focusInput);
     return;
   }
-  const reply=basicReply(q);
   const connected=member.isConnected();
   const normalized=chatQuestion(q);
   const intent=memberPlanIntent(normalized,{connected,preferences:memberPreferences});
-  if(intent&&reusableQuestion(q)&&(!reply.hideInput||reply.memberLookup)){
-    naturalHistory=[];
+  const fallback=basicReply(q);
+  if(intent&&reusableQuestion(q)&&(!fallback.hideInput||fallback.memberLookup)){
+    clearPublicContext();
     if(connected&&intent.kind==='plan')memberPreferences={time:intent.time,frequency:intent.frequency};
     finishTurn(q,{text:connected?(intent.kind==='plan'?'수강권과 출석을 기준으로 다음 수업을 골라볼게요.':'본인의 최근 출석을 확인할게요.'):
       '등록된 휴대전화로 회원 인증을 하면 본인의 기록을 확인할 수 있어요.',
       state,memberIntent:intent},focusInput);
     return;
   }
-  if(!reply.clarify)memberPreferences=null;
-  const packet=reply.memberLookup||reply.hideInput||connected?null:publicNaturalPacket(q,naturalHistory);
-  const natural=useAi&&naturalEnabled&&!reply.localPlan&&!reply.localSchedule&&normalized!=='시간표'&&q!=='수업 시간'&&q!=='수강료'&&q!=='운동 계획'?packet:null;
+  // Only visitor-selected GPT sending takes this route. Authenticated sessions,
+  // direct shortcuts and the basic button never send their text or preferences.
+  const safePacket=connected?null:publicNaturalPacket(q,naturalHistory,{version:naturalEnabled||3,dialogue:naturalDialogue});
+  const allowed=!(fallback.hideInput||fallback.memberLookup||fallback.inquiry==='refund');
+  const natural=useAi&&naturalEnabled&&allowed?safePacket:null;
   if(!natural){
-    naturalHistory=[];
-    finishTurn(q,!packet&&!connected?{...reply,hideInput:true}:reply,focusInput);return;
+    const reply=fallback;
+    if(!reply.clarify)memberPreferences=null;
+    clearPublicContext();
+    finishTurn(q,!safePacket&&!connected?{...reply,hideInput:true}:reply,focusInput);return;
   }
   clearChoices();
   append('user',{text:q});
@@ -268,19 +274,23 @@ function ask(question,{focusInput=true,useAi=false}={}){
     if(pendingAi!==request)return;
     const follow=atLatest();
     pendingAi=null;loading.remove();
-    const result=answer?.link==='clarify'&&!reply.clarify?reply:
+    const reply=basicReply(q);
+    const unavailableSchedule=reply.localSchedule&&!reply.timetable;
+    const knownNext=state.guidedNext==='frequency'&&reply.localPlan&&reply.state.plan?.frequency;
+    const mismatchedPlan=knownNext&&answer?.dialogue&&(answer.dialogue.topic!=='plan'||answer.dialogue.frequency!==knownNext||answer.link==='pricing');
+    const result=unavailableSchedule||mismatchedPlan||answer?.link==='clarify'&&!reply.clarify?reply:
       answer?applyNaturalReply(reply.state,answer,new Date(),q):
       reply.clarify?{...reply,...clarification}:{...reply,aiUnavailable:true};
     if(answer&&(result.aiAssisted||result.officialOnly)){
-      naturalHistory=[...natural.history,{role:'user',text:natural.question},
-        {role:'assistant',text:answer.answer.normalize('NFKC')}].slice(-4);
-    }else if(result.localSchedule)naturalHistory=[];
+      naturalHistory=rememberPublicExchange(natural,answer.answer);
+      naturalDialogue=answer.dialogue??null;
+    }else if(result.localSchedule)clearPublicContext();
     finishTurn(q,result,false,true,follow);
   });
 }
 function welcome(){
   pendingAi?.controller.abort();pendingAi=null;
-  state={};naturalHistory=[];memberPreferences=null;clearChoices();input.value='';prompts.scrollLeft=0;stream.replaceChildren();
+  state={};clearPublicContext();memberPreferences=null;clearChoices();input.value='';prompts.scrollLeft=0;stream.replaceChildren();
   append('assistant',{welcome:true,text:'안녕하세요! ARCHIVE PILATES 명지점이에요.'});
 }
 for(const btn of prompts.querySelectorAll('[data-question]')){

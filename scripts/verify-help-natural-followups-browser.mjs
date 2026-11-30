@@ -32,13 +32,35 @@ try{
         const req=route.request(), url=new URL(req.url());
         if(url.origin!==origin)return route.abort();
         if(url.pathname==='/api/public-chat-intent'){
-          if(req.method()==='GET')return route.fulfill({json:{natural:true}});
+          if(req.method()==='GET')return route.fulfill({json:{natural:true,version:4}});
           const packet=req.postDataJSON();packets.push(packet);
-          const obscure=packet.question==='그건 좀 애매한 것 같은데요';
-          const schedule=packet.question.includes('들를 만한');
-          return route.fulfill({json:{ok:true,answer:obscure?'다시 알려주시겠어요?':schedule?'공개된 시간표예요.':'수강권 종류에 따라 달라요.',
-            details:[],link:obscure?'clarify':schedule?'schedule':'none',
-            scheduleDay:schedule?(packet.question.includes('다다음')?'수':'월'):null}});
+          assert.equal(packet.version,4);
+          const base={topic:'general',frequency:null,day:null,time:null,next:'none'};
+          let message={answer:'수강권 종류에 따라 달라요.',link:'none',details:[],scheduleDay:null,
+            dialogue:{...base,topic:'holding',next:'passType'}};
+          switch(packet.question){
+            case '저녁밥 먹기 전쯤 들를 만한 게 있을까요?':
+              message={...message,answer:'공개된 시간표예요.',link:'schedule',scheduleDay:'월',dialogue:{...base,topic:'schedule',day:'월'}};
+              break;
+            case '그러면 수요일은요?':
+              message={...message,answer:'공개된 시간표예요.',link:'schedule',scheduleDay:'수',dialogue:{...base,topic:'schedule',day:'수'}};
+              break;
+            case '그건 좀 애매한 것 같은데요':
+              message={answer:'다시 알려주시겠어요?',link:'clarify',details:[],scheduleDay:null};
+              break;
+            case '수업 추천해줘':
+              message={...message,answer:'일주일에 몇 번 정도 오실 수 있으세요?',dialogue:{...base,topic:'plan',next:'frequency'}};
+              break;
+            case '2':
+              assert.equal(packet.dialogue?.next,'frequency');
+              message={...message,answer:'주 2회면 어느 요일이 가장 편하세요?',dialogue:{...base,topic:'plan',frequency:2,next:'day'}};
+              break;
+            case '화요일이요':
+              assert.equal(packet.dialogue?.frequency,2);
+              message={...message,answer:'화요일에 어느 시간대가 편하세요?',dialogue:{...base,topic:'plan',frequency:2,day:'화',next:'time'}};
+              break;
+          }
+          return route.fulfill({json:{ok:true,...message}});
         }
         if(req.method()!=='GET'){writes.push(url.pathname);return route.abort();}
         if(url.pathname.startsWith('/api/'))return route.fulfill({json:{enabled:false}});
@@ -64,18 +86,18 @@ try{
       const second=await ask('그러면 수요일은요?',/확인된 월간 예정표가 없어요/,true);
       assert.equal(await second.locator('.timetable').count(),0);
       assert.equal(await second.getByRole('link',{name:'공식 앱 이용 안내'}).count(),1);
-      assert.equal(packets.length,1);
+      assert.equal(packets.length,2);
       await reset();
       await ask('12/2 시간표',/확인된 월간 예정표가 없어요/);
       await ask('그럼 금요일은요?',/확인된 월간 예정표가 없어요/);
-      assert.equal(packets.length,1);
+      assert.equal(packets.length,4);
       await reset();
       await ask('수업 추천해줘',/일주일에 몇 번/);
-      await ask('2',/주 2회 기준.*어느 요일/,true);
+      await ask('2',/주 2회.*어느 요일/,true);
       const preference=await ask('화요일이요',/어느 시간대가 편하세요/);
       await preference.getByRole('button',{name:'저녁',exact:true}).click();
       await page.locator('article.turn.assistant').last().getByText(/화요일 저녁.*주 2회/).waitFor();
-      assert.equal(packets.length,1);
+      assert.equal(packets.length,7);
       await reset();
       await ask('출장 때문에 못 가는데 잠깐 멈춰둘 수 있나요?',/수강권 종류에 따라 달라요/);
       await ask('그럼 2주도 될까요?',/수강권 종류에 따라 달라요/);
@@ -86,6 +108,14 @@ try{
       await ask('저는 김가람입니다',/정확히 이해하지 못했어요|개인정보/);
       assert.equal(await page.getByText('저는 김가람입니다',{exact:true}).count(),0);
       assert.equal(packets.length,n);
+      const basic=page.getByRole('button',{name:'기본 안내'});
+      await chat.fill('주차는 몇 시간 무료예요?');
+      await basic.click();
+      await page.locator('article.turn.assistant').last().getByText(/2시간 무료 주차/).waitFor();
+      assert.equal(packets.length,n);
+      await ask('출장 때문에 못 가는데 잠깐 멈춰둘 수 있나요?',/수강권 종류에 따라 달라요/);
+      assert.deepEqual(packets.at(-1).history,[]);
+      assert.equal(packets.at(-1).dialogue,null);
       assert.deepEqual(writes,[]);
       assert.deepEqual(errors,[]);
       results.push(name);

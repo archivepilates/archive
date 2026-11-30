@@ -44,7 +44,7 @@ try{
             };
           });
           const page=await ctx.newPage(), writes=[],errors=[];
-          if(live)await page.route('**/api/public-chat-intent?capabilities=natural',
+          if(live)await page.route(/\/api\/public-chat-intent\?capabilities=natural(?:&version=4)?$/,
             route=>route.fulfill({json:{natural:false}}));
           page.on('pageerror',err=>errors.push(err.message));
           await ctx.route('**/*',route=>{
@@ -233,7 +233,7 @@ try{
             }
             {
               const naturalRequests=[];
-              await page.route('**/api/public-chat-intent?capabilities=natural',
+              await page.route(/\/api\/public-chat-intent\?capabilities=natural(?:&version=4)?$/,
                 route=>route.fulfill({json:{natural:true}}));
               await page.route(requestUrl=>requestUrl.pathname==='/api/public-chat-intent'&&!requestUrl.search,route=>{
                 const packet=route.request().postDataJSON();
