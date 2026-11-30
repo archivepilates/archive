@@ -43,8 +43,8 @@ export function fixedCancellationScope(q,context=''){
  return 'clarify';
 }
 export function fixedPassRenewal(q,context=''){
- return (fixedTerm.test(q)||context==='fixed')&&/수강권|회원권/u.test(q)&&
-  /갱신|자동\s*(?:결제|재등록|연장)|끝나면|만료되면/u.test(q)&&!/취소|변경|해지|환불|홀딩/u.test(q.replace(skipEnding," "));
+ return (fixedTerm.test(q)||context==='fixed')&&/수강권|회원권|기간권|횟수권/u.test(q)&&
+  /갱신|자동\s*(?:결제|재등록|연장)|끝나면|만료되면|다\s*(?:쓰면|써도|썼(?:어요|는데|을\s*때)|사용하면|사용해도)|소진(?:이|을)?\s*(?:되면|되었|됐|하면|했)|(?:잔여\s*횟수|남은\s*횟수)(?:가|는)?\s*(?:없으면|0\s*회)/u.test(q)&&!/취소|변경|해지|환불|홀딩/u.test(q.replace(skipEnding," "));
 }
 export function fixedBookingDefinition(q,context=''){
  const mentionsFixed=fixedTerm.test(q);
@@ -86,7 +86,7 @@ export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}
  if(/환불/.test(q)&&!/홀딩이나 환불/.test(q))return {text:'개인별 환불 가능 여부와 금액은 직원이 계약·이용 이력을 확인해 안내해요. 여기서 환불을 실행하지 않아요. 직원 문의는 별도로 선택해 주세요.',source:'https://app.notion.com/p/313d49eae4bf80179269f09d02597ede'};
  if(/홀딩이나 환불/.test(q))return {text:'홀딩(일시정지)과 환불 중 무엇을 확인할까요?',context:'hold-choice',choices:['홀딩','환불']};
  const fixed=/고정/.test(q), flex=/자유/.test(q);
- if(fixedPassRenewal(q,context))return {text:'고정예약이 다음 달에도 이어지는 건 현재 수강권으로 이용할 수 있는 범위 안에서예요. 고정예약이 이어진다는 안내는 새 수강권이 자동으로 결제되거나 갱신된다는 뜻이 아니에요. 새 수강권 등록 여부는 직원에게 확인해 주세요.',context:'fixed',inquiry:'staff'};
+ if(fixedPassRenewal(q,context))return {text:'고정예약은 현재 수강권의 남은 횟수와 이용 기간 안에서만 이어져요. 고정예약이 새 수강권을 자동으로 결제하거나 갱신하지는 않아요. 새 수강권 등록 여부는 직원에게 확인해 주세요.',context:'fixed',inquiry:'staff'};
  const keep=fixedBookingKeepIntent(q,context);
  if(keep==='pause'){
    const result=fromRule(rules,'booking-fixed','고정예약 수업은 회차별 취소·변경이 불가해요. 예외 상담이 필요하면 직원에게 문의해 주세요.');
