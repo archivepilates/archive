@@ -19,7 +19,7 @@ export function testTurn(question,result){
 export function createQaPilot({panel,allowed=true,fetcher=fetch,clock=Date.now,makeId=()=>crypto.randomUUID()}){
   const toggle=panel.querySelector('input'), status=panel.querySelector('[role="status"]');
   const withdraw=panel.querySelector('button');
-  let ends=0, run=null, step=0, paused=false, member=false, generation=0, queue=Promise.resolve();
+  let ends=0, expiryTimer=0, run=null, step=0, paused=false, member=false, generation=0, queue=Promise.resolve();
   const enabled=()=>ends>clock()&&!member;
   const sync=(message='')=>{
     panel.hidden=!enabled()&&!run;
@@ -37,7 +37,12 @@ export function createQaPilot({panel,allowed=true,fetcher=fetch,clock=Date.now,m
   };
   if(allowed)void fetcher(endpoint,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(2500)})
     .then(r=>r.ok?r.json():null).then(v=>{
-      if(v?.enabled===true&&v.consent===consent&&Number.isSafeInteger(v.endsAt)){ends=v.endsAt;if(!run)sync();}
+      if(v?.enabled===true&&v.consent===consent&&Number.isSafeInteger(v.endsAt)){
+        ends=v.endsAt;if(!run)sync();
+        clearTimeout(expiryTimer);
+        expiryTimer=setTimeout(()=>{paused=true;sync('개선 테스트 기간이 끝나 대화를 더 기록하지 않아요.');},
+          Math.min(Math.max(0,ends-clock()),2147483647));
+      }
     }).catch(()=>{});
   toggle.addEventListener('change',()=>{
     if(!toggle.checked||!enabled()||run)return;
@@ -61,7 +66,7 @@ export function createQaPilot({panel,allowed=true,fetcher=fetch,clock=Date.now,m
     queue=queue.then(async()=>{
       try{
         if(await send({action:'withdraw',session})!==200)throw Error();
-        if(run===session){run=null;sync('기록 참여를 취소했고, 이 대화의 기록을 지웠어요.');}
+        if(run===session){run=null;sync('기록 참여를 취소했고, 이 대화의 운영 기록을 지웠어요.');}
       }catch{sync('지우지 못했어요. 다시 시도하거나 센터 데스크에 문의해 주세요.');}
       finally{withdraw.disabled=false;}
     });

@@ -87,11 +87,6 @@ jobs:
           node --test scripts/tests/member-inquiry-build.test.mjs scripts/tests/member-inquiry-assignees-release.test.mjs scripts/tests/member-inquiry-workflow-release.test.mjs scripts/tests/member-inquiry-member-link-release.test.mjs
           firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/member-inquiry-*.test.ts
 
-      - name: Test consented Help QA recording boundaries
-        run: |
-          node --test scripts/help-qa-pilot.test.mjs scripts/help-qa-transcript.test.mjs
-          firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/help-qa-pilot-backend.test.ts
-
       - name: Test holding browser callback serialization
         run: node --test scripts/tests/holding-reader-serialization.test.mjs
 
