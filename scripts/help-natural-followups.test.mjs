@@ -90,4 +90,9 @@ test('calendar corrections and Korean shorthand never display a different month'
   assert.equal(applyNaturalReply(prior.state,mockSchedule,tuesday,'오늘은요?').timetable.selectedDay,'화');
   const starter=turn('시간표',{},last);
   appOnly(turn('담주 월요일은요?',starter.state,last));
+  const baseSchedule=turn('시간표',{},tuesday);
+  for(const month of ['저번 달은요?','십이 월은요?','2027년은요?']){
+    appOnly(turn(month,baseSchedule.state,tuesday));
+    appOnly(applyNaturalReply(baseSchedule.state,mockSchedule,tuesday,month));
+  }
 });

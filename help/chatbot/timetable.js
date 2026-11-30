@@ -38,12 +38,10 @@ const numericDate=/(?:^|[^\d])(20\d{2}[-/.])?(\d{1,2})\s*[/.-]\s*(\d{1,2})(?![\d
 const explicitMonth=/(?:^|[^\d])(\d{1,2})\s*월(?!요일)/u;
 const explicitYear=/(20\d{2})\s*년/u;
 export function hasScheduleDate(question){
-  return weekdayPattern.test(question)||namedWeek.test(question)||relativeDay.test(question)||
-    koreanDate.test(question)||numericDate.test(question)||explicitMonth.test(question)||explicitYear.test(question)||
-    /주말|십이월|(?:다음|지난)\s*달|내년|작년/u.test(question);
+  return hasScheduleAnchor(question)||weekdayPattern.test(question)||/주말/u.test(question);
 }
 
-export const hasScheduleAnchor=question=>/오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(question);
+export const hasScheduleAnchor=question=>/오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|20\d{2}\s*년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(question);
 export function publishedTimetable(question,now,{suggestedDay=null}={}){
   const corrected=question.split(/(?:이|가)?\s*(?:아니라|말고|아니[,，])/u);
   const rest=corrected.at(-1)?.trim()??'';
@@ -54,7 +52,7 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   const monthDays=latest.match(/(?<!\d)\d{1,2}\s*일(?!요일)/gu)??[];
   if(numericCandidates.length+Math.max(months.length,monthDays.length)>1)return null;
   const today=calendar.format(now);
-  if(!today.startsWith('2026-11-')||/(?:다음|지난)\s*달|십이월|내년|작년/u.test(question))return null;
+  if(!today.startsWith('2026-11-')||/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(question))return null;
   const numeric=question.match(numericDate);
   const month=numeric?.[2]??question.match(explicitMonth)?.[1];
   const year=numeric?.[1]?.slice(0,4)??question.match(explicitYear)?.[1];

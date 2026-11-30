@@ -188,3 +188,12 @@ test("calendar corrections and numeric history cannot expose stale month facts",
     assert.equal((await generatePublicNaturalChat({...scoped,question:"이번 주 금요일은요?"},"test",friday,nov))?.scheduleDay,"금");
   }
 });
+
+test("an explicit future year still scopes undated follow-ups",async()=>{
+  const scoped={...turn,question:"그룹 가격은요?",history:[
+    {role:"user" as const,text:"2027년 수강료 알려주세요"},
+    {role:"assistant" as const,text:"확인된 가격은 아직 없어요."}]};
+  const pricing=provider("공개 기준이에요.","none",["price-0"]);
+  assert.equal(await generatePublicNaturalChat(scoped,"test",pricing,nov),null);
+  assert.equal((await generatePublicNaturalChat({...scoped,question:"2026년 11월 수강료는요?"},"test",pricing,nov))?.link,"pricing");
+});
