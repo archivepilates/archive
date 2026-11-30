@@ -85,6 +85,9 @@ test('an introduction does not displace the actual cancellation, trial or direct
     assert.equal(result.localPlanReady,undefined);
     assert.doesNotMatch(result.text,/몇 번/u);
   }
+  const workingHours=turn('퇴근 시간이 고정이라 필라테스 수업 들어보려고 하는데');
+  assert.equal(workingHours.localPlanReady,true);
+  assert.match(workingHours.text,/몇 번/u);
 });
 test('returning member: expired product clarification keeps the renewal context without promising an extension',()=>{
   const first=turn('수강권 기간이 끝났는데 남은 횟수가 좀 있어요. 다시 시작하려면 어떻게 해요?');

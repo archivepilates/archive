@@ -17,6 +17,7 @@ const rateAsk=/수강료|가격|비용|얼마(?!나)|프로모션|특가|블랙�
 const otherMember=/(?:친구|가족|배우자|타인|다른\s*회원).{0,14}(?:수강권|잔여|출석|이력)/u;
 const personal=/(?:내|제|저의)\s*(?:수강권|시간표|예약|출석)|잔여\s*횟수|몇\s*(?:회|번)\s*남|수강\s*이력|출석\s*기록|패스키|회원\s*인증|(?:기간권|횟수권).{0,16}(?:만료일|만료\s*날짜).{0,14}(?:확인|어디|조회)/u;
 const booking=/예약|취소|고정|(?:자유\s*예약)|(?:해지|종료)/u;
+const bookingIntent=/예약|취소|(?:고정|자유)\s*(?:수업|예약).{0,12}(?:변경|해지|종료|가능)/u;
 const refund=/환불|돈.{0,8}돌려/u;
 const expiredPass=/만료\s*(?:됐|됬|되었|된|됨)|(?:기간|기한)(?:이|은)?\s*(?:끝났|끝난|끝나서|지났|지난|지나서)|이미\s*끝(?:났|난)/u;
 const unusedPass=/남(?:은|았|아)|잔여|미사용|연장|다시\s*(?:시작|등록)/u;
@@ -198,7 +199,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     topic:'plan',planDetail:detail});
     return {...result,state:{...result.state,routine:'daily'}};
   }
-  if(!booking.test(q)&&(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency))){
+  if(!bookingIntent.test(q)&&(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency))){
     if(starter)plan.beginner=true;
     const canOffer=plan.day&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
     const guidedStart=starter||previous.guidedStarter===true&&previous.topic==='plan'&&
@@ -215,7 +216,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const result=rateResponse(existing({context:continuation?previous.context:''}));
   if(result.unknown)return clarify();
   return close({...result,...(result.memberApp?{appGuide}:{}),
-    ...(booking.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
+    ...(bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
     ...(booking.test(q)&&!(result.choices?.length)?{inquiry:'staff'}:{}),
     topic:result.memberLookup?'member':booking.test(q)||continuation?'booking':result.context==='pass'?'pricing':''});
 }
