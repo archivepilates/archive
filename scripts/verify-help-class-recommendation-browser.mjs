@@ -44,11 +44,17 @@ try{
             };
           });
           const page=await ctx.newPage(), writes=[],errors=[];
-          if(live)await page.route('**/api/public-chat-intent?capabilities=natural',
+          if(live)await page.route(/\/api\/public-chat-intent\?capabilities=natural(?:&version=4)?$/,
             route=>route.fulfill({json:{natural:false}}));
           page.on('pageerror',err=>errors.push(err.message));
           await ctx.route('**/*',route=>{
             const req=route.request();
+            const requestUrl=new URL(req.url());
+            // Availability uses POST for the empty, consultation-bound preflight. Mock it
+            // without letting OTP, contact details or any real request leave the browser.
+            if(requestUrl.origin===origin&&requestUrl.pathname==='/api/member-access/availability'&&
+              req.method()==='POST'&&req.postData()==='{}'&&/^[a-zA-Z0-9_-]{43}$/.test(req.headers()['x-archive-conversation']||''))
+              return route.fulfill({json:{ok:true,remoteOtp:false}});
             if(!['GET','HEAD'].includes(req.method())){writes.push(req.method());return route.abort();}
             return new URL(req.url()).origin===origin?route.continue():route.abort();
           });
@@ -227,7 +233,7 @@ try{
             }
             {
               const naturalRequests=[];
-              await page.route('**/api/public-chat-intent?capabilities=natural',
+              await page.route(/\/api\/public-chat-intent\?capabilities=natural(?:&version=4)?$/,
                 route=>route.fulfill({json:{natural:true}}));
               await page.route(requestUrl=>requestUrl.pathname==='/api/public-chat-intent'&&!requestUrl.search,route=>{
                 const packet=route.request().postDataJSON();

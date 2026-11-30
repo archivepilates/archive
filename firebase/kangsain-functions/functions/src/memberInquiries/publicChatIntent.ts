@@ -70,7 +70,8 @@ export function createHelpPublicChatHandler(deps={
     response.set("Cache-Control","private, no-store");
     response.set("X-Content-Type-Options","nosniff");
     if(req.method==="GET"&&req.query?.capabilities==="natural"){
-      response.status(200).json({natural:natural.enabled()&&deps.enabled()});return;
+      const enabled=natural.enabled()&&deps.enabled();
+      response.status(200).json({natural:enabled,...(enabled&&req.query?.version==="4"?{version:4}:{})});return;
     }
     if(req.method!=="POST"){response.status(405).json({ok:false});return;}
     if(!allowedOrigins.has(req.get("origin")??"")){response.status(403).json({ok:false});return;}

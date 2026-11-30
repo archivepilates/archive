@@ -124,3 +124,52 @@ test("explicit clarify response cannot carry policy facts and becomes clickable 
   assert.deepEqual(result,{answer:"제가 질문을 정확히 이해하지 못했어요.",link:"clarify",details:[],scheduleDay:null});
   assert.equal(await generatePublicNaturalChat(turn,"test",provider("조금 더 알려주세요","clarify",["price-0"]),nov),null);
 });
+
+const structured=(data:Record<string,unknown>):typeof fetch=>async()=>Response.json({
+  status:"completed",output:[{type:"message",role:"assistant",status:"completed",
+    content:[{type:"output_text",text:JSON.stringify(data)}]}]
+});
+const expectedPlan={topic:"plan",frequency:2,day:null,time:"저녁",next:"day"} as const;
+const previousPlan={...expectedPlan,frequency:null,next:"frequency"} as const;
+
+test("v4 interprets short public follow-ups once and returns bounded preferences",async()=>{
+  const packet={version:4 as const,consent:true as const,question:"두 번 정도요",history:[],dialogue:previousPlan};
+  let calls=0;
+  const answer=await generatePublicNaturalChat(packet,"test",async(url,options)=>{
+    calls++;
+    const request=JSON.parse(String(options?.body));
+    assert.equal(request.store,false);
+    assert.equal(request.input.at(-1).content,"두 번 정도요");
+    assert.deepEqual(JSON.parse(request.input[0].content).previousDialogue,previousPlan);
+    assert.equal(request.text.format.schema.properties.dialogue.additionalProperties,false);
+    assert.match(request.instructions,/bare '2'/);
+    return structured({answer:"퇴근 후 주 두 번으로 생각하시는군요. 어느 요일이 편하세요?",link:"none",factIds:[],dialogue:expectedPlan})(url,options);
+  },nov);
+  assert.equal(calls,1);
+  assert.deepEqual(answer?.dialogue,expectedPlan);
+  assert.deepEqual(answer?.details,[]);
+  for(const invalid of [{...expectedPlan,frequency:8},{...expectedPlan,member:"private"},{...expectedPlan,topic:"private"},{...expectedPlan,day:"비공개"}]){
+    assert.equal(parsePublicNaturalChat({...packet,dialogue:invalid}),null);
+    assert.equal(await generatePublicNaturalChat(packet,"test",structured({answer:"확인할게요.",link:"none",factIds:[],dialogue:invalid}),nov),null);
+  }
+});
+
+test("v4 never turns conversation preferences into price, availability or hold facts",async()=>{
+  const p={version:4 as const,consent:true as const,question:"12/2 저녁에 가능해요?",history:[],dialogue:null};
+  for(const link of ["schedule","pricing"]){
+    assert.equal(await generatePublicNaturalChat(p,"test",structured({answer:"공개 안내예요.",link,
+      factIds:link==="schedule"?["schedule-2"]:["price-0"],dialogue:expectedPlan}),nov),null);
+  }
+  const boundary=new Date("2026-11-30T15:30:00+09:00");
+  for(const question of ["이번 주 수요일 저녁","다음 주 월요일"]){
+    assert.equal(await generatePublicNaturalChat({...p,question},"test",structured({answer:"공개 안내예요.",link:"schedule",
+      factIds:["schedule-2"],dialogue:expectedPlan}),boundary),null);
+  }
+  const h={...p,question:"잠깐 쉬었다가 이어갈 수 있을까요?"};
+  const hold={topic:"holding",frequency:null,day:null,time:null,next:"passType"};
+  const r=await generatePublicNaturalChat(h,"test",structured({answer:"전체 기간의 90%까지 이용해요.",link:"none",
+    factIds:["holding-base"],dialogue:hold}),nov);
+  assert(!JSON.stringify(r).includes("90%"));
+  assert.match(r?.details.join("")??"",/20%/u);
+  assert.deepEqual(r?.dialogue,hold);
+});

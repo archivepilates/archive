@@ -1,6 +1,6 @@
 import {clarification} from './member-plan.js';
 import {healthInput,privateInput} from './privacy.js';
-import {publishedTimetable} from './timetable.js';
+import {hasScheduleDate,publishedTimetable,unavailableTimetable} from './timetable.js';
 
 const endpoint='/api/public-chat-intent';
 const privateTopic=/(?:내|제|저의)\s*(?:이름|성함|수강권|회원권|시간표|홀딩|예약|출석|결제|환불|주소|기록|계정)|다른\s*(?:회원|사람)|(?:몇\s*(?:회|번)|수강권).{0,8}남았|(?:잔여\s*횟수|출석\s*기록|수강\s*이력|이용\s*내역|결제\s*내역|패스키)|회원\s*(?:정보|번호|기록|인증)|전화\s*번호|연락처|생년월일|주민\s*번호|비밀번호|인증\s*(?:번호|코드)|계좌|진단서|질환|약물|알레르기|[@<>]|https?:|\bwww\.|(?:\d[\s.()+-]*){8,}|(?<!\d)\d{6}(?!\d)/iu;
@@ -14,18 +14,38 @@ const sources={
   pricing:['공식 수강료 안내','https://archivepilates.notion.site/'],
   app:['스튜디오메이트 회원 앱 안내','https://archivepilates.notion.site/studiomate']
 };
+const dialogueTopics=['general','plan','schedule','pricing','holding','booking'];
+const dialogueDays=['월','화','수','목','금','토','일'];
+const dialogueTimes=['오전','오후','저녁'];
+const nextSteps=['none','frequency','day','time','passType'];
+export function validatedDialogue(value){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='day,frequency,next,time,topic'
+    ||!dialogueTopics.includes(value.topic)||!nextSteps.includes(value.next)
+    ||(value.frequency!==null&&!(Number.isInteger(value.frequency)&&value.frequency>=1&&value.frequency<=7))
+    ||(value.day!==null&&!dialogueDays.includes(value.day))||(value.time!==null&&!dialogueTimes.includes(value.time)))return null;
+  return {topic:value.topic,frequency:value.frequency,day:value.day,time:value.time,next:value.next};
+}
 export async function supportsNaturalChat(fetcher=fetch){
   try{
-    const response=await fetcher(endpoint+'?capabilities=natural',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(2000)});
-    return response.ok&&(await response.json()).natural===true;
-  }catch{return false;}
+    const response=await fetcher(endpoint+'?capabilities=natural&version=4',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(2000)});
+    if(!response.ok)return 0;
+    const value=await response.json();
+    return value.natural===true?(value.version===4?4:3):0;
+  }catch{return 0;}
 }
-export function publicNaturalPacket(question,history){
+function publicText(text){
+  return Boolean(text)&&!privateInput(text)&&!healthInput.test(text)&&!privateTopic.test(text)&&!identityHint.test(text)
+    &&!/[\p{Cc}\p{Cf}]/u.test(text)&&[...text.matchAll(namePattern)].every(m=>publicNames.has(m[1]));
+}
+export function publicNaturalPacket(question,history,{version=3,dialogue=null}={}){
   const text=question.normalize('NFKC').trim();
-  if(!text||text.length>180
-    ||privateInput(text)||healthInput.test(text)||privateTopic.test(text)||identityHint.test(text)||/[\p{Cc}\p{Cf}]/u.test(text)
-    ||[...text.matchAll(namePattern)].some(m=>!publicNames.has(m[1])))return null;
-  return {version:3,consent:true,question:text,history:history.slice(-4)};
+  if(text.length>180||!publicText(text))return null;
+  return {version,consent:true,question:text,history:history.slice(-4),...(version===4?{dialogue:validatedDialogue(dialogue)}:{})};
+}
+export function rememberPublicExchange(packet,answer){
+  const text=typeof answer==='string'?answer.trim().normalize('NFKC'):'';
+  if(text.length>320||!publicText(text))return [];
+  return [...packet.history,{role:'user',text:packet.question},{role:'assistant',text}].slice(-4);
 }
 export async function requestNaturalReply(packet,controller,fetcher=fetch){
   const timeout=setTimeout(()=>controller.abort(),9700);
@@ -39,16 +59,46 @@ export async function requestNaturalReply(packet,controller,fetcher=fetch){
       ||!Array.isArray(reply.details)||reply.details.length>5||!reply.details.every(v=>typeof v==='string'&&v.length<=420)
       ||reply.scheduleDay!==null&&!/^[월화수목금토일]$/u.test(reply.scheduleDay)
       ||typeof reply.link!=='string'||!['none','staff','clarify'].includes(reply.link)&&!Object.hasOwn(sources,reply.link))return null;
-    return {answer:reply.answer,link:reply.link,details:reply.details,scheduleDay:reply.scheduleDay,officialOnly:reply.officialOnly===true};
+    const dialogue=reply.dialogue===undefined?null:validatedDialogue(reply.dialogue);
+    if((reply.dialogue!==undefined&&!dialogue)||(packet.version===4&&reply.link!=='clarify'&&!dialogue))return null;
+    return {answer:reply.answer,link:reply.link,details:reply.details,scheduleDay:reply.scheduleDay,
+      officialOnly:reply.officialOnly===true,...(dialogue?{dialogue}:{})};
   }catch{return null;}
   finally{clearTimeout(timeout);}
 }
-export function applyNaturalReply(state,reply,now=new Date()){
+const choicesByStep={frequency:['주 1회','주 2회','주 3회'],day:['월요일','화요일','수요일','목요일','금요일','토요일','일요일'],
+  time:['오전','오후','저녁'],passType:['기간권','횟수권','잘 모르겠어요']};
+function dialogueState(state,dialogue){
+  if(!dialogue)return state;
+  const topic=dialogue.topic==='general'?'':dialogue.topic;
+  if(topic==='schedule')return {...state,topic};
+  const plan=topic==='plan'?{
+    ...(dialogue.frequency?{frequency:dialogue.frequency}:{}),...(dialogue.day?{day:dialogue.day}:{}),
+    ...(dialogue.time?{time:dialogue.time}:{})
+  }:topic===state.topic?state.plan:{};
+  return {topic,plan,context:topic==='holding'?'hold':topic===state.topic?state.context:'',
+    ...(topic==='pricing'&&state.topic==='pricing'&&state.passConsultation?{passConsultation:state.passConsultation}:{}),
+    ...(dialogue.next==='frequency'&&['plan','pricing'].includes(topic)?{guidedNext:'frequency'}:{})};
+}
+export function applyNaturalReply(state,reply,now=new Date(),question=''){
   if(reply.link==='clarify')return {...clarification,state,clarify:true};
+  const dialogue=validatedDialogue(reply.dialogue);
+  const scheduleLink=reply.link==='schedule';
+  const isSchedule=scheduleLink||dialogue?.topic==='schedule';
+  const relevantQuestion=hasScheduleDate(question)?question:
+    state.topic==='schedule'&&state.scheduleQuestion?state.scheduleQuestion:question;
+  const suggestedDay=state.topic==='schedule'&&!hasScheduleDate(question)?
+    state.scheduleDay??reply.scheduleDay:reply.scheduleDay;
+  const timetable=isSchedule?publishedTimetable(relevantQuestion,now,{suggestedDay}):null;
+  const scheduleState={...dialogueState(state,dialogue),topic:'schedule',scheduleQuestion:relevantQuestion,scheduleDay:timetable?.selectedDay??suggestedDay,scheduleUnavailable:!timetable};
+  if(isSchedule&&!timetable)return {...unavailableTimetable,state:scheduleState,localSchedule:true};
   const source=Object.hasOwn(sources,reply.link)?sources[reply.link]:null;
-  const timetable=reply.link==='schedule'?publishedTimetable(reply.scheduleDay?reply.scheduleDay+'요일':'시간표',now):null;
-  return {text:[reply.answer,...reply.details].join('\n\n'),state,aiAssisted:!reply.officialOnly,officialOnly:reply.officialOnly,
+  const next=dialogue?.next, choices=Object.hasOwn(choicesByStep,next)?choicesByStep[next]:null;
+  const asksForKnown=next==='frequency'&&dialogue.frequency||next==='day'&&dialogue.day||next==='time'&&dialogue.time;
+  return {text:[reply.answer,...reply.details].join('\n\n'),state:isSchedule?scheduleState:dialogueState(state,dialogue),
+    ...(choices&&!asksForKnown?{choices}:{}),
+    aiAssisted:!reply.officialOnly,officialOnly:reply.officialOnly,
     ...(source?{sourceLabel:source[0],source:source[1]}:{}),
-    ...(timetable?{timetable}:{}),
+    ...(scheduleLink&&timetable?{timetable}:{}),
     ...(reply.link==='staff'?{inquiry:'staff'}:{})};
 }
