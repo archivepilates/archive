@@ -1,6 +1,6 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
-import { fixedBookingDefinition, fixedCancellationScope, respond, reusableQuestion } from './engine.js';
+import { fixedBookingDefinition, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
@@ -124,10 +124,8 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     const reply=respond('내 수강권',{rules,now,mode:'member'});
     return close({...reply,appGuide,topic:'member'});
   }
-  if((previous.context==='fixed'||/고정\s*(?:예약|반|수업)/u.test(q))&&
-    /수강권|회원권/u.test(q)&&/자동\s*(?:갱신|결제|재등록|연장)|끝나면|만료되면/u.test(q)&&!/취소|변경|해지/u.test(q)){
-    return close({text:'고정예약이 다음 달에도 이어지는 건 현재 수강권으로 이용할 수 있는 범위 안에서예요. 고정예약이 이어진다는 안내는 새 수강권이 자동으로 결제되거나 갱신된다는 뜻이 아니에요. 새 수강권 등록 여부는 직원에게 확인해 주세요.',
-      topic:'booking',context:'fixed',officialOnly:true,localPolicy:true,inquiry:'staff'});
+  if(fixedPassRenewal(q,previous.context)){
+    return close({...existing({context:previous.context}),topic:'booking',officialOnly:true,localPolicy:true});
   }
   if(fixedBookingDefinition(q,previous.context)){
     return close({...existing({context:previous.context}),topic:'booking',context:'fixed',officialOnly:true,localPolicy:true});

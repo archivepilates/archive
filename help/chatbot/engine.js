@@ -29,9 +29,13 @@ export function fixedCancellationScope(q,context=''){
    q!==withoutStart||futureSeries.test(q)&&(startsLater.test(q)||monthModifiesFixed.test(q)||!futureMonth.test(q))))return 'end';
  return 'clarify';
 }
+export function fixedPassRenewal(q,context=''){
+ return (fixedTerm.test(q)||context==='fixed')&&/수강권|회원권/u.test(q)&&
+  /갱신|자동\s*(?:결제|재등록|연장)|끝나면|만료되면/u.test(q)&&!/취소|변경|해지|환불|홀딩/u.test(q);
+}
 export function fixedBookingDefinition(q,context=''){
  const mentionsFixed=fixedTerm.test(q);
- if(fixedBookingEndIntent.test(q)||/취소|변경|중단|환불|홀딩|신청|지금|자리|(?:수강권|회원권).{0,18}(?:갱신|자동\s*결제|자동\s*재등록|자동\s*연장)|자유\s*예약/u.test(q))return false;
+ if(fixedBookingEndIntent.test(q)||fixedPassRenewal(q,context)||/취소|변경|중단|환불|홀딩|신청|지금|자리|자유\s*예약/u.test(q))return false;
  return mentionsFixed&&/(?:뭐|무슨|무엇|어떤\s*(?:뜻|방식)|설명|뜻|알려|정의|이용\s*방식|어떻게\s*(?:되|돼|운영)|한\s*달|미리|계속|다음\s*달|매달|자동)/u.test(q)
   ||(mentionsFixed||context==='fixed')&&/(?:계속|다음\s*달|매달|자동).{0,20}(?:이어|잡히|잡혀|예약|되나요|돼요|돼)|^(?:그럼\s*)?(?:계속|매달|다음\s*달)(?:은|도|이요|요)?[.?!\s]*$/u.test(q);
 }
@@ -69,6 +73,7 @@ export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}
  if(/환불/.test(q)&&!/홀딩이나 환불/.test(q))return {text:'개인별 환불 가능 여부와 금액은 직원이 계약·이용 이력을 확인해 안내해요. 여기서 환불을 실행하지 않아요. 직원 문의는 별도로 선택해 주세요.',source:'https://app.notion.com/p/313d49eae4bf80179269f09d02597ede'};
  if(/홀딩이나 환불/.test(q))return {text:'홀딩(일시정지)과 환불 중 무엇을 확인할까요?',context:'hold-choice',choices:['홀딩','환불']};
  const fixed=/고정/.test(q), flex=/자유/.test(q);
+ if(fixedPassRenewal(q,context))return {text:'고정예약이 다음 달에도 이어지는 건 현재 수강권으로 이용할 수 있는 범위 안에서예요. 고정예약이 이어진다는 안내는 새 수강권이 자동으로 결제되거나 갱신된다는 뜻이 아니에요. 새 수강권 등록 여부는 직원에게 확인해 주세요.',context:'fixed',inquiry:'staff'};
  if(fixedBookingDefinition(q,context))return {...fromRule(rules,'fixed-base',fixedBase),context:'fixed',fixedDefinition:true};
  const fixedScope=fixedCancellationScope(q,context);
  if(fixedScope==='clarify')return {text:'예약한 수업 한 회차를 취소하려는 건가요, 아니면 다음 달부터 고정예약 자체를 중단하려는 건가요?',context:'fixed',choices:fixedCancelChoices};

@@ -295,7 +295,11 @@ test('fixed booking understands short names, effective dates and pass renewal fo
   assert.match(conversationTurn(q,fixed,opts).text,/한 회차의 예외 검토/u,q);
  }
  assert.match(conversationTurn('다음 달도 계속 잡히나요?',fixed,opts).text,/다음 달 예약도 이어져요/u);
- assert.match(conversationTurn('수강권 끝나면 자동 갱신돼요?',fixed,opts).text,/자동으로 결제되거나 갱신된다는 뜻이 아니에요/u);
+ for(const [q,previous] of [['수강권 끝나면 자동 갱신돼요?',fixed],['고정예약 수강권이 매달 갱신되나요?',{}],['그럼 회원권이 갱신돼요?',fixed]]){
+  const r=conversationTurn(q,previous,opts);
+  assert.match(r.text,/자동으로 결제되거나 갱신된다는 뜻이 아니에요/u,q);assert.equal(r.localPolicy,true);
+  assert.doesNotMatch(r.text,/한 회차의 예외 검토/u,q);
+ }
  assert.doesNotMatch(conversationTurn('수강권 끝나면 자동 갱신돼요?',{},opts).text,/고정예약이 다음 달/u);
 });
 
