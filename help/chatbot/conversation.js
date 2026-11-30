@@ -1,6 +1,6 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
-import { fixedBookingDefinition, fixedBookingEndIntent, respond, reusableQuestion } from './engine.js';
+import { fixedBookingDefinition, fixedCancellationScope, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
@@ -126,6 +126,12 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   }
   if(fixedBookingDefinition(q,previous.context)){
     return close({...existing({context:previous.context}),topic:'booking',context:'fixed',officialOnly:true,localPolicy:true});
+  }
+  const fixedScope=fixedCancellationScope(q,previous.context);
+  if(fixedScope){
+    const result=existing({context:previous.context});
+    return close({...result,topic:'booking',localPolicy:true,
+      ...(result.choices?.length?{}:{inquiry:'staff'})});
   }
   if(repairAsk.test(q))return clarify();
   const product=publicPassExplanation(q,previous,plan);
@@ -273,7 +279,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const result=rateResponse(existing({context:continuation?previous.context:''}));
   if(result.unknown)return clarify();
   return close({...result,...(result.memberApp?{appGuide}:{}),
-    ...(result.context==='fixed'&&(continuation&&previous.context==='fixed'||fixedBookingEndIntent.test(q))
+    ...(result.context==='fixed'&&continuation&&previous.context==='fixed'
       ||bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
     ...(booking.test(q)&&!(result.choices?.length)?{inquiry:'staff'}:{}),
     topic:result.memberLookup?'member':booking.test(q)||continuation?'booking':result.context==='pass'?'pricing':''});
