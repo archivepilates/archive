@@ -76,3 +76,23 @@ test('natural packets still exclude member identity, other records, health and a
   const h=[{role:'user',text:'출장 때문에 잠깐 못 가는데 멈출 수 있나요?'},{role:'assistant',text:'수강권 종류에 따라 달라요.'}];
   assert.deepEqual(publicNaturalPacket(q,h),{version:3,consent:true,question:q,history:h});
 });
+
+test('calendar corrections and Korean shorthand never display a different month',()=>{
+  for(const q of ['담주 월요일은요?','11월 30일이 아니라 12월 2일이요','11월 30일 또는 12월 2일','11/30 또는 12/2']){
+    assert.equal(publishedTimetable(q,last),null,q);
+    appOnly(applyNaturalReply({},mockSchedule,last,q));
+  }
+  assert.equal(publishedTimetable('12월 2일 말고 11월 30일이요',last).selectedDay,'월');
+  assert.equal(publishedTimetable('저번주 금욜',last).selectedDay,'금');
+  const prior=applyNaturalReply({},mockSchedule,tuesday,'12/2 저녁 시간표');
+  appOnly(applyNaturalReply(prior.state,mockSchedule,tuesday,'금요일은요?'));
+  appOnly(turn('금요일은요?',prior.state,tuesday));
+  assert.equal(applyNaturalReply(prior.state,mockSchedule,tuesday,'오늘은요?').timetable.selectedDay,'화');
+  const starter=turn('시간표',{},last);
+  appOnly(turn('담주 월요일은요?',starter.state,last));
+  const baseSchedule=turn('시간표',{},tuesday);
+  for(const month of ['저번 달은요?','십이 월은요?','2027년은요?']){
+    appOnly(turn(month,baseSchedule.state,tuesday));
+    appOnly(applyNaturalReply(baseSchedule.state,mockSchedule,tuesday,month));
+  }
+});

@@ -1,7 +1,7 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
 import { respond, reusableQuestion } from './engine.js';
-import { hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
+import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation } from './pass-consultation.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
@@ -26,7 +26,6 @@ const dailyRoutine=/매일|날마다|매\s*일|하루(?:에)?\s*(?:한|1)\s*(?:�
 const shortDaily=/^(?:그럼\s*|그러면\s*)?(?:매일|날마다)\s*(?:은|는|도|요|이요)?[.!?~\s]*$/u;
 const scheduleContinuation=/^(?:(?:그럼|그러면)\s*)?(?:(?:오전|오후|저녁|아침|퇴근\s*후)\s*(?:엔|에는|은|는|에|요|이요|에도)?(?:요)?|(?:몇\s*시|몇\s*시부터)(?:예요|인가요|요)?)[.!?~\s]*$/u;
 const shortWeekday=/^(?:(?:그럼|그러면|혹시)\s*)?(?:[월화수목금토일]\s*(?:요일|욜)|주말)(?:\s*(?:오전|아침|오후|저녁|퇴근\s*후))?\s*(?:인가요|이요|요|엔|에는|은|는|도|에|에도|만)?(?:요)?[.!?~\s]*$/u;
-const freshScheduleDate=/오늘|내일|모레|어제|(?:이번|다음|지난)\s*(?:주(?!말)|달)|(?:^|[^\d])\d{1,2}\s*[월일](?!요일)|\d[/.\-]\s*\d|내년|작년|십이월/u;
 const shortDate=/^(?:그럼\s*|그러면\s*)?(?:오늘|내일|모레|어제)\s*(?:은|는|도|요|이요)?(?:요)?[.!?~\s]*$/u;
 const repairAsk=/^(?:지금\s*)?(?:계속\s*)?(?:이상해(?:요)?|그게\s*아니(?:에요|야)|그거\s*아닌데(?:요)?|다시\s*(?:설명해\s*줘|말해\s*줘))(?:[.!?~\s]*)$/u;
 const routineChoice={
@@ -109,10 +108,10 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   }
   const scheduleFollow=previous.topic==='schedule'&&!rateAsk.test(q)&&!booking.test(q)&&
     (shortWeekday.test(q)||shortDate.test(q)||scheduleContinuation.test(q)||
-      hasScheduleDate(q)&&/수업|시간|언제|몇\s*시|있어요|있나요/u.test(q));
+      hasScheduleAnchor(q)||hasScheduleDate(q)&&/수업|시간|언제|몇\s*시|있어요|있나요/u.test(q));
   if(scheduleAsk.test(q)||scheduleFollow||previous.topic==='plan'&&shortDate.test(q)){
     const scheduleQuestion=scheduleFollow&&!hasScheduleDate(q)?previous.scheduleQuestion||q:q;
-    const keepUnverified=scheduleFollow&&previous.scheduleUnavailable&&!freshScheduleDate.test(q);
+    const keepUnverified=scheduleFollow&&previous.scheduleUnavailable&&!hasScheduleAnchor(q);
     const scheduleDay=scheduleQuestion===previous.scheduleQuestion?previous.scheduleDay:null;
     const timetable=keepUnverified?null:publishedTimetable(scheduleQuestion,now,{suggestedDay:scheduleDay});
     const reply=close({
