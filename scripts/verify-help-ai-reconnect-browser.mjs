@@ -30,7 +30,7 @@ try{
      }
      if(url.pathname==='/api/public-chat-intent'&&req.method()==='POST'){
        const packet=req.postDataJSON();posts.push(packet);
-       if(['운동계획','수강료'].includes(packet.question))return route.fulfill({status:503,json:{ok:false}});
+       if(['운동계획','현재 수강료가 얼마예요?'].includes(packet.question))return route.fulfill({status:503,json:{ok:false}});
        if(packet.question==='4')return route.fulfill({json:{ok:true,answer:'주 4회로 잡고 어떤 요일이 편한지 볼까요?',link:'none',details:[],scheduleDay:null,
          dialogue:{topic:'plan',frequency:4,day:null,time:null,next:'day'}}});
        return route.fulfill({json:{ok:true,answer:'안녕하세요! 편하게 이야기해 주세요.',link:'none',details:[],scheduleDay:null,
@@ -56,7 +56,7 @@ try{
    await ask('4','GPT로 보내기',/주 4회/);
    assert.deepEqual(posts.at(-1).dialogue,{topic:'plan',frequency:null,day:null,time:null,next:'frequency'});
    assert.deepEqual(posts.at(-1).history,[]);
-   await ask('수강료','GPT로 보내기',/기본 안내로 답해요/);
+   await ask('현재 수강료가 얼마예요?','GPT로 보내기',/기본 안내로 답해요/);
    await ask('그럼 어떤 게 괜찮을까요?','GPT로 보내기',/편하게 이야기/);
    assert.deepEqual(posts.at(-1).dialogue,{topic:'pricing',frequency:4,day:null,time:null,next:'none'});
    assert.deepEqual(posts.at(-1).history,[]);

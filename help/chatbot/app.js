@@ -295,14 +295,16 @@ function ask(question,{focusInput=true,useAi=false}={}){
     const knownNext=state.guidedNext==='frequency'&&reply.localPlan&&reply.state.plan?.frequency;
     const mismatchedPlan=knownNext&&answer?.dialogue&&(answer.dialogue.topic!=='plan'||answer.dialogue.frequency!==knownNext||answer.link==='pricing');
     const chosenBand=reply.localPlan&&reply.state.plan?.band&&!state.plan?.band;
-    const result=unavailableSchedule||mismatchedPlan||chosenBand&&answer&&answer.dialogue?.topic!=='plan'||answer?.link==='clarify'&&!reply.clarify?reply:
+    const repeatedGoalQuestion=reply.localGoal&&reply.state.plan?.frequency&&answer&&
+      (answer.dialogue?.topic!=='plan'||answer.dialogue.next==='frequency'||/몇\s*(?:번|회)/u.test(answer.answer));
+    const result=unavailableSchedule||mismatchedPlan||repeatedGoalQuestion||chosenBand&&answer&&answer.dialogue?.topic!=='plan'||answer?.link==='clarify'&&!reply.clarify?reply:
       answer?applyNaturalReply(reply.state,answer,new Date(),q):
       {...reply,...(reply.clarify?clarification:{}),aiUnavailable:true};
     if(answer&&(result.aiAssisted||result.officialOnly)){
       naturalHistory=rememberPublicExchange(response.packet,answer.answer);
       naturalDialogue=answer.dialogue??null;
     }else if(result.localSchedule)clearPublicContext();
-    else if(!answer){
+    else if(!answer||repeatedGoalQuestion){
       // Only a failed, explicitly consented GPT turn seeds recovery. Never
       // recover raw basic-only or protected text into a later provider request.
       naturalHistory=[];
