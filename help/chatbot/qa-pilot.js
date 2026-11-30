@@ -5,6 +5,20 @@ const sensitive=/거북목|척추\s*측만|복직근|제왕\s*절개|산후|치�
 const topics=new Set(['general','schedule','pricing','holding','booking','plan','trial','refund','identity','renewal','facility','other']);
 const unavailable='기록을 계속할 수 없어요. 상담은 그대로 이용할 수 있어요.';
 
+const weekdays=new Set(['월','화','수','목','금','토','일']);
+const publicStaff=new Map([['은영','E'],['민진','M'],['유리','Y']]);
+const clockTime=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const dateRange=/^20\d{2}[.]\d{2}[.]\d{2}~(?:20\d{2}[.])?\d{2}[.]\d{2}$/;
+function displayedSchedule(table){
+  const day=table?.selectedDay;
+  if(!weekdays.has(day)||!dateRange.test(table.period)||!Object.hasOwn(table.byDay??{},day)||
+    !Array.isArray(table.byDay[day])||table.byDay[day].length>24)return null;
+  const slots=table.byDay[day].map(([time,staff])=>[time,
+    typeof staff==='string'?staff.split(' · ').map(label=>publicStaff.get(label)).filter(Boolean).sort().join(''):''])
+    .filter(([time])=>clockTime.test(time)).map(([time,staff])=>({time,staff}));
+  return {period:table.period,day,slots};
+}
+
 export function testTurn(question,result){
   if(result.hideInput||result.memberIntent||result.memberLookup||result.memberPrivate||sensitive.test(question)||
     typeof result.text!=='string'||!publicNaturalPacket(question,[]))return null;
@@ -13,7 +27,7 @@ export function testTurn(question,result){
   const candidate=result.state?.topic??result.topic;
   return {question,answer,topic:topics.has(candidate)?candidate:'general',
     mode:result.aiAssisted?'ai':result.officialOnly?'official':result.aiUnavailable?'ai-fallback':'basic',
-    clarify:result.clarify===true};
+    clarify:result.clarify===true,...(result.timetable?{schedule:displayedSchedule(result.timetable)}:{})};
 }
 
 export function createQaPilot({panel,allowed=true,fetcher=fetch,clock=Date.now,makeId=()=>crypto.randomUUID()}){

@@ -14,6 +14,9 @@ test('strict voluntary consent schema rejects contact, health, member, authentic
   for(const bump of [{consent:false},{session:'member-123'},{step:41},{answer:'개인 수강 이력'},{memberId:'secret'}]){
     assert.equal(parseHelpQaCommand({...body,...bump}),null);
   }
+  const schedule={period:'2026.11.01~11.30',day:'월',slots:[{time:'11:30',staff:'EY'}]};
+  assert.ok(parseHelpQaCommand({...body,schedule}));
+  assert.equal(parseHelpQaCommand({...body,schedule:{...schedule,slots:[{time:'11:30',staff:'강사 이름'}]}}),null);
 });
 function fakeDb(){
   const docs=new Map<string,any>([['helpQaPilotControl/active',{enabled:true,consent:HELP_QA_CONSENT,startedAt:Timestamp.fromMillis(now-1000),endsAt:Timestamp.fromMillis(now+50000)}]]);

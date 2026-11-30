@@ -13,21 +13,33 @@ const topics=["general","schedule","pricing","holding","booking","plan","trial",
 const modes=["ai","official","basic","ai-fallback"];
 const maxTurns=40;
 const storedFor=20*day; // Leave space for asynchronous TTL and the existing 7-day recovery backups.
-type Turn={question:string;answer:string;mode:string;topic:string;clarify:boolean};
+type Schedule={period:string;day:string;slots:{time:string;staff:string}[]};
+type Turn={question:string;answer:string;mode:string;topic:string;clarify:boolean;schedule?:Schedule};
 type Command={action:"start"|"withdraw";session:string}|{action:"record";session:string;step:number;turn:Turn};
 type Settings={active:boolean;startedAt:number;endsAt:number};
 type Result = "started"|"recorded"|"duplicate"|"closed"|"limited"|"withdrawn";
+function parseSchedule(value:unknown):Schedule|null{
+  if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="day,period,slots")return null;
+  const v=value as Record<string,unknown>;
+  if(typeof v.period!=="string"||!/^20\d{2}[.]\d{2}[.]\d{2}~(?:20\d{2}[.])?\d{2}[.]\d{2}$/.test(v.period)||
+    typeof v.day!=="string"||!/^[월화수목금토일]$/.test(v.day)||!Array.isArray(v.slots)||v.slots.length>24||
+    !v.slots.every(s=>s&&typeof s==="object"&&!Array.isArray(s)&&Object.keys(s).sort().join(",")==="staff,time"&&
+      typeof s.time==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time)&&typeof s.staff==="string"&&/^E?M?Y?$/.test(s.staff)))return null;
+  return {period:v.period,day:v.day,slots:v.slots};
+}
 export function parseHelpQaCommand(value:unknown):Command|null{
   if(!value||typeof value!=="object"||Array.isArray(value))return null;
   const v=value as Record<string,unknown>;
   const keys=Object.keys(v).sort().join(",");
   if(typeof v.session!=="string"||!id.test(v.session)||v.consent!==HELP_QA_CONSENT)return null;
   if((v.action==="start"||v.action==="withdraw")&&keys==="action,consent,session")return {action:v.action,session:v.session};
-  if(v.action!=="record"||keys!=="action,answer,clarify,consent,mode,question,session,step,topic"
+  if(v.action!=="record"||!["action,answer,clarify,consent,mode,question,session,step,topic","action,answer,clarify,consent,mode,question,schedule,session,step,topic"].includes(keys)
     ||typeof v.step!=="number"||!Number.isSafeInteger(v.step)||v.step<1||v.step>maxTurns
     ||typeof v.mode!=="string"||!modes.includes(v.mode)||typeof v.topic!=="string"||!topics.includes(v.topic)
     ||typeof v.clarify!=="boolean"||!safeHelpQaText(v.question,160,true)||!safeHelpQaText(v.answer,1800,false))return null;
-  return {action:"record",session:v.session,step:v.step,turn:{question:v.question,answer:v.answer,mode:v.mode,topic:v.topic,clarify:v.clarify}};
+  const schedule=parseSchedule(v.schedule);
+  if(v.schedule!=null&&!schedule)return null;
+  return {action:"record",session:v.session,step:v.step,turn:{question:v.question,answer:v.answer,mode:v.mode,topic:v.topic,clarify:v.clarify,...(schedule?{schedule}:{})}};
 }
 function settings(value:FirebaseFirestore.DocumentData|undefined,now:number):Settings{
   const startedAt=value?.startedAt instanceof Timestamp?value.startedAt.toMillis():0;

@@ -12,3 +12,11 @@ test('public test capture keeps rendered answer and mode but rejects protected t
     assert.equal(testTurn('시간표',{text:'공개 답변',[flag]:true}),null,flag);
   }
 });
+
+
+test('stores schedule period, selected day, times and authorized public instructor codes only',()=>{
+  const turn=testTurn('월요일 시간표',{text:'명지점 월간 예정표예요.',timetable:{
+    selectedDay:'월',period:'2026.11.01~11.30',byDay:{월:[['17:30','은영 · 유리'],['18:30','알 수 없는 이름']]}}});
+  assert.deepEqual(turn.schedule,{period:'2026.11.01~11.30',day:'월',slots:[{time:'17:30',staff:'EY'},{time:'18:30',staff:''}]});
+  assert.ok(!JSON.stringify(turn).includes('알 수 없는 이름'));
+});
