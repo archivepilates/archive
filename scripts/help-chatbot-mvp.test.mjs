@@ -240,8 +240,10 @@ test('fixed booking definition leads with monthly setup and continuation, not ju
   assert.equal(answer.localPolicy,true);
   assert.equal(answer.state.context,'fixed');
   assert.match(conversationTurn('그럼 다음 달에도 계속 이어져요?',answer.state,{rules,now:nov}).text,/수강권의 이용 한도 안/);
-  assert.match(conversationTurn('그럼 한 번 취소할 수 있어요?',answer.state,{rules,now:nov}).text,/한 회차의 예외 검토/);
-  assert.match(conversationTurn('다음 달부터 그만하고 싶어요',answer.state,{rules,now:nov}).text,/마지막 영업일까지 데스크/);
+  const cancel=conversationTurn('그럼 한 번 취소할 수 있어요?',answer.state,{rules,now:nov});
+  assert.match(cancel.text,/한 회차의 예외 검토/);assert.equal(cancel.localPolicy,true);
+  const end=conversationTurn('다음 달부터 그만하고 싶어요',answer.state,{rules,now:nov});
+  assert.match(end.text,/마지막 영업일까지 데스크/);assert.equal(end.localPolicy,true);
   assert.equal(conversationTurn(q,{}, {now:nov}).text,base);
  }
 });

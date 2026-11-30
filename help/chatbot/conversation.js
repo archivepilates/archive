@@ -273,7 +273,8 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const result=rateResponse(existing({context:continuation?previous.context:''}));
   if(result.unknown)return clarify();
   return close({...result,...(result.memberApp?{appGuide}:{}),
-    ...(bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
+    ...(continuation&&previous.context==='fixed'&&result.context==='fixed'
+      ||bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
     ...(booking.test(q)&&!(result.choices?.length)?{inquiry:'staff'}:{}),
     topic:result.memberLookup?'member':booking.test(q)||continuation?'booking':result.context==='pass'?'pricing':''});
 }
