@@ -5,6 +5,14 @@ const memberApp='개인 수강권이나 수강 이력은 공개 채팅에서 조
 const staff='정확한 적용 여부는 직원에게 확인해 주세요.';
 const money=n=>n.toLocaleString('ko-KR')+'원';
 const kstDate=now=>kst.format(now);
+const fixedBase='고정예약은 한 달치 수업을 미리 예약해 두는 방식이에요. 예약된 수업은 회차별로 취소하거나 변경할 수 없어요. 고정예약 중단을 따로 요청하지 않으면 보유한 수강권의 이용 한도 안에서 다음 달 예약도 이어져요. 신청 접수만으로 수업 자리나 예약이 확정되지는 않아요.';
+export const fixedBookingEndIntent=/해지|종료|그만|고정.{0,12}(?:중단|빼)|다음\s*달부터.{0,10}(?:안|못)\s*(?:갈|할|다닐)/u;
+export function fixedBookingDefinition(q,context=''){
+ const mentionsFixed=/고정\s*(?:예약|반)/u.test(q);
+ if(fixedBookingEndIntent.test(q)||/취소|변경|중단|환불|홀딩|신청|지금|자리|자유\s*예약/u.test(q))return false;
+ return mentionsFixed&&/(?:뭐|무슨|무엇|어떤\s*(?:뜻|방식)|설명|뜻|알려|정의|이용\s*방식|어떻게\s*(?:되|돼|운영)|한\s*달|미리|계속|다음\s*달|매달|자동)/u.test(q)
+  ||(mentionsFixed||context==='fixed')&&/(?:계속|다음\s*달|매달|자동).{0,20}(?:이어|예약|되나요|돼요|돼)|^(?:그럼\s*)?(?:계속|매달|다음\s*달)(?:은|도|이요|요)?[.?!\s]*$/u.test(q);
+}
 function fromRule(rules,id,fallback) {
  const found=rules?.rules?.find(x=>x.id===id);
  const url=rules?.sources?.[found?.sourceId]?.url;
@@ -39,13 +47,14 @@ export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}
  if(/환불/.test(q)&&!/홀딩이나 환불/.test(q))return {text:'개인별 환불 가능 여부와 금액은 직원이 계약·이용 이력을 확인해 안내해요. 여기서 환불을 실행하지 않아요. 직원 문의는 별도로 선택해 주세요.',source:'https://app.notion.com/p/313d49eae4bf80179269f09d02597ede'};
  if(/홀딩이나 환불/.test(q))return {text:'홀딩(일시정지)과 환불 중 무엇을 확인할까요?',context:'hold-choice',choices:['홀딩','환불']};
  const fixed=/고정/.test(q), flex=/자유/.test(q);
+ if(fixedBookingDefinition(q,context))return {...fromRule(rules,'fixed-base',fixedBase),context:'fixed',fixedDefinition:true};
  const single=/한\s*번(?:만)?|1\s*회(?:만)?|한\s*수업|이번\s*수업|당일\s*수업/.test(q);
- const recurringEnd=/해지|종료|그만|고정.{0,12}(?:중단|빼)|다음\s*달부터.{0,10}(?:안|못)\s*(?:갈|할|다닐)/.test(q);
+ const recurringEnd=fixedBookingEndIntent.test(q);
  if((fixed||context==='fixed')&&recurringEnd&&(!single||/해지|종료/.test(q))){
    const result=fromRule(rules,'fixed-end','고정예약 해지 마감과 적용월은 데스크에 직접 확인해 주세요.');
    return {...result,context:'fixed',text:result.text+'\n데스크에 직접 요청해 주세요. 카카오톡 문의만으로 접수 기한을 충족했거나 해지가 완료됐다고 볼 수 없으니, 데스크에서 확인해 주세요.'};
  }
- if(fixed||context==='fixed'&&single){
+ if(fixed||context==='fixed'&&(single||/취소|변경/u.test(q))){
    const result=fromRule(rules,'booking-fixed','고정예약 수업 1회 취소·변경은 원칙적으로 불가해요.');
    return {...result,context:'fixed',text:result.text+'\n한 회차의 예외 검토가 필요하면 직원에게 문의해 주세요.'};
  }

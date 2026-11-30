@@ -232,6 +232,28 @@ test('monthly fixed booking termination is not a one-class cancellation',()=>{
  assert.match(followup.text,/마지막 영업일까지 데스크/);
 });
 
+test('fixed booking definition leads with monthly setup and continuation, not just restrictions',()=>{
+ const base=rules.rules.find(r=>r.id==='fixed-base').text;
+ for(const q of ['고정예약은 뭐에요','고정 예약이 무슨 뜻이에요?','고정예약 설명해 주세요']){
+  const answer=conversationTurn(q,{}, {rules,now:nov});
+  assert.equal(answer.text,base);
+  assert.equal(answer.localPolicy,true);
+  assert.equal(answer.state.context,'fixed');
+  assert.match(conversationTurn('그럼 다음 달에도 계속 이어져요?',answer.state,{rules,now:nov}).text,/수강권의 이용 한도 안/);
+  const cancel=conversationTurn('그럼 한 번 취소할 수 있어요?',answer.state,{rules,now:nov});
+  assert.match(cancel.text,/한 회차의 예외 검토/);assert.equal(cancel.localPolicy,true);
+  const end=conversationTurn('다음 달부터 그만하고 싶어요',answer.state,{rules,now:nov});
+  assert.match(end.text,/마지막 영업일까지 데스크/);assert.equal(end.localPolicy,true);
+  assert.equal(conversationTurn(q,{}, {now:nov}).text,base);
+ }
+ for(const q of ['고정예약 다음 달부터 안 갈 거예요','고정예약 다음 달부터 못 다닐 것 같아요']){
+  const ending=conversationTurn(q,{}, {rules,now:nov});
+  assert.match(ending.text,/마지막 영업일까지 데스크/u);
+  assert.equal(ending.localPolicy,true);
+  assert.doesNotMatch(ending.text,/한 달치 수업을 미리 예약/u);
+ }
+});
+
 
 test('static desk contact works independently of scripts on both paths',()=>{
  for(const file of ['../help/index.html','../help/chatbot/index.html']){

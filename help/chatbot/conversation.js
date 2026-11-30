@@ -1,6 +1,6 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
-import { respond, reusableQuestion } from './engine.js';
+import { fixedBookingDefinition, fixedBookingEndIntent, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
@@ -123,6 +123,9 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   if((!rateAsk.test(q)&&personal.test(q))||previous.topic==='member'&&(shortDate.test(q)||/^(?:그럼|그러면).*(?:언제까지|예약|몇\s*(?:회|번))/u.test(q))){
     const reply=respond('내 수강권',{rules,now,mode:'member'});
     return close({...reply,appGuide,topic:'member'});
+  }
+  if(fixedBookingDefinition(q,previous.context)){
+    return close({...existing({context:previous.context}),topic:'booking',context:'fixed',officialOnly:true,localPolicy:true});
   }
   if(repairAsk.test(q))return clarify();
   const product=publicPassExplanation(q,previous,plan);
@@ -265,12 +268,13 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     return {...result,state:{...result.state,...(canOffer?{passProducts:true}:guidedStart?{guidedStarter:true}:{})}};
   }
   const continuation=previous.context==='booking'&&/고정|자유|모르겠어요/u.test(q)
-    ||previous.context==='fixed'&&/한\s*번|이번\s*수업|해지|종료|그만|다음\s*달부터/u.test(q)
+    ||previous.context==='fixed'&&/한\s*번|이번\s*수업|취소|변경|해지|종료|그만|다음\s*달부터/u.test(q)
     ||previous.context==='flexible'&&/주말|토요일|일요일|공휴일/u.test(q);
   const result=rateResponse(existing({context:continuation?previous.context:''}));
   if(result.unknown)return clarify();
   return close({...result,...(result.memberApp?{appGuide}:{}),
-    ...(bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
+    ...(result.context==='fixed'&&(continuation&&previous.context==='fixed'||fixedBookingEndIntent.test(q))
+      ||bookingIntent.test(q)&&/(?:들어|시작해|배워)\s*보(?:려|고)/u.test(q)?{localPolicy:true}:{}),
     ...(booking.test(q)&&!(result.choices?.length)?{inquiry:'staff'}:{}),
     topic:result.memberLookup?'member':booking.test(q)||continuation?'booking':result.context==='pass'?'pricing':''});
 }
