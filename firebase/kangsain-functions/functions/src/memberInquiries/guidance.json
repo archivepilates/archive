@@ -18,7 +18,7 @@
     {"id":"holding-count","category":"holding","when":{"ticket":"횟수권"},"title":"횟수권 신청 단위","text":"횟수권 홀딩은 시작 요일과 관계없이 7일 단위로 신청해요. 홀딩과 유료 기간 연장은 다른 제도예요.","sourceId":"holding"},
     {"id":"holding-exception","category":"holding","when":{"reason":"사유는 별도 상담"},"title":"별도 상담","text":"기본 한도를 넘는 예외 홀딩은 증빙과 적용 조건을 담당자에게 별도로 확인해 주세요. 진단서 등 민감한 증빙은 이 문의창에 올리지 말아 주세요.","sourceId":"holding"},
     {"id":"conversion-review","category":"conversion","title":"관리자 확인 필요","text":"수강권 전환 가능 여부, 잔여분의 처리와 추가 비용은 관리자 확인 후 안내드려요. 이 화면에서는 전환 가능 여부나 금액을 자동 확정하지 않아요."},
-    {"id":"fixed-base","category":"fixed","title":"월 단위 고정예약","text":"고정예약은 월 단위로 사전 등록되며 수업 취소·변경이 불가해요. 신청 접수만으로 수업 자리나 예약이 확정되지는 않아요.","sourceId":"booking"},
+    {"id":"fixed-base","category":"fixed","title":"고정예약 이용 방식","text":"고정예약은 한 달치 수업을 미리 예약해 두는 방식이에요. 예약된 수업은 회차별로 취소하거나 변경할 수 없어요. 고정예약 중단을 따로 요청하지 않으면 보유한 수강권의 이용 한도 안에서 다음 달 예약도 이어져요. 신청 접수만으로 수업 자리나 예약이 확정되지는 않아요.","sourceId":"booking"},
     {"id":"fixed-end","category":"fixed","when":{"request":"해지 방법 문의"},"title":"고정예약 해지","text":"해지는 매월 마지막 영업일까지 데스크에 요청해야 하며, 이후 해지는 불가해요. 해지 후 동일 수업 재고정은 제한되므로 적용월과 일정은 담당자에게 확인해 주세요.","sourceId":"booking"},
     {"id":"other-facility","category":"other","when":{"topic":"시설 이용"},"title":"시설·주차 이용","text":"지하주차장 이용 시 2시간 무료 주차를 지원해요. 출차 전 데스크의 아이패드에 차량번호를 등록해 주세요.","sourceId":"facility"},
     {"id":"other-booking","category":"other","when":{"topic":"예약 앱 이용"},"title":"예약 오픈·마감","text":"매주 월요일 13시에 다음 주 일요일까지의 일정이 열려요. 예약 준비를 위해 월요일 12:30~13:00에는 예약이 잠시 중단되며 수업 예약은 시작 1분 전까지 가능해요.","sourceId":"facility"},

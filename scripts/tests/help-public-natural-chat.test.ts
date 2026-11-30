@@ -13,6 +13,18 @@ const provider=(answer:string,link:string,factIds:string[]=[]):typeof fetch=>asy
   status:"completed",output:[{type:"message",role:"assistant",status:"completed",
     content:[{type:"output_text",text:JSON.stringify({answer,link,factIds})}]}]
 });
+test("fixed booking definition is selectable separately from cancellation and ending",async()=>{
+  const mock:typeof fetch=async(url,options)=>{
+    const payload=JSON.parse(String(options?.body));
+    const facts=JSON.parse(payload.input[0].content).publicFacts.policies;
+    assert(facts.find((r:{id:string})=>r.id==="fixed-base"));
+    assert.match(payload.instructions,/select fixed-base/);
+    return provider("한 달치 예약 방식에 대해 안내해 드릴게요.","none",["fixed-base"])(url,options);
+  };
+  const answer=await generatePublicNaturalChat({...turn,question:"고정 예약이라는 건 뭐예요?"},"test",mock,nov);
+  assert.match(answer?.details[0]??"",/한 달치 수업을 미리.*회차별로 취소하거나 변경할 수 없어요.*이용 한도 안에서 다음 달 예약도 이어져요/u);
+  assert.doesNotMatch(answer?.details[0]??"",/마지막 영업일/u);
+});
 test("natural mode forwards novel wording and only two recent public exchanges",async()=>{
   let called=0;
   const request:typeof fetch=async(url,options)=>{
