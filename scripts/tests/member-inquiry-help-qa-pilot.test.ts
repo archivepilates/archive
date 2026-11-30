@@ -9,6 +9,9 @@ const network='192.0.2.4';
 const body={action:'record',consent:HELP_QA_CONSENT,session,step:1,question:'가격은 얼마예요?',answer:'공개 가격이에요.',mode:'official',topic:'pricing',clarify:false};
 test('strict voluntary consent schema rejects contact, health, member, authentication and surplus fields',()=>{
   assert.ok(parseHelpQaCommand(body));
+  for(const question of ['월요일','화요일','수욜','주 2회','두 번','4회','저녁','월·수']){
+    assert.ok(parseHelpQaCommand({...body,question}),question);
+  }
   for(const question of ['김가람','123456','010-1234-5678','저는 김가람입니다','거북목이 있는데','내 수강권 며칠 남았어요?','회원 인증할게요','demo@example.com']){
     assert.equal(parseHelpQaCommand({...body,question}),null,question);
   }
