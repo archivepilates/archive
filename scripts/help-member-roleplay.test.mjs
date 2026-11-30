@@ -66,6 +66,11 @@ test('returning member: expired product clarification keeps the renewal context 
   assert.match(second.text,/유료 기간 연장 상담.*담당자/u);
   assert.equal(second.inquiry,'staff');
   assert.match(turn('기간권이요',first.state).text,/유료 기간 연장 대상이 아니/u);
+  for(const q of ['내 수강권은 횟수권인데 만료일을 확인하고 싶어요','기간권 만료일은 어디서 확인하나요?']){
+    const lookup=turn(q);
+    assert.equal(lookup.localRenewal,undefined,q);
+    assert.equal(lookup.memberLookup,true,q);
+  }
 });
 test('private records remain local and uncovered December dates do not inherit November slots',()=>{
   const q='내 수강권 잔여 횟수 확인해줘';
