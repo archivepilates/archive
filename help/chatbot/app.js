@@ -255,7 +255,8 @@ function ask(question,{focusInput=true,useAi=false}={}){
   // Only visitor-selected GPT sending takes this route. Authenticated sessions,
   // direct shortcuts and the basic button never send their text or preferences.
   const safePacket=connected?null:publicNaturalPacket(q,naturalHistory,{version:naturalEnabled||3,dialogue:naturalDialogue});
-  const allowed=!(fallback.hideInput||fallback.memberLookup||fallback.inquiry==='refund');
+  const allowed=!(fallback.hideInput||fallback.memberLookup||fallback.inquiry==='refund'||
+    fallback.localProduct||fallback.localRenewal||fallback.localPolicy||fallback.localPlanReady);
   const natural=useAi&&naturalEnabled&&allowed?safePacket:null;
   if(!natural){
     const reply=fallback;

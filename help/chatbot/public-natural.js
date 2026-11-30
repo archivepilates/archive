@@ -73,10 +73,12 @@ function dialogueState(state,dialogue){
   const topic=dialogue.topic==='general'?'':dialogue.topic;
   if(topic==='schedule')return {...state,topic};
   const plan=topic==='plan'?{
+    ...(state.plan?.days?{days:state.plan.days}:{}),
     ...(dialogue.frequency?{frequency:dialogue.frequency}:{}),...(dialogue.day?{day:dialogue.day}:{}),
     ...(dialogue.time?{time:dialogue.time}:{})
   }:topic===state.topic?state.plan:{};
   return {topic,plan,context:topic==='holding'?'hold':topic===state.topic?state.context:'',
+    ...(topic==='holding'&&state.holdingType?{holdingType:state.holdingType}:{}),
     ...(topic==='pricing'&&state.topic==='pricing'&&state.passConsultation?{passConsultation:state.passConsultation}:{}),
     ...(dialogue.next==='frequency'&&['plan','pricing'].includes(topic)?{guidedNext:'frequency'}:{})};
 }
@@ -96,8 +98,12 @@ export function applyNaturalReply(state,reply,now=new Date(),question=''){
   const source=Object.hasOwn(sources,reply.link)?sources[reply.link]:null;
   const next=dialogue?.next, choices=Object.hasOwn(choicesByStep,next)?choicesByStep[next]:null;
   const asksForKnown=next==='frequency'&&dialogue.frequency||next==='day'&&dialogue.day||next==='time'&&dialogue.time;
-  return {text:[reply.answer,...reply.details].join('\n\n'),state:isSchedule?scheduleState:dialogueState(state,dialogue),
-    ...(choices&&!asksForKnown?{choices}:{}),
+  const productInvitation=dialogue?.topic==='plan'&&(next==='passType'||
+    /수강권|회원권|이용권/u.test(reply.answer)&&/비교|추천/u.test(reply.answer));
+  return {text:[reply.answer,...reply.details].join('\n\n'),state:isSchedule?scheduleState:{
+      ...dialogueState(state,dialogue),...(productInvitation?{passProducts:true}:{})},
+    ...(productInvitation?{choices:['기간권과 횟수권 비교','기간권 설명','횟수권 설명']}:
+      choices&&!asksForKnown?{choices}:{}),
     aiAssisted:!reply.officialOnly,officialOnly:reply.officialOnly,
     ...(source?{sourceLabel:source[0],source:source[1]}:{}),
     ...(scheduleLink&&timetable?{timetable}:{}),

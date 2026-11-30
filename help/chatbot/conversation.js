@@ -2,7 +2,7 @@ import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
 import { respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
-import { publicPassConsultation } from './pass-consultation.js';
+import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
 const rates='https://archivepilates.notion.site/';
@@ -11,13 +11,19 @@ const timing={오전:'오전',아침:'오전',오후:'오후',저녁:'저녁',�
 const counts={한:1,두:2,세:3,네:4,다섯:5,여섯:6,일곱:7};
 const weekly=/(?:일주일(?:에)?|주당|주(?:에)?)\s*([1-7]|한|두|세|네|다섯|여섯|일곱)\s*(?:회|번)/u;
 const monthly=/한\s*달|4\s*주|월\s*몇\s*(?:회|번)/u;
-const hold=/홀딩|일시\s*(?:정지|중지)|(?:수강권|회원권).{0,26}(?:멈추|멈출|쉬|정지)|(?:여행|출장|휴가).{0,34}(?:멈추|멈출|쉬|정지|얼려)/u;
+const hold=/홀딩|일시\s*(?:정지|중지)|(?:수강권|회원권).{0,26}(?:멈추|멈출|멈춰|쉬|정지)|(?:여행|출장|휴가).{0,34}(?:멈추|멈출|멈춰|쉬|정지|얼려)/u;
 const scheduleAsk=/시간표|스케줄|수업\s*일정|수업\s*목록|오늘\s*수업|빈\s*자리|실시간\s*좌석|몇\s*시.{0,7}수업|자리\s*(?:남|있)/u;
 const rateAsk=/수강료|가격|비용|얼마(?!나)|프로모션|특가|블랙프라이데이|11\s*월.{0,10}수강권/u;
 const otherMember=/(?:친구|가족|배우자|타인|다른\s*회원).{0,14}(?:수강권|잔여|출석|이력)/u;
 const personal=/(?:내|제|저의)\s*(?:수강권|시간표|예약|출석)|잔여\s*횟수|몇\s*(?:회|번)\s*남|수강\s*이력|출석\s*기록|패스키|회원\s*인증/u;
 const booking=/예약|취소|고정|(?:자유\s*예약)|(?:해지|종료)/u;
 const refund=/환불|돈.{0,8}돌려/u;
+const expiredPass=/만료|(?:기간|기한)(?:이|은)?\s*(?:끝|지났|지나)|이미\s*끝/u;
+const unusedPass=/남(?:은|았|아)|잔여|미사용|연장|다시\s*(?:시작|등록)/u;
+const passType=/^(?:(?:그럼|그러면)\s*)?(기간권|횟수권)\s*(?:은|는|도|요|이요|은요|는요|이에요)?[.?!~\s]*$/u;
+const pairOfDays=/(?:^|\s)([월화수목금토일])(?:요일)?\s*(?:[,·/]|과|와|랑|하고)\s*([월화수목금토일])(?:요일)?(?=$|[\s.?!]|이요|요|에)/u;
+const shortTime=/^(?:오전|아침|오후|저녁|퇴근\s*후)\s*(?:이요|요|이에요|에요|에|으로)?[.!?~\s]*$/u;
+const twoWeeks=/^(?:(?:그럼|그러면)\s*)?(?:2|두)\s*주\s*(?:정도)?\s*(?:도)?\s*(?:되나요|돼요|될까요|가능해요|가능할까요)\s*[?.!]*$/u;
 const greeting=/^(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!?~.\s\p{Extended_Pictographic}]*$/iu;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
 const parking=/주차(?:장)?|출차|차량\s*등록/u;
@@ -38,7 +44,7 @@ const teamProfiles={김기효:'kihyo',배민진:'minjin',정은영:'eunyoung',�
 function rule(rules,id){return rules?.rules?.find(row=>row.id===id)?.text??'';}
 function planText(p,question){
   const first=p.beginner?'처음이시면 기본 동작을 설명하는 입문 수업부터 알아보는 게 좋아요.':'꾸준히 다닐 수 있는 시간대를 먼저 기준으로 잡으면 좋아요.';
-  const day=p.day?p.day+'요일':'', time=p.time??'', freq=p.frequency;
+  const day=p.days?.length?p.days.map(d=>d+'요일').join('·'):p.day?p.day+'요일':'', time=p.time??'', freq=p.frequency;
   const where=[day,time].filter(Boolean).join(' ');
   if(p.onlyDay&&day&&freq)return {text:where+'만 가능하면 한 번씩 다니는 기준으로 주 1회, 4주에 4회예요. 실제 개설 시간과 남은 자리는 회원 앱에서 확인해 주세요.',appGuide};
   if(monthly.test(question)&&freq)return {text:'주 '+freq+'회라면 4주에 '+freq*4+'회예요. 달력상 한 달 횟수는 시작일과 요일에 따라 달라질 수 있어요.'};
@@ -50,8 +56,12 @@ function nextPlan(previous,q,askedFrequency){
   const p={...previous};
   const match=planFrequency(q,askedFrequency);
   const day=q.match(/([월화수목금토일])요일/u)?.[1];
+  const multiDay=q.match(pairOfDays);
   if(match)p.frequency=match;
-  if(day){
+  if(multiDay&&multiDay[1]!==multiDay[2]){
+    p.day=multiDay[1];p.days=multiDay.slice(1);p.onlyDay=false;
+  }else if(day){
+    delete p.days;
     p.day=day;p.onlyDay=/밖에|요일\s*만/u.test(q);
   }
   const time=q.match(/오전|아침|오후|저녁|퇴근/u)?.[0];
@@ -83,11 +93,24 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const planAsk=/어떤\s*수업|수업.{0,8}추천|처음|초보|일정을\s*짜|(?:뭐|뭘|무엇)\s*(?:(?:부터|먼저)\s*)?(?:들어|들으면|시작)/u.test(q)||weekly.test(q)&&/운동|다니|가고|방문|가능|퇴근/u.test(q);
 
   if(asksRefund)return close({...respond('환불 상담',{rules,now,mode:'member'}),inquiry:'refund',topic:'refund'});
+  const expiredType=expiredPass.test(q)?q.match(/기간권|횟수권/u)?.[0]:
+    previous.context==='expired-pass'?q.match(passType)?.[1]:null;
+  if(expiredType||expiredPass.test(q)&&unusedPass.test(q)){
+    const result=respond('만료된 '+(expiredType??'수강권')+'에 남은 횟수 연장',{rules,now,mode:'member'});
+    return close({...result,...(expiredType==='기간권'?{text:'만료된 기간권은 유료 기간 연장 대상이 아니에요. 다시 시작하시려면 재등록 가능 여부와 수강권을 직원에게 확인해 주세요.'}:{}),
+      topic:'renewal',context:'expired-pass',localRenewal:true,
+      ...(expiredType?{inquiry:'staff'}:{choices:['기간권','횟수권']})});
+  }
   if((!rateAsk.test(q)&&personal.test(q))||previous.topic==='member'&&(shortDate.test(q)||/^(?:그럼|그러면).*(?:언제까지|예약|몇\s*(?:회|번))/u.test(q))){
     const reply=respond('내 수강권',{rules,now,mode:'member'});
     return close({...reply,appGuide,topic:'member'});
   }
   if(repairAsk.test(q))return clarify();
+  const product=publicPassExplanation(q,previous,plan);
+  if(product){
+    const reply=close(product);
+    return {...reply,state:{...reply.state,passProducts:true}};
+  }
   const teamMember=Object.keys(teamProfiles).find(name=>q.includes(name));
   const teamQuestion=/팀\s*아카이브|강사(?:님)?\s*(?:소개|프로필|이력)|누가\s*가르치/u.test(q);
   const brandQuestion=/아카이브.{0,20}(?:이름|철학|가치|히스토리|연혁|기록|창립)|아카이브\s*메소드|ARCHIVE\s*METHOD|언제\s*(?:문을\s*열|시작했)/iu.test(q);
@@ -100,11 +123,21 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
       :'아카이브는 움직임을 먼저 관찰하고, 그날에 맞게 수업을 조정하고, 발견한 내용을 기록해 다음 수업에 반영해요.';
     return close({topic:'identity',identity,text,source,sourceLabel:teamMember||teamQuestion?'팀아카이브 공식 프로필':'ARCHIVE PILATES 공식 소개'});
   }
+  const knownHoldingType=previous.context==='hold'?previous.holdingType:null;
+  if(knownHoldingType&&twoWeeks.test(q)){
+    const unit=knownHoldingType==='기간권'?'월요일부터 일요일까지의 주 단위':'시작 요일과 관계없이 7일 단위';
+    const reply=close({text:'2주는 '+unit+'로 두 번에 해당해요. 실제로 신청할 수 있는지는 수강권의 남은 홀딩 한도와 유효기간을 직원에게 확인해 주세요.',
+      inquiry:'staff',topic:'holding',context:'hold',officialOnly:true,localPolicy:true});
+    return {...reply,state:{...reply.state,holdingType:knownHoldingType}};
+  }
   if(shelf){
     const normalized=hold.test(q)&&!/^홀딩이나\s*환불/u.test(q)&&!/만료|이미\s*끝|기간.{0,4}지난/u.test(q)?q+' 홀딩':q;
     const result=respond(normalized,{rules,now,mode:'member',context:'hold'});
     const base=/여행|출장|휴가/u.test(q)?rule(rules,'holding-base'):'';
-    return close({...result,text:[base,result.text].filter(Boolean).join(' '),inquiry:'staff',topic:'holding'});
+    const type=q.match(passType)?.[1]??(hold.test(q)?q.match(/기간권|횟수권/u)?.[0]:null);
+    const reply=close({...result,text:[base,result.text].filter(Boolean).join(' '),inquiry:'staff',topic:'holding',context:result.context??'hold',
+      ...(type?{officialOnly:true,localPolicy:true}:{})});
+    return type?{...reply,state:{...reply.state,holdingType:type}}:reply;
   }
   const scheduleFollow=previous.topic==='schedule'&&!rateAsk.test(q)&&!booking.test(q)&&
     (shortWeekday.test(q)||shortDate.test(q)||scheduleContinuation.test(q)||
@@ -153,8 +186,13 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     topic:'plan',planDetail:detail});
     return {...result,state:{...result.state,routine:'daily'}};
   }
-  if(planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||weekly.test(q)||suppliedFrequency)){
-    return close({...planText(plan,q),topic:'plan',localPlan:true});
+  if(planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency)){
+    const canOffer=plan.day&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
+    const local=planText(plan,q);
+    const readyTime=Boolean(canOffer&&previous.topic==='plan'&&shortTime.test(q));
+    const result=close({...local,...(canOffer?{text:local.text+' 기간권과 횟수권 중 어떤 방식이 더 편한지도 비교해 볼까요?',localPlanReady:readyTime,
+      choices:['기간권과 횟수권 비교','기간권 설명','횟수권 설명']}:{}),topic:'plan',localPlan:true});
+    return canOffer?{...result,state:{...result.state,passProducts:true}}:result;
   }
   const continuation=previous.context==='booking'&&/고정|자유|모르겠어요/u.test(q)
     ||previous.context==='fixed'&&/한\s*번|이번\s*수업|해지|종료|그만|다음\s*달부터/u.test(q)
