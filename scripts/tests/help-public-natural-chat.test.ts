@@ -173,3 +173,18 @@ test("v4 never turns conversation preferences into price, availability or hold f
   assert.match(r?.details.join("")??"",/20%/u);
   assert.deepEqual(r?.dialogue,hold);
 });
+
+test("calendar corrections and numeric history cannot expose stale month facts",async()=>{
+  const last=new Date("2026-11-30T19:00:00+09:00");
+  const schedule=provider("공개 예정표예요.","schedule",["schedule-0"]);
+  for(const question of ["담주 월요일은요?","11월 30일이 아니라 12월 2일이요","11월 30일 또는 12월 2일","11/30 또는 12/2","금요일은요?"]){
+    assert.equal(await generatePublicNaturalChat({...turn,question},"test",schedule,last),null,question);
+  }
+  assert.equal((await generatePublicNaturalChat({...turn,question:"12월 2일 말고 11월 30일이요"},"test",schedule,last))?.scheduleDay,"월");
+  const friday=provider("공개 예정표예요.","schedule",["schedule-4"]);
+  for(const prior of ["12/2 저녁 시간표","12월 2일 저녁 시간표"]){
+    const scoped={...turn,question:"금요일은요?",history:[{role:"user" as const,text:prior},{role:"assistant" as const,text:"회원 앱에서 시간을 확인해 주세요."}]};
+    assert.equal(await generatePublicNaturalChat(scoped,"test",friday,nov),null,prior);
+    assert.equal((await generatePublicNaturalChat({...scoped,question:"이번 주 금요일은요?"},"test",friday,nov))?.scheduleDay,"금");
+  }
+});

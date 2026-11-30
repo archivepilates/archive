@@ -104,23 +104,44 @@ const dialogueInstructions=[
 ].join(" ");
 const unsafeAnswer = /(?:예약|결제|환불)\s*(?:을|를|이|가)?\s*(?:완료|확정|처리했|해드렸|해 드렸)|(?:예약|수업)\s*가능해요[.!]?\s*$|(?:자리|좌석).{0,9}(?:남아\s*있|남았|지금\s*있)|무조건|\b(?:prompt|token|secret)\b/iu;
 const exactClaim=/\d[\d,.]*\s*(?:만\s*)?원(?!장|래|인|리)|[일이삼사오육칠팔구십백천만]+\s*(?:만|천)\s*원|\b\d{1,2}:\d{2}\b|\d{1,2}\s*시(?!간)|\b(?:19|20)\d{2}\s*년|\d+(?:[.,]\d+)?\s*(?:%|퍼센트|(?:일|주|시간)\s*(?:단위|까지|전까지|이내))/iu;
+const calendarAnchor=(text:string)=>/오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(text);
+function correctedCalendarWording(text:string){
+  const parts=text.split(/(?:이|가)?\s*(?:아니라|말고|아니[,，])/u);
+  const rest=parts.at(-1)?.trim()??"";
+  return parts.length>1&&calendarAnchor(rest)?rest:text;
+}
 function monthlyRequest(turn:PublicNaturalChat,today:string){
+  const latest=correctedCalendarWording(turn.question);
+  const request=monthlyDate(latest,today);
+  if(!calendarAnchor(latest)){
+    const prior=turn.history.filter(m=>m.role==="user").map(m=>correctedCalendarWording(m.text)).reverse().find(calendarAnchor);
+    if(prior&&!monthlyDate(prior,today).valid)return {valid:false,day:null};
+  }
+  return request;
+}
+function monthlyDate(latest:string,today:string){
   const date=new Date(today+"T12:00:00Z");
-  const latest=turn.question;
+  const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
+  const months=latest.match(/(?<!\d)\d{1,2}\s*월(?!요일)/gu)??[];
+  const monthDays=latest.match(/(?<!\d)\d{1,2}\s*일(?!요일)/gu)??[];
+  if(numericCandidates.length+Math.max(months.length,monthDays.length)>1)return {valid:false,day:null};
   const numeric=latest.match(/(?:^|[^\d])(20\d{2}[-/.])?(\d{1,2})\s*[-/.]\s*(\d{1,2})(?![\d/-]|[.~]\s*\d)/u);
   // A written weekly range like 2-3번 is not a calendar date.
   const numericDate=numeric&&(!/[-]/u.test(numeric[0])||numeric[1]||!/^\s*(?:회|번)/u.test(latest.slice((numeric.index??0)+numeric[0].length)))?numeric:null;
-  const scope=[latest,...turn.history.filter(message=>message.role==="user").reverse().map(message=>message.text)]
-    .find(text=>/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|\d{1,2}\s*월(?!요일)|20\d{2}\s*년/u.test(text));
-  const month=numericDate?.[2]??scope?.match(/(?:^|[^\d])(\d{1,2})\s*월(?!요일)/u)?.[1],year=numericDate?.[1]?.slice(0,4)??scope?.match(/(20\d{2})\s*년/u)?.[1];
+  const month=numericDate?.[2]??latest.match(/(?<!\d)(\d{1,2})\s*월(?!요일)/u)?.[1],year=numericDate?.[1]?.slice(0,4)??latest.match(/(20\d{2})\s*년/u)?.[1];
   const relative=/모레/u.test(latest)?2:/내일/u.test(latest)?1:/어제/u.test(latest)?-1:0;
   const explicitDay=numericDate?.[3]??latest.match(/(?:^|[^\d])(\d{1,2})\s*일(?!요일)/u)?.[1];
   if(explicitDay)date.setUTCDate(Number(explicitDay));else date.setUTCDate(date.getUTCDate()+relative);
-  const weekdaysNamed=[...latest.matchAll(/([월화수목금토일])\s*요일/gu)].map(match=>match[1]);
-  const week=latest.match(/(?:^|[^가-힣])((?:이번|다음|지난))\s*주(?!말)/u)?.[1];
-  if(!explicitDay&&!relative&&week&&weekdaysNamed.length===1){
-    const offset=week==="다음"?7:week==="지난"?-7:0;
+  const weekdaysNamed=[...latest.matchAll(/([월화수목금토일])\s*(?:요일|욜)/gu)].map(match=>match[1]);
+  if(!weekdaysNamed.length&&/주말/u.test(latest))weekdaysNamed.push("토");
+  const week=latest.match(/((?:이번|다음|담|지난|저번))\s*주(?!말)/u)?.[1];
+  if(week){
+    if(explicitDay||/오늘|내일|모레|어제/u.test(latest)||month||weekdaysNamed.length!==1)return {valid:false,day:null};
+    const offset=week==="다음"||week==="담"?7:week==="지난"||week==="저번"?-7:0;
     date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7+offset+weekdays.indexOf(weekdaysNamed[0]));
+  }else if(!explicitDay&&!/오늘|내일|모레|어제/u.test(latest)&&!month&&weekdaysNamed.length===1){
+    const weekdayIndex=(date.getUTCDay()+6)%7;
+    date.setUTCDate(date.getUTCDate()+(weekdays.indexOf(weekdaysNamed[0])-weekdayIndex+7)%7);
   }
   const dateDay=weekdays[(date.getUTCDay()+6)%7];
   const dated=Boolean(explicitDay||relative||/오늘/u.test(latest));
@@ -129,7 +150,7 @@ function monthlyRequest(turn:PublicNaturalChat,today:string){
     &&(!explicitDay||Number(explicitDay)===date.getUTCDate())
     &&(!dated||weekdaysNamed.length!==1||weekdaysNamed[0]===dateDay)
     &&(!month||Number(month)===Number(today.slice(5,7)))&&(!year||year===today.slice(0,4))
-    &&!/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(scope??"");
+    &&!/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(latest);
   return {valid,day};
 }
 export async function generatePublicNaturalChat(value:PublicNaturalChat,key:string,fetcher:typeof fetch=fetch,now=new Date(),

@@ -1,6 +1,6 @@
 import {clarification} from './member-plan.js';
 import {healthInput,privateInput} from './privacy.js';
-import {hasScheduleDate,publishedTimetable,unavailableTimetable} from './timetable.js';
+import {hasScheduleAnchor,hasScheduleDate,publishedTimetable,unavailableTimetable} from './timetable.js';
 
 const endpoint='/api/public-chat-intent';
 const privateTopic=/(?:내|제|저의)\s*(?:이름|성함|수강권|회원권|시간표|홀딩|예약|출석|결제|환불|주소|기록|계정)|다른\s*(?:회원|사람)|(?:몇\s*(?:회|번)|수강권).{0,8}남았|(?:잔여\s*횟수|출석\s*기록|수강\s*이력|이용\s*내역|결제\s*내역|패스키)|회원\s*(?:정보|번호|기록|인증)|전화\s*번호|연락처|생년월일|주민\s*번호|비밀번호|인증\s*(?:번호|코드)|계좌|진단서|질환|약물|알레르기|[@<>]|https?:|\bwww\.|(?:\d[\s.()+-]*){8,}|(?<!\d)\d{6}(?!\d)/iu;
@@ -89,7 +89,8 @@ export function applyNaturalReply(state,reply,now=new Date(),question=''){
     state.topic==='schedule'&&state.scheduleQuestion?state.scheduleQuestion:question;
   const suggestedDay=state.topic==='schedule'&&!hasScheduleDate(question)?
     state.scheduleDay??reply.scheduleDay:reply.scheduleDay;
-  const timetable=isSchedule?publishedTimetable(relevantQuestion,now,{suggestedDay}):null;
+  const keepUnverified=state.topic==='schedule'&&state.scheduleUnavailable&&!hasScheduleAnchor(question);
+  const timetable=isSchedule&&!keepUnverified?publishedTimetable(relevantQuestion,now,{suggestedDay}):null;
   const scheduleState={...dialogueState(state,dialogue),topic:'schedule',scheduleQuestion:relevantQuestion,scheduleDay:timetable?.selectedDay??suggestedDay,scheduleUnavailable:!timetable};
   if(isSchedule&&!timetable)return {...unavailableTimetable,state:scheduleState,localSchedule:true};
   const source=Object.hasOwn(sources,reply.link)?sources[reply.link]:null;
