@@ -23,6 +23,7 @@ const unusedPass=/남(?:은|았|아)|잔여|미사용|연장|다시\s*(?:시작|
 const passType=/^(?:(?:그럼|그러면)\s*)?(기간권|횟수권)\s*(?:은|는|도|요|이요|은요|는요|이에요)?[.?!~\s]*$/u;
 const pairOfDays=/(?:^|\s)([월화수목금토일])(?:요일)?\s*(?:[,·/]|과|와|랑|하고)\s*([월화수목금토일])(?:요일)?(?=$|[\s.?!]|이요|요|에)/u;
 const shortTime=/^(?:오전|아침|오후|저녁|퇴근\s*후)\s*(?:이요|요|이에요|에요|에|으로)?[.!?~\s]*$/u;
+const prospectOpening=/(?:필라테스|수업).{0,22}(?:들어\s*보(?:려|고\s*싶)|시작해\s*보(?:려|고\s*싶)|배워\s*보(?:려|고\s*싶)|처음\s*(?:해|들어)\s*보)/u;
 const twoWeeks=/^(?:(?:그럼|그러면)\s*)?(?:2|두)\s*주\s*(?:정도)?\s*(?:도)?\s*(?:되나요|돼요|될까요|가능해요|가능할까요)\s*[?.!]*$/u;
 const greeting=/^(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!?~.\s\p{Extended_Pictographic}]*$/iu;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
@@ -90,6 +91,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const shelf=hold.test(q)||previous.context==='hold'&&/^(?:기간권|횟수권|잘 모르겠어요)[이예요인데요.\s?]*$/u.test(q);
   const existing=options=>respond(q,{rules,now,mode:'member',...options});
   const rateResponse=result=>result.source===sourcePrice?{...result,source:rates,sourceLabel:'11월 수강료 원문'}:result;
+  const starter=prospectOpening.test(q);
   const planAsk=/어떤\s*수업|수업.{0,8}추천|처음|초보|일정을\s*짜|(?:뭐|뭘|무엇)\s*(?:(?:부터|먼저)\s*)?(?:들어|들으면|시작)/u.test(q)||weekly.test(q)&&/운동|다니|가고|방문|가능|퇴근/u.test(q);
 
   if(asksRefund)return close({...respond('환불 상담',{rules,now,mode:'member'}),inquiry:'refund',topic:'refund'});
@@ -186,13 +188,16 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     topic:'plan',planDetail:detail});
     return {...result,state:{...result.state,routine:'daily'}};
   }
-  if(planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency)){
+  if(starter||planAsk||previous.topic==='plan'&&(monthly.test(q)||/요일|아침|오전|오후|저녁|퇴근/u.test(q)||pairOfDays.test(q)||weekly.test(q)||suppliedFrequency)){
+    if(starter)plan.beginner=true;
     const canOffer=plan.day&&plan.time&&plan.frequency&&!plan.onlyDay&&!monthly.test(q);
+    const guidedStart=starter||previous.guidedStarter===true&&previous.topic==='plan'&&
+      Boolean(suppliedFrequency||pairOfDays.test(q)||shortWeekday.test(q)||shortTime.test(q));
     const local=planText(plan,q);
     const readyTime=Boolean(canOffer&&previous.topic==='plan'&&shortTime.test(q));
-    const result=close({...local,...(canOffer?{text:local.text+' 기간권과 횟수권 중 어떤 방식이 더 편한지도 비교해 볼까요?',localPlanReady:readyTime,
-      choices:['기간권과 횟수권 비교','기간권 설명','횟수권 설명']}:{}),topic:'plan',localPlan:true});
-    return canOffer?{...result,state:{...result.state,passProducts:true}}:result;
+    const result=close({...local,...(canOffer?{text:local.text+' 기간권과 횟수권 중 어떤 방식이 더 편한지도 비교해 볼까요?',
+      choices:['기간권과 횟수권 비교','기간권 설명','횟수권 설명']}:{}),topic:'plan',localPlan:true,localPlanReady:readyTime||guidedStart});
+    return {...result,state:{...result.state,...(canOffer?{passProducts:true}:guidedStart?{guidedStarter:true}:{})}};
   }
   const continuation=previous.context==='booking'&&/고정|자유|모르겠어요/u.test(q)
     ||previous.context==='fixed'&&/한\s*번|이번\s*수업|해지|종료|그만|다음\s*달부터/u.test(q)

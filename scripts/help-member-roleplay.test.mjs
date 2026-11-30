@@ -48,6 +48,20 @@ test('shift worker: recommend flexibility rather than assuming a fixed booking o
   assert.match(third.text,/달라진다면 횟수권부터/u);
   noHolding(third.text);
 });
+test('prospect opening works from start to comparison even when GPT is unavailable',()=>{
+  const begin=turn('평일에 근무하고 필라테스 수업 들어보려고 하는데');
+  assert.equal(begin.localPlanReady,true);
+  assert.match(begin.text,/몇 번/u);
+  const frequency=turn('2',begin.state);
+  assert.equal(frequency.localPlanReady,true);
+  assert.match(frequency.text,/주 2회.*요일/u);
+  const weekdays=turn('월,수',frequency.state);
+  assert.equal(weekdays.localPlanReady,true);
+  assert.deepEqual(weekdays.state.plan.days,['월','수']);
+  const time=turn('저녁',weekdays.state);
+  assert.match(time.text,/월요일·수요일 저녁.*주 2회/u);
+  assert.equal(turn('뭐가달라두개가',time.state).localProduct,true);
+});
 test('existing holder: ticket type after holding still selects policy, not a purchase',()=>{
   const first=turn('출장 때문에 잠깐 멈춰둘 수 있나요?');
   const second=turn('횟수권이요',first.state);
