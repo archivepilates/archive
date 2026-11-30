@@ -43,6 +43,13 @@ function safeText(value:unknown,limit:number):value is string{
     ||/[\p{Cf}\p{Cc}]/u.test(value.replaceAll("\n",""))||sensitive.test(value)||identityHint.test(value))return false;
   return [...value.matchAll(names)].every(m=>publicNames.has(m[1]));
 }
+// Stricter opt-in retention screen. Do not change the public model routing policy.
+const qaProtected=/거북목|척추\s*측만|복직근|제왕\s*절개|산후|치료|수술|질병|혈압|당뇨|우울증|트라우마|병원|진료|약\s*(?:복용|처방)|인증|회원\s*조회|\d\s*자리|인스타|카톡\s*아이디|SNS|주소|도로명|부종|골절|골다공증|거북\s*목|측만증|(?:목|허리|등|어깨|무릎|골반|고관절|손목|발목|팔꿈치).{0,8}(?:불편|저리|아프|결려|저려|다쳤)|질환|진료\s*기록/u;
+const qaShorthand=/^(?:[1-7]|(?:주\s*)?(?:[1-7]|한|두|세|네|다섯|여섯|일곱)\s*(?:회|번)(?:요)?|영|하나|둘|셋|넷|둘\s*다|오전|오후|저녁|평일|주말|퇴근\s*후|시간표|수강료|운동\s*계획|요금|환불|홀딩|기간권|횟수권|체험|가격|예약|안녕|하이|네|아니요|몰라요|다이어트|[월화수목금토일](?:요일|욜)?(?:[\s,.·/]+[월화수목금토일](?:요일|욜)?)*)(?:요)?[!?\s.]*$/u;
+export function safeHelpQaText(value:unknown,limit:number,question:boolean):value is string{
+  if(!safeText(value,limit)||qaProtected.test(value))return false;
+  return !question||qaShorthand.test(value)||value.trim().length>=4;
+}
 function record(value:unknown):value is Record<string,unknown>{return value!==null&&typeof value==="object"&&!Array.isArray(value);}
 function parseDialogue(value:unknown):Dialogue|null{
   if(!record(value)||Object.keys(value).sort().join(",")!=="day,frequency,next,time,topic"
