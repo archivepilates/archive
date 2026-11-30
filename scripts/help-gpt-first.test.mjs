@@ -1,3 +1,4 @@
+import {conversationTurn} from '../help/chatbot/conversation.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {applyNaturalReply,publicNaturalPacket,rememberPublicExchange,requestNaturalReply,supportsNaturalChat} from '../help/chatbot/public-natural.js';
@@ -38,4 +39,19 @@ test('a model cannot display a November link or table for December',()=>{
     assert.equal(result.timetable,undefined);
     assert.match(result.text,/확인된 월간 예정표가 없어요/);
   }
+});
+
+
+test('GPT pass guidance keeps the active official comparison after a local frequency choice',()=>{
+  const date=new Date('2026-11-25T10:00:00+09:00'),q='수강권 추천해줘. 저녁 7시 이후에 가능해요';
+  const before=conversationTurn(q,{}, {now:date});
+  const applied=applyNaturalReply(before.state,{dialogue:{topic:'pricing',frequency:null,day:null,time:'저녁',next:'frequency'},
+    answer:'주 몇 회 가능하세요?',link:'none',details:[],scheduleDay:null},date,q);
+  assert.deepEqual(applied.state.passConsultation,{after:1140});
+  assert(applied.choices.includes('주 2회'));
+  const result=conversationTurn('주 2회',applied.state,{now:date});
+  assert.match(result.text,/19:00 이후.*주 2회 방문.*398,000원/su);
+  const switched=applyNaturalReply(applied.state,{dialogue:{topic:'holding',frequency:null,day:null,time:null,next:'passType'},
+    answer:'기간권인가요?',link:'none',details:[],scheduleDay:null},date,'기간을 잠깐 멈출 수 있을까요?');
+  assert.equal(switched.state.passConsultation,undefined);
 });

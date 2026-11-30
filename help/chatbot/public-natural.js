@@ -77,6 +77,7 @@ function dialogueState(state,dialogue){
     ...(dialogue.time?{time:dialogue.time}:{})
   }:topic===state.topic?state.plan:{};
   return {topic,plan,context:topic==='holding'?'hold':topic===state.topic?state.context:'',
+    ...(topic==='pricing'&&state.topic==='pricing'&&state.passConsultation?{passConsultation:state.passConsultation}:{}),
     ...(dialogue.next==='frequency'&&['plan','pricing'].includes(topic)?{guidedNext:'frequency'}:{})};
 }
 export function applyNaturalReply(state,reply,now=new Date(),question=''){
