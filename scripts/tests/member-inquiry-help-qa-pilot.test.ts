@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Timestamp} from '../../firebase/kangsain-functions/functions/node_modules/firebase-admin/lib/firestore';
-import {createHelpQaTranscriptHandler,helpQaSource,helpQaStore,parseHelpQaCommand,HELP_QA_CONSENT} from '../../firebase/kangsain-functions/functions/src/memberInquiries/helpQaTranscript';
+import {createHelpQaTranscriptHandler,helpQaSource,helpQaClientSource,helpQaStore,parseHelpQaCommand,HELP_QA_CONSENT} from '../../firebase/kangsain-functions/functions/src/memberInquiries/helpQaTranscript';
 
 const now=Date.parse('2026-11-30T14:00:00Z');
 const session='6293817a-d577-481c-9243-afb08fbd02ff';
@@ -64,6 +64,10 @@ test('normalizes network partitions and keeps one partition and action from exha
   assert.equal(helpQaSource('2001:db8:1234:5678::1'),helpQaSource('2001:db8:1234:5678::2'));
   assert.notEqual(helpQaSource('2001:db8:1234:5678::1'),helpQaSource('2001:db8:1234:5679::1'));
   assert.equal(helpQaSource('not-an-address'),null);
+  const sharedHops=['198.51.100.5','203.0.113.9'];
+  assert.equal(helpQaClientSource([network,...sharedHops]),network);
+  assert.equal(helpQaClientSource(['192.0.2.5',...sharedHops]),'192.0.2.5');
+  assert.equal(helpQaClientSource([]),null);
   const {store,docs}=fakeDb();
   const random=(i:number)=>"6293817a-d577-481c-9243-"+String(i).padStart(12,"0");
   for(let i=0;i<16;i++)assert.equal(await store.apply({action:"start",session:random(i)},now,network),"started");

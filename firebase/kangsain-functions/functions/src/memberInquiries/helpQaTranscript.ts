@@ -61,6 +61,11 @@ export function helpQaSource(network:unknown):string|null{
   const a=lead?lead.split(":"):[],b=tail?tail.split(":"):[];
   return (tail===undefined?a:[...a,...Array(8-a.length-b.length).fill("0"),...b]).slice(0,4).join(":")+"::/64";
 }
+// Cloud Functions supplies the client-facing address first, followed by proxy hops.
+// Treat it as an availability heuristic, not authentication, proof of consent, or membership.
+export function helpQaClientSource(hops:readonly string[]|undefined):string|null{
+  return helpQaSource(hops?.[0]);
+}
 function settings(value:FirebaseFirestore.DocumentData|undefined,now:number):Settings{
   const startedAt=value?.startedAt instanceof Timestamp?value.startedAt.toMillis():0;
   const endsAt=value?.endsAt instanceof Timestamp?value.endsAt.toMillis():0;
@@ -136,9 +141,7 @@ export function createHelpQaTranscriptHandler(store:Store=helpQaStore(db),clock=
       }
       const cmd=parseHelpQaCommand(req.body);
       if(!cmd){res.status(400).json({ok:false});return;}
-      // The Functions framework trusts proxy headers and req.ip may pick a caller's prefix.
-      // Use only the nearest address appended by the Cloud Run ingress, not the leftmost entry.
-      const source=helpQaSource(req.ips?.at(-1));
+      const source=helpQaClientSource(req.ips);
       if(cmd.action!=="withdraw"&&!source){res.status(503).json({ok:false});return;}
       const result=await store.apply(cmd,now,source);
       res.status(result==="closed"?409:result==="limited"?429:200).json({ok:["started","recorded","duplicate","withdrawn"].includes(result)});
