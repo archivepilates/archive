@@ -255,6 +255,35 @@ test('fixed booking definition leads with monthly setup and continuation, not ju
 });
 
 
+test('fixed booking cancellation separates a dated class from a future series or asks which',()=>{
+ const opts={rules,now:nov};
+ const state=conversationTurn('고정예약은 뭐에요?',{},opts).state;
+ for(const q of ['다음 달부터 고정예약 취소하고 싶어요','다음 달 고정예약은 취소해주세요','12월 고정반 취소해 주세요','고정예약은 내달부터 취소할게요','고정예약 자체를 아예 취소해주세요']){
+   for(const previous of [{},state]){
+    const r=conversationTurn(q,previous,opts);
+    assert.match(r.text,/마지막 영업일까지 데스크/u,q);
+    assert.doesNotMatch(r.text,/한 회차의 예외 검토/u,q);
+    assert.equal(r.localPolicy,true);
+   }
+ }
+ for(const q of ['다음 달 5일 고정예약 취소해 주세요','다음 달 고정예약 한 회차만 취소할래요','다음 달 토요일 수업 한 번만 취소할래요','고정반 1회 취소 가능한가요?']){
+   const r=conversationTurn(q,state,opts);
+   assert.match(r.text,/한 회차의 예외 검토/u,q);
+   assert.doesNotMatch(r.text,/마지막 영업일/u,q);
+ }
+ for(const q of ['다음 달부터 취소할 수 있어요?','다음 달에도 고정예약 취소할 수 있어요?','고정예약 취소하고 싶어요']){
+   const r=conversationTurn(q,state,opts);
+   assert.match(r.text,/한 회차.*고정예약 자체/u,q);
+   assert.equal(r.localPolicy,true);
+   assert.equal(r.inquiry,undefined);
+   assert.equal(r.choices.length,2);
+   assert.match(conversationTurn(r.choices[0],r.state,opts).text,/한 회차의 예외 검토/u);
+   assert.match(conversationTurn(r.choices[1],r.state,opts).text,/마지막 영업일까지 데스크/u);
+ }
+ assert.doesNotMatch(conversationTurn('다음 달부터 자유예약 취소할 수 있어요?',state,opts).text,/고정예약 자체|마지막 영업일/u);
+ assert.match(conversationTurn('다음 달 시간표',state,opts).text,/시간표|수업/u);
+});
+
 test('static desk contact works independently of scripts on both paths',()=>{
  for(const file of ['../help/index.html','../help/chatbot/index.html']){
   const html=fs.readFileSync(new URL(file,import.meta.url),'utf8');
