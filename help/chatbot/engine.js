@@ -7,30 +7,33 @@ const money=n=>n.toLocaleString('ko-KR')+'원';
 const kstDate=now=>kst.format(now);
 const fixedBase='고정예약은 한 달치 수업을 미리 예약해 두는 방식이에요. 예약된 수업은 회차별로 취소하거나 변경할 수 없어요. 고정예약 중단을 따로 요청하지 않으면 보유한 수강권의 이용 한도 안에서 다음 달 예약도 이어져요. 신청 접수만으로 수업 자리나 예약이 확정되지는 않아요.';
 export const fixedBookingEndIntent=/해지|종료|그만|고정.{0,12}(?:중단|빼)|다음\s*달부터.{0,10}(?:안|못)\s*(?:갈|할|다닐)/u;
-const fixedTerm=/고정\s*(?:예약|반)/u;
+const fixedTerm=/고정\s*(?:예약|반|수업)|고정(?=\s+(?:해지|종료|중단))/u;
+const dateStart=/(?:오늘|내일|모레|(?:다음|다다음|이번)\s*주|다음\s*달|다다음\s*달|오는\s*달|내달|이번\s*달|이달|[월화수목금토일]요일|\d{1,2}\s*[월일])\s*(?:부터|이후)(?:는|로)?/gu;
 const oneClass=/한\s*(?:번(?!\s*에)|수업|회차|건|타임)|(?:^|[^\d])1\s*회(?:차)?|(?:이번|당일)\s*수업|(?:오늘|내일|모레|이번\s*[월화수목금토일]요일)|\d{1,2}\s*일(?!\s*(?:부터|이후))|[월화수목금토일]요일\s*(?:한\s*번|수업|저녁|오전|오후|아침|\d)/u;
 const futureMonth=/(?:다음|다다음|오는)\s*달|내달|\d{1,2}\s*월(?!요일)/u;
 const futureSeries=/(?:다음|다다음|오는)\s*달|내달|\d{1,2}\s*월(?!요일)|앞으로|(?:이달|이번\s*달)\s*이후/u;
-const startsLater=/(?:달|내달|\d\s*월)\s*(?:부터|이후)|앞으로/u;
-const monthModifiesFixed=/(?:다음\s*달|다다음\s*달|오는\s*달|내달|\d{1,2}\s*월)\s*(?:의\s*)?고정\s*(?:예약|반)/u;
+const startsLater=/앞으로/u;
+const monthModifiesFixed=/(?:다음\s*달|다다음\s*달|오는\s*달|내달|\d{1,2}\s*월)\s*(?:의\s*)?고정\s*(?:예약|반|수업)/u;
 export const fixedCancelChoices=['한 회차 취소','다음 달부터 고정예약 중단'];
 export function fixedCancellationScope(q,context=''){
  const explicit=fixedTerm.test(q);
  if(!explicit&&context!=='fixed')return '';
  if(/자유\s*예약/u.test(q))return '';
- if(fixedBookingEndIntent.test(q)&&(!oneClass.test(q)||/해지|종료/u.test(q)))return 'end';
+ const withoutStart=q.replace(dateStart,' ');
+ const single=oneClass.test(withoutStart);
+ if(fixedBookingEndIntent.test(q)&&(!single||/해지|종료/u.test(q)))return 'end';
  if(!/취소|변경/u.test(q))return /한\s*번|이번\s*수업/u.test(q)?'one':'';
- if(oneClass.test(q))return 'one';
+ if(single)return 'one';
  if(!/취소/u.test(q))return 'one';
  if(explicit&&(/(?:전체|전부|아예|모두)/u.test(q)||
-   futureSeries.test(q)&&(startsLater.test(q)||monthModifiesFixed.test(q)||!futureMonth.test(q))))return 'end';
+   q!==withoutStart||futureSeries.test(q)&&(startsLater.test(q)||monthModifiesFixed.test(q)||!futureMonth.test(q))))return 'end';
  return 'clarify';
 }
 export function fixedBookingDefinition(q,context=''){
- const mentionsFixed=/고정\s*(?:예약|반)/u.test(q);
- if(fixedBookingEndIntent.test(q)||/취소|변경|중단|환불|홀딩|신청|지금|자리|자유\s*예약/u.test(q))return false;
+ const mentionsFixed=fixedTerm.test(q);
+ if(fixedBookingEndIntent.test(q)||/취소|변경|중단|환불|홀딩|신청|지금|자리|(?:수강권|회원권).{0,18}(?:갱신|자동\s*결제|자동\s*재등록|자동\s*연장)|자유\s*예약/u.test(q))return false;
  return mentionsFixed&&/(?:뭐|무슨|무엇|어떤\s*(?:뜻|방식)|설명|뜻|알려|정의|이용\s*방식|어떻게\s*(?:되|돼|운영)|한\s*달|미리|계속|다음\s*달|매달|자동)/u.test(q)
-  ||(mentionsFixed||context==='fixed')&&/(?:계속|다음\s*달|매달|자동).{0,20}(?:이어|예약|되나요|돼요|돼)|^(?:그럼\s*)?(?:계속|매달|다음\s*달)(?:은|도|이요|요)?[.?!\s]*$/u.test(q);
+  ||(mentionsFixed||context==='fixed')&&/(?:계속|다음\s*달|매달|자동).{0,20}(?:이어|잡히|잡혀|예약|되나요|돼요|돼)|^(?:그럼\s*)?(?:계속|매달|다음\s*달)(?:은|도|이요|요)?[.?!\s]*$/u.test(q);
 }
 function fromRule(rules,id,fallback) {
  const found=rules?.rules?.find(x=>x.id===id);
