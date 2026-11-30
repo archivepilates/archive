@@ -31,7 +31,7 @@ test('never records before a start, idempotently groups turns, and withdrawal re
   assert.equal(await store.apply(record,now),'recorded');
   assert.equal(await store.apply(record,now),'duplicate');
   assert.equal(docs.get(key).turns['1'].question,body.question);
-  assert.equal(docs.get(key).expireAt.toMillis(),now+28*86400000);
+  assert.equal(docs.get(key).expireAt.toMillis(),now+20*86400000);
   assert.equal(await store.apply({action:'withdraw',session},now),'withdrawn');
   assert.deepEqual(Object.keys(docs.get(key)).sort(),['expireAt','withdrawn']);
   assert.equal(await store.apply(record,now),'closed');
