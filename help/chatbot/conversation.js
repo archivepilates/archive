@@ -1,6 +1,6 @@
 import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { regularNov, sourcePrice } from './content.js';
-import { fixedBookingDefinition, fixedCancellationScope, respond, reusableQuestion } from './engine.js';
+import { fixedBookingDefinition, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
 import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
 
@@ -123,6 +123,9 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   if((!rateAsk.test(q)&&personal.test(q))||previous.topic==='member'&&(shortDate.test(q)||/^(?:그럼|그러면).*(?:언제까지|예약|몇\s*(?:회|번))/u.test(q))){
     const reply=respond('내 수강권',{rules,now,mode:'member'});
     return close({...reply,appGuide,topic:'member'});
+  }
+  if(fixedPassRenewal(q,previous.context)){
+    return close({...existing({context:previous.context}),topic:'booking',officialOnly:true,localPolicy:true});
   }
   if(fixedBookingDefinition(q,previous.context)){
     return close({...existing({context:previous.context}),topic:'booking',context:'fixed',officialOnly:true,localPolicy:true});
