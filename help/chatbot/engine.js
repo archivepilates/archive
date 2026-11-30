@@ -15,7 +15,7 @@ const futureSeries=/(?:다음|다다음|오는)\s*달|내달|\d{1,2}\s*월(?!요
 const startsLater=/앞으로/u;
 const monthModifiesFixed=/(?:다음\s*달|다다음\s*달|오는\s*달|내달|\d{1,2}\s*월)\s*(?:의\s*)?고정\s*(?:예약|반|수업)/u;
 // A policy word inside "don't cancel" is not an instruction to cancel.
-const skipEnding=/(?:(?:해지|종료|중단|취소)(?:를|는|도)?\s*(?:말고|대신|없이|하지\s*(?:않[가-힣]*|말[가-힣]*)|안\s*(?:하[가-힣]*|했[가-힣]*|할[가-힣]*|한[가-힣]*)|(?:하|할)고\s*싶지\s*않[가-힣]*)|안\s*(?:해지|종료|중단|취소)(?:하[가-힣]*|했[가-힣]*|할[가-힣]*)?)/gu;
+const skipEnding=/(?:(?:해지|종료|중단|취소)(?:을|를|은|는|도)?\s*(?:말고|대신|없이|하지\s*(?:않[가-힣]*|말[가-힣]*)|안\s*(?:하[가-힣]*|했[가-힣]*|할[가-힣]*|한[가-힣]*)|(?:하|할)고\s*싶지\s*않[가-힣]*)|(?<![\p{L}\p{N}])안\s*(?:해지|종료|중단|취소)(?:하[가-힣]*|했[가-힣]*|할[가-힣]*)?)/gu;
 const temporaryFixedPause=/(?:이번\s*(?:주|수업|회차)|다음\s*주|오늘|내일|모레|한\s*(?:번|주|회차)|\d{1,2}\s*일).{0,9}(?:만\s*)?(?:쉬|빠지|빠질|빼|못\s*갈|못\s*가|취소)|(?:한\s*번|한\s*회차|1\s*회)\s*만/u;
 export function fixedBookingKeepIntent(q,context=''){
  if(!fixedTerm.test(q)&&context!=='fixed')return '';

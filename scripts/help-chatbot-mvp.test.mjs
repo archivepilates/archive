@@ -305,7 +305,7 @@ test('fixed booking understands short names, effective dates and pass renewal fo
 
 test('negated fixed-booking ending does not trigger the desk termination reply',()=>{
  const opts={rules,now:nov}, fixed=conversationTurn('고정예약은 뭐예요?',{},opts).state;
- for(const [q,previous] of [['고정예약 해지 안 하면 그대로 유지돼요?',{}],['고정예약 해지하지 않고 다음 달에도 다니고 싶어요',fixed],['안 해지하면 다음 달에도 그대로예요?',fixed],['고정예약 해지하고 싶지 않아요',{}]]){
+ for(const [q,previous] of [['고정예약 해지 안 하면 그대로 유지돼요?',{}],['고정예약 해지하지 않고 다음 달에도 다니고 싶어요',fixed],['안 해지하면 다음 달에도 그대로예요?',fixed],['고정예약 해지하고 싶지 않아요',{}],['고정예약 중단은 안 하면 계속되나요?',{}]]){
   const r=conversationTurn(q,previous,opts);
   assert.match(r.text,/이용 한도 안에서 다음 달 예약도 이어져요/u,q);
   assert.doesNotMatch(r.text,/마지막 영업일/u,q);assert.equal(r.localPolicy,true);
@@ -314,7 +314,7 @@ test('negated fixed-booking ending does not trigger the desk termination reply',
   const r=conversationTurn(q,fixed,opts);
   assert.match(r.text,/일부 수업만 쉬려는|취소·변경이 불가/u,q);assert.doesNotMatch(r.text,/마지막 영업일/u,q);
  }
- for(const q of ['고정예약은 지금까지 해지 안 했는데 다음 달부터 해지할게요','다음 달부터 고정예약 취소하고 싶어요','고정 수업 해지하고 싶어요']){
+ for(const q of ['고정예약은 지금까지 해지 안 했는데 다음 달부터 해지할게요','다음 달부터 고정예약 취소하고 싶어요','고정 수업 해지하고 싶어요','고정예약 한동안 해지하고 싶어요','고정예약 그동안 취소한 적 없지만 이제 해지할게요']){
   assert.match(conversationTurn(q,fixed,opts).text,/마지막 영업일까지 데스크/u,q);
  }
  assert.match(conversationTurn('해지 말고 수강권 홀딩하고 싶어요',fixed,opts).text,/홀딩/u);
