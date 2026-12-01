@@ -67,8 +67,9 @@ test('fixed callable exports are covered without inventing endpoints or exposing
 test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440', { timeout: 90000 }, async t => {
   const html = await read('core/rules/index.html');
   const assets = new Map();
-  for (const name of ['styles.css', 'interface.css']) {
-    assets.set(`${origin}/core/assets/${name}`, { contentType: 'text/css', body: await read(`core/assets/${name}`) });
+  const sheets = ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css'];
+  for (const href of sheets) {
+    assets.set(`${origin}/core/assets/${href}`, { contentType: 'text/css', body: await read(`core/assets/${href.split('?')[0]}`) });
   }
   await mkdir(output, { recursive: true });
   const reports = [];
@@ -114,8 +115,8 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
           await page.goto(fixtureUrl, { waitUntil: 'load' });
           assert.equal(await page.locator('script').count(), 0);
           assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.href)),
-            [...assets.keys()].filter(url => url.endsWith('.css')));
-          assert.equal(await page.evaluate(() => document.styleSheets.length), 2);
+            sheets.map(href => `${origin}/core/assets/${href}`));
+          assert.equal(await page.evaluate(() => document.styleSheets.length), 3);
           const section = page.locator('#core-ops-mcp');
           assert.equal(await section.count(), 1);
           assert.equal(await section.isVisible(), true);
@@ -195,7 +196,8 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
           await section.screenshot({ path: new URL(`section-${width}.png`, output).pathname });
           assert.match(report.heading, /CORE MCP 업무 연결/);
           assert.deepEqual(report.labels, ['목적·범위', '수정 원칙', '조회 경량화 · 2026.10.30', '차단·개인정보', '원천·반영 상태']);
-          assert.ok(report.stylesheetRules.every(count => count > 100), 'both real stylesheets must be parsed');
+          assert.ok(report.stylesheetRules[0] > 100 && report.stylesheetRules[2] > 100, 'both full rules stylesheets must be parsed');
+          assert.ok(report.stylesheetRules[1] >= 1, 'the new screen token stylesheet must be parsed');
           assert.ok(report.bounds.width > 0 && report.bounds.height > 100);
           assert.ok(report.textLines >= 9, 'all heading, label and body text must render');
           assert.ok(report.bounds.left >= -1 && report.bounds.right <= width + 1, 'section fits viewport');
