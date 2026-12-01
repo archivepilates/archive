@@ -4,3 +4,26 @@
 @media(max-width:390px){header{gap:10px}.brand{font-size:.75rem}h1{font-size:1.6rem}.toolbar label{flex-basis:100%}.section-heading{align-items:flex-start}.section-heading button{width:100%}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 #stored-context-panel{margin-top:16px}#stored-context-panel>summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:.9rem;color:var(--muted)}#open-studiomate-member{min-height:44px}#member-link-state{font-size:.85rem}
+
+/* Standalone authenticated inbox; consume CORE tokens without its sidebar layout. */
+@media screen {
+  :root {
+    --bg: var(--core-surface);
+    --ink: var(--core-ink);
+    --muted: var(--core-muted);
+    --line: var(--core-line);
+    --accent: var(--core-brand);
+    --soft: var(--core-selected);
+  }
+  body { font-family: var(--core-font); }
+  body > header { background: var(--core-canvas); }
+  body > header nav > a { display: inline-flex; align-items: center; min-height: var(--core-target); }
+  .intro h1 { color: var(--core-brand-deep); word-break: keep-all; }
+  button,.button,input,select,textarea { border-radius: var(--core-control-radius); }
+  input,select,textarea { border-color: var(--core-control-line); }
+  button:not(:disabled,:is(.secondary,.queue-item,#reject)):hover,.button:hover {
+    background: var(--core-brand-deep); color: var(--core-surface);
+  }
+  #reject { color: var(--warning); }
+  :focus-visible { outline-color: var(--core-focus); }
+}
