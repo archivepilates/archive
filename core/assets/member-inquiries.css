@@ -21,8 +21,13 @@
   .intro h1 { color: var(--core-brand-deep); word-break: keep-all; }
   button,.button,input,select,textarea { border-radius: var(--core-control-radius); }
   input,select,textarea { border-color: var(--core-control-line); }
-  button:not(:disabled,:is(.secondary,.queue-item,#reject)):hover,.button:hover {
-    background: var(--core-brand-deep); color: var(--core-surface);
+  button:not(.secondary,.queue-item,#reject),.button:not(.secondary) {
+    background: var(--core-accent-fill); color: var(--core-accent-ink);
+    border-color: var(--core-brand);
+  }
+  button:not(:disabled,.secondary,.queue-item,#reject):hover,.button:not(.secondary):hover {
+    background: var(--core-accent-hover); color: var(--core-accent-ink);
+    border-color: var(--core-brand-deep);
   }
   #reject { color: var(--warning); }
   :focus-visible { outline-color: var(--core-focus); }

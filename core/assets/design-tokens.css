@@ -1,18 +1,20 @@
 /* ARCHIVE CORE DESIGN.md. Screen tokens shared by the shell and standalone views. */
 :root {
-  --core-brand: #234b3d;
-  --core-brand-deep: #1d4438;
-  --core-selected: #e9f1e9;
-  --core-canvas: #f5f6f3;
+  --core-brand: #8a421d;
+  --core-accent-fill: #f7c9a6;
+  --core-accent-hover: #f2b385;
+  --core-accent-ink: #452715;
+  --core-brand-deep: #60351f;
+  --core-selected: #ffecde;
+  --core-canvas: #faf7f3;
   --core-surface: #ffffff;
-  --core-subtle: #f5f8f4;
-  --core-line: #d5e0d7;
-  --core-line-soft: #e9eee9;
-  --core-ink: #182924;
-  --core-muted: #53635c;
-  --core-focus: #326f56;
-  --core-focus-on-dark: #c4eac9;
-  --core-control-line: #87988e;
+  --core-subtle: #fcf8f4;
+  --core-line: #e6d8cc;
+  --core-line-soft: #f0e8e0;
+  --core-ink: #2b2420;
+  --core-muted: #655750;
+  --core-focus: #9a4419;
+  --core-control-line: #8c7769;
   --core-space-1: 4px;
   --core-space-2: 8px;
   --core-space-3: 12px;
