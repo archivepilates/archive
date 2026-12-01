@@ -237,3 +237,32 @@ test("both public answer protocols switch from verified November to verified Dec
   }
   assert.equal(naturalFacts(new Date("2026-12-31T15:00:00Z")).published,null);
 });
+
+test("asking for the official group menu renders all verified rows without model selection",async()=>{
+  const mock:typeof fetch=async()=>{assert.fail("menu should not call the model");};
+  const now=new Date("2026-12-01T17:00:00+09:00");
+  const packet={version:4 as const,consent:true as const,question:"12월 정규 그룹 수강료를 보여 주세요.",history:[],dialogue:null};
+  const reply=await generatePublicNaturalChat(packet,"test",mock,now);
+  assert.equal(reply?.officialOnly,true);
+  assert.equal(reply?.link,"pricing");
+  assert.match(reply?.answer??"",/12월.*정규 그룹 수강료.*부가세.*일주일에 몇 번/u);
+  assert.equal(reply?.details.length,5);
+  assert.doesNotMatch(reply?.details.join(" ")??"",/198,000|870,000|프로모션/u);
+  assert.equal(reply?.dialogue?.next,"frequency");
+  const previous={topic:"pricing",day:"월",frequency:2,time:"저녁",next:"none"} as const;
+  const tailored=await generatePublicNaturalChat({...packet,dialogue:previous},"test",mock,now);
+  assert.equal(tailored?.dialogue?.frequency,2);
+  assert.doesNotMatch(tailored?.answer??"",/몇 번/u);
+  for(const question of ["11월 정규 그룹 수강료 알려줘","2027년 1월 그룹 가격표","정규 그룹 수강료"]){
+    const blocked=await generatePublicNaturalChat({...packet,question,
+      ...(question==="정규 그룹 수강료"?{history:[{role:"user" as const,text:"11월 프로모션 있어요?"},{role:"assistant" as const,text:"그 달은 확인이 필요해요."}]}:{})},"test",mock,now);
+    assert.equal(blocked?.link,"staff",question);
+    assert.deepEqual(blocked?.details,[]);
+  }
+  const legacy=await generatePublicNaturalChat({version:3,consent:true,question:"12월 그룹 수강료",history:[]},"test",mock,now);
+  assert.equal(legacy?.details.length,5);
+  assert.equal(legacy?.dialogue,undefined);
+  const historyless=await generatePublicNaturalChat({...packet,question:"12월 개인 수강료가 궁금해요."},"test",
+    structured({answer:"직원에게 확인해 주세요.",link:"staff",factIds:[],dialogue:{...previous}}),now);
+  assert.deepEqual(historyless?.details,[]);
+});

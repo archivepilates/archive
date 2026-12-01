@@ -163,6 +163,9 @@ function monthlyDate(latest:string,today:string){
     &&(today.slice(5,7)==='11'||!/블랙\s*프라이데이/u.test(latest));
   return {valid,day};
 }
+// A request to see the full group price list is not a recommendation. Render all
+// five verified rows without asking the model to select within its four-row limit.
+const groupRateMenu=/^(?:(?:20\d{2}\s*년\s*)?(?:\d{1,2}|십이)\s*월\s*)?(?:정규\s*)?그룹\s*(?:레슨\s*)?(?:수강료|가격표)(?:를|을)?\s*(?:(?:보여|알려)\s*(?:주세요|줘|주실래요)?|궁금해요|얼마(?:예요|에요)?|안내\s*(?:해\s*주세요|부탁해요))?[.?!\s]*$/u;
 export async function generatePublicNaturalChat(value:PublicNaturalChat,key:string,fetcher:typeof fetch=fetch,now=new Date(),
   diagnose:(event:PublicChatDiagnostic)=>void=()=>{}):Promise<PublicNaturalAnswer|null>{
   const turn=parsePublicNaturalChat(value);
@@ -170,6 +173,18 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
   const facts=naturalFacts(now);
   const request=monthlyRequest(turn,facts.todayKst);
   if(!request.valid)facts.published=null;
+  if(groupRateMenu.test(turn.question)){
+    const month=facts.published;
+    const previous=turn.version===4?turn.dialogue:null;
+    const dialogue:Dialogue={topic:"pricing",frequency:previous?.frequency??null,day:previous?.day??null,
+      time:previous?.time??null,next:month&&!previous?.frequency?"frequency":"none"};
+    return {answer:month
+        ?Number(month.from.slice(5,7))+"월 명지점 정규 그룹 수강료예요. 부가세 포함이며 유효기간은 첫 수업일부터예요."+
+          (dialogue.next==="frequency"?" 일주일에 몇 번 정도 오실 수 있으세요?":"")
+        :"요청하신 달에 적용되는 정규 그룹 수강료는 확인되지 않아요. 현재 가격은 직원에게 확인해 주세요.",
+      link:month?"pricing":"staff",details:month?.prices.map(row=>row.name+" · "+row.price.toLocaleString("ko-KR")+"원 · "+row.duration)??[],
+      scheduleDay:null,officialOnly:true,...(turn.version===4?{dialogue}:{})};
+  }
   const availableLinks:readonly Link[]=facts.published?links:links.filter(link=>link!=="schedule"&&link!=="pricing");
   const rows=[...(facts.published?.prices??[]),...(facts.published?.promotions??[])];
   const availableDays=facts.published?.timetable.filter(row=>!request.day||row.day===request.day)??[];
