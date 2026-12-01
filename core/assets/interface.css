@@ -498,13 +498,13 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
   :is(.topbar, .page-hero, .command-hero) { border-bottom-color: var(--core-line); }
   :is(.topbar, .page-hero, .command-hero) h1 { color: var(--core-brand-deep); }
   :is(.primary-action, .login-card button) {
-    background: var(--core-brand);
+    background: var(--core-accent-fill);
     border-color: var(--core-brand);
     border-radius: var(--core-control-radius);
-    color: var(--core-surface);
+    color: var(--core-accent-ink);
   }
   :is(.primary-action, .login-card button):hover:not(:disabled) {
-    background: var(--core-brand-deep);
+    background: var(--core-accent-hover);
     border-color: var(--core-brand-deep);
   }
   :is(.primary-action,.secondary-action,.filter-button) {
@@ -529,10 +529,15 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
   }
   html .core-instructor-access .cia-button:not(.cia-button--primary) { border-radius: var(--core-control-radius); }
   html .core-instructor-access :is(.cia-button--primary, .cia-view-options .cia-button[aria-pressed="true"]) {
-    background: var(--core-brand);
+    background: var(--core-accent-fill);
     border-color: var(--core-brand);
     border-radius: var(--core-control-radius);
-    color: var(--core-surface);
+    color: var(--core-accent-ink);
+  }
+  html .core-instructor-access :is(.cia-button--primary, .cia-view-options .cia-button[aria-pressed="true"]):hover:not(:disabled) {
+    background: var(--core-accent-hover);
+    border-color: var(--core-brand-deep);
+    color: var(--core-accent-ink);
   }
   html .core-instructor-access :focus-visible { outline-color: var(--core-focus); }
   @media (forced-colors: active) {
@@ -594,10 +599,10 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
     border-radius: var(--core-control-radius);
   }
   .atv-controls button[type="submit"] {
-    background: var(--core-brand);
+    background: var(--core-accent-fill);
     border-color: var(--core-brand);
     border-radius: var(--core-control-radius);
-    color: var(--core-surface);
+    color: var(--core-accent-ink);
     min-height: var(--core-target);
   }
 }

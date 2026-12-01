@@ -18,7 +18,7 @@ async function htmlFiles(dir) {
   return found.flat();
 }
 const routes = (await htmlFiles(root)).map((f) => "/" + path.relative(root, f).replace(/index\.html$/, "")).sort();
-const knownRgb = { deep: "rgb(29, 68, 56)", selected: "rgb(233, 241, 233)", canvas: "rgb(245, 246, 243)" };
+const knownRgb = { deep: "rgb(96, 53, 31)", accent: "rgb(247, 201, 166)", accentInk: "rgb(69, 39, 21)", selected: "rgb(255, 236, 222)", canvas: "rgb(250, 247, 243)" };
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -61,7 +61,9 @@ try {
                 activeLink?.setAttribute("aria-current", "page");
                 return {
                   linked: Boolean(sheet?.cssRules.length),
-                  token: getComputedStyle(root).getPropertyValue("--core-brand").trim(),
+                  token: getComputedStyle(root).getPropertyValue("--core-accent-fill").trim(),
+                  primaryFill: read(active === "studio" ? ".btn.main" : active === "inbox" ? "button:not(.secondary,.queue-item,#reject)" : ".primary-action", "backgroundColor"),
+                  primaryInk: read(active === "studio" ? ".btn.main" : active === "inbox" ? "button:not(.secondary,.queue-item,#reject)" : ".primary-action", "color"),
                   surface: read(active === "studio" ? ".top" : active === "inbox" ? "body > header" : ".sidebar", "backgroundColor"),
                   selected: read(".nav a[aria-current='page']", "backgroundColor"),
                   target: read(".nav a[aria-current='page']", "minHeight"),
@@ -70,8 +72,12 @@ try {
                 };
               }, route.endsWith("/studio.html") ? "studio" : route === "/inquiries/" ? "inbox" : "shell");
               assert.ok(actual.linked);
-              assert.equal(actual.token, "#234b3d");
-              assert.equal(actual.surface, route.endsWith("/studio.html") ? knownRgb.deep : knownRgb.canvas);
+              assert.equal(actual.token, "#f7c9a6");
+              if (actual.primaryFill) {
+                assert.equal(actual.primaryFill, knownRgb.accent);
+                assert.equal(actual.primaryInk, knownRgb.accentInk);
+              }
+              assert.equal(actual.surface, route.endsWith("/studio.html") ? knownRgb.accent : knownRgb.canvas);
               if (actual.selected) {
                 assert.equal(actual.selected, knownRgb.selected);
                 assert.equal(actual.target, "44px");
