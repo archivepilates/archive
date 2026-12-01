@@ -29,8 +29,8 @@ test('late November dates and short weekdays cannot show an uncovered month',()=
   assert.equal(publishedTimetable('11월 수요일 예정표',last).selectedDay,'수');
   assert.equal(publishedTimetable('지난 주 수요일',last).selectedDay,'수');
   assert.equal(publishedTimetable('오늘 수요일',last),null);
-  assert.equal(publishedTimetable('수요일',next),null);
-  appOnly(applyNaturalReply({},mockSchedule,next,'언제 갈 수 있어요?'));
+  assert.equal(publishedTimetable('수요일',next)?.title,'12월 명지점 시간표');
+  appOnly(applyNaturalReply({},mockSchedule,new Date('2027-01-01T00:00:00+09:00'),'언제 갈 수 있어요?'));
 });
 
 test('a natural schedule answer establishes safe context for short follow-ups',()=>{

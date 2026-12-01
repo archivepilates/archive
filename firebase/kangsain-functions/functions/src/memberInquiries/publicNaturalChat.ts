@@ -81,13 +81,13 @@ export function parsePublicNaturalChat(value:unknown):PublicNaturalChat|null{
 }
 
 export function naturalFacts(now:Date){
-  const today=calendar.format(now), verifiedMonth=today>=evidence.validFrom&&today<=evidence.validThrough;
+  const today=calendar.format(now), month=evidence.find(entry=>today>=entry.validFrom&&today<=entry.validThrough);
   return {todayKst:today,dayKst:new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",weekday:"long"}).format(now),
     identity:publicIdentity, policies:guidance.rules.filter(row=>publicRules.has(row.id)),
-    published:verifiedMonth?{from:evidence.validFrom,through:evidence.validThrough,
-      timetable:weekdays.map((day,i)=>({id:"schedule-"+i,day,starts:evidence.times[i]})),
-      prices:evidence.rates.map((rate,i)=>({id:"price-"+i,...rate})),
-      promotions:evidence.promotions.map((rate,i)=>({id:"promo-"+i,...rate}))}:null};
+    published:month?{from:month.validFrom,through:month.validThrough,
+      timetable:weekdays.map((day,i)=>({id:"schedule-"+i,day,starts:month.times[i]})),
+      prices:month.rates.map((rate,i)=>({id:"price-"+i,...rate})),
+      promotions:month.promotions.map((rate,i)=>({id:"promo-"+i,...rate})),promotionNotice:month.promotionNotice}:null};
 }
 
 const instructions = [
@@ -128,6 +128,7 @@ function monthlyRequest(turn:PublicNaturalChat,today:string){
   return request;
 }
 function monthlyDate(latest:string,today:string){
+  latest=latest.replace(/십이\s*월/gu,'12월');
   const date=new Date(today+"T12:00:00Z");
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
   const months=latest.match(/(?<!\d)\d{1,2}\s*월(?!요일)/gu)??[];
@@ -158,7 +159,8 @@ function monthlyDate(latest:string,today:string){
     &&(!explicitDay||Number(explicitDay)===date.getUTCDate())
     &&(!dated||weekdaysNamed.length!==1||weekdaysNamed[0]===dateDay)
     &&(!month||Number(month)===Number(today.slice(5,7)))&&(!year||year===today.slice(0,4))
-    &&!/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(latest);
+    &&!/(?:다음|지난|저번)\s*(?:달|월)|내년|작년/u.test(latest)
+    &&(today.slice(5,7)==='11'||!/블랙\s*프라이데이/u.test(latest));
   return {valid,day};
 }
 export async function generatePublicNaturalChat(value:PublicNaturalChat,key:string,fetcher:typeof fetch=fetch,now=new Date(),
@@ -174,7 +176,7 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
   if(facts.published)facts.published.timetable=availableDays;
   const factsById=new Map([
     ...facts.policies.map(row=>[row.id,row.text] as const),
-    ...rows.map(row=>[row.id,`${row.name} · ${"perPerson" in row&&row.perPerson?"1인 ":""}${row.price.toLocaleString("ko-KR")}원 · ${row.duration}`] as const)
+    ...rows.map(row=>[row.id,`${row.name} · ${"perPerson" in row&&row.perPerson?"1인 ":""}${row.price.toLocaleString("ko-KR")}원 · ${row.duration}${"conditions" in row&&typeof row.conditions==="string"?" · "+row.conditions:""}`] as const)
   ]);
   const allowedIds=[...factsById.keys(),...availableDays.map(row=>row.id)];
   const v4=turn.version===4;
@@ -219,9 +221,8 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
   if(dayIds.length>1||dayIds.length&&data.link!=="schedule")return invalidSelection();
   const details=data.factIds.flatMap(id=>factsById.get(id)??[]);
   const hasPromo=data.factIds.some(id=>id.startsWith("promo-")),hasPrice=data.factIds.some(id=>id.startsWith("price-"));
-  if(hasPromo||hasPrice)details.push(hasPromo
-    ?"공개 프로모션 기준이에요. 부가세 포함, 첫 수업일부터 유효기간이 적용돼요. 선착순 20명 조건의 잔여와 판매 여부는 직원에게 확인해 주세요."
-    :"공개 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 적용돼요.");
+  if(hasPromo&&facts.published)details.push(facts.published.promotionNotice);
+  else if(hasPrice)details.push("공개 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 적용돼요.");
   const scheduleDay=data.link==="schedule"?availableDays.find(row=>row.id===dayIds[0])?.day??request.day:null;
   const link=hasPromo||hasPrice?"pricing":data.link as Link;
   if(!safeText(data.answer,320)||unsafeAnswer.test(data.answer)||exactClaim.test(data.answer)){

@@ -103,7 +103,7 @@ function showTimetable(data){
   original.addEventListener('toggle',()=>{
     if(!original.open||original.querySelector('img'))return;
     const img=element('img');
-    img.alt='2026년 11월 명지점 공식 시간표 이미지. 위의 요일별 목록에서 시간과 강사를 읽을 수 있어요.';
+    img.alt=data.title+' 공식 이미지. 위의 요일별 목록에서 시간과 강사를 읽을 수 있어요.';
     img.width=data.image.width;img.height=data.image.height;img.src=data.image.src;
     original.querySelector('summary').after(img);
   });

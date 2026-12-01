@@ -41,7 +41,7 @@ test('answers use a scoped public turn and keep the selected weekday on a follow
   const follow=preparePublicReply('그럼 저녁엔요?',first.result.state,opts);
   assert.deepEqual(follow.signals,{version:2,topic:'schedule',detail:'timetable',previousTopic:'schedule',day:4,time:3,frequency:0,beginner:false});
   assert.equal(follow.result.timetable.selectedDay,'목');
-  const expired=preparePublicReply(q,state,{now:new Date('2026-12-01T00:00:00+09:00')});
+  const expired=preparePublicReply(q,state,{now:new Date('2027-01-01T00:00:00+09:00')});
   assert.equal(expired.result.timetable,undefined);
   assert.equal(expired.signals.detail,'unverified');
   const missing=preparePublicReply('다음 달 시간표 보여줘',first.result.state,opts);
@@ -109,8 +109,8 @@ test('daily plans and short date questions preserve public conversation without 
   const thu=preparePublicReply('목요일 시간표',{},opts);
   assert.equal(preparePublicReply('오늘은?',thu.result.state,opts).signals.day,2);
   const nextMonth=preparePublicReply('오늘은?',thu.result.state,{now:new Date('2026-12-01T00:01:00+09:00')});
-  assert.equal(nextMonth.result.timetable,undefined);
-  assert.equal(nextMonth.signals.detail,'unverified');
+  assert.equal(nextMonth.result.timetable.title,'12월 명지점 시간표');
+  assert.equal(nextMonth.signals.detail,'timetable');
 });
 
 test('conversation repair keeps context, sends no free-text, and cannot request private data',()=>{
@@ -171,7 +171,7 @@ test('product replies expire in KST, accept Korean ranges and do not treat a pri
   assert.match(offer.text,/토요일 19:30 이후/);
   assert.match(offer.text,/해당 시간대 수업은 확인되지/);
   assert.match(offer.text,/주 2~3회/);
-  for(const [q,opts] of [['11월 프로모션',dec],['추천 상품없어',dec],['다음 달 프로모션',nov],['10월 프로모션',nov]]){
+  for(const [q,opts] of [['11월 프로모션',dec],['추천 상품없어',{now:new Date('2027-01-01T00:00:00+09:00')}],['다음 달 프로모션',nov],['10월 프로모션',nov]]){
     const result=preparePublicReply(q,offer.state,opts).result;
     assert.doesNotMatch(result.text,/870,000|398,000/);
     assert.equal(result.source,undefined);

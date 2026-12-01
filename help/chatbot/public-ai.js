@@ -1,4 +1,5 @@
 import {reusableQuestion} from './engine.js';
+import {pricingWindow} from './content.js';
 import {conversationTurn} from './conversation.js';
 
 // Send only predefined tags, not a redacted copy of the visitor's message.
@@ -46,12 +47,10 @@ const routes={schedule:'schedule',pricing:'price',holding:'hold',booking:'book',
 const lineTime=/오전|오후|저녁|아침|퇴근/u;
 const timeAnswer=/^(?:평일\s*)?(?:오전|오후|아침|저녁|퇴근\s*후)(?:\s*시간)?(?:이요|이에요|요)?[.!?\s]*$/u;
 const dateReference=/[월화수목금토일]\s*요일|주말|평일|\d{1,2}\s*[월일]|다음\s*(?:주|달)|지난\s*(?:주|달)|오늘|내일|모레|어제|내년|작년/u;
-const currentWindow=/이번\s*달|현재|11\s*월/u;
-const wrongMonth=/다음\s*달|지난\s*달|내년|작년|십이월|(?:^|[^\d])(?:[1-9]|10|12)\s*월/u;
+const currentWindow=/이번\s*달|현재|(?:11|12)\s*월/u;
 const followUp=/^(?:그럼|그러면|그중|그 때)|(?:오전|오후|저녁|아침|요일)(?:은|에는|만|밖에|엔)|(?:기간권|횟수권|공휴일)(?:은|는|이면)|(?:한\s*달|4\s*주)|^[1-7]\s*(?:회|번)/u;
 const monthCount=/한\s*달|4\s*주|월\s*몇\s*(?:회|번)/u;
 const sensitive=/(?:내|제|저의|우리)\s*(?:수강권|회원권|예약|결제|환불|계정|이력|홀딩)|(?:연락처|생년월일|주민번호|계좌|비밀번호|인증번호|진단서)|(?:방금|이미)\s*(?:예약|결제|신청)/u;
-const kst=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
 
 export function preparePublicReply(question,previous={},options={}){
   const q=question.normalize('NFKC').trim();
@@ -89,7 +88,8 @@ export function preparePublicReply(question,previous={},options={}){
     day=result.timetable?Math.max(0,days.indexOf(result.timetable.selectedDay)):0;
     detail=day?'timetable':'unverified';
   }else if(topic==='pricing'){
-    if(!kst.format(options.now??new Date()).startsWith('2026-11-')||wrongMonth.test(q)||same&&old.detail==='unverified'&&!currentWindow.test(q)){
+    const window=pricingWindow(q,options.now??new Date());
+    if(!window.valid||same&&old.detail==='unverified'&&!window.explicitCurrent){
       result=conversationTurn('다음 달 수강료',previous,options);
       detail='unverified';
     }else if(/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u.test(q))detail='other';

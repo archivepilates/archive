@@ -1,10 +1,8 @@
-import {regularNov,sourcePrice} from './content.js';
+import {currentPublicMonth,sourcePrice} from './content.js';
 import {privateInput,healthInput} from './privacy.js';
-const kst=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
 const memberApp='개인 수강권이나 수강 이력은 공개 채팅에서 조회하지 않아요. 스튜디오메이트 회원 앱에 로그인하고 내 수강권 또는 이용내역을 열어 주세요.';
 const staff='정확한 적용 여부는 직원에게 확인해 주세요.';
 const money=n=>n.toLocaleString('ko-KR')+'원';
-const kstDate=now=>kst.format(now);
 const fixedBase='고정예약은 한 달치 수업을 미리 예약해 두는 방식이에요. 예약된 수업은 회차별로 취소하거나 변경할 수 없어요. 고정예약 중단을 따로 요청하지 않으면 보유한 수강권의 이용 한도 안에서 다음 달 예약도 이어져요. 신청 접수만으로 수업 자리나 예약이 확정되지는 않아요.';
 export const fixedBookingEndIntent=/해지|종료|그만|고정.{0,12}(?:중단|빼)|다음\s*달부터.{0,10}(?:안|못)\s*(?:갈|할|다닐)/u;
 const fixedTerm=/고정\s*(?:예약|반|수업)|고정(?=\s+(?:해지|종료|중단))/u;
@@ -59,13 +57,14 @@ function fromRule(rules,id,fallback) {
  return {text:found.text,...(/^https:\/\/app\.notion\.com\/p\/[a-f0-9]{32}$/.test(url)&&found.sourceId!=='pricing'?{source:url}:{})};
 }
 function plan(n,now){
- if(kstDate(now)<'2026-11-01'||kstDate(now)>'2026-11-30')return {text:'현재 확인된 수강료가 없어요. 최신 상품과 가격은 직원에게 확인해 주세요.'};
- const fixed=regularNov.find(item=>item.name.startsWith('그룹 기간권')&&item.frequency===n);
+ const month=currentPublicMonth(now);
+ if(!month)return {text:'현재 확인된 수강료가 없어요. 최신 상품과 가격은 직원에게 확인해 주세요.'};
+ const fixed=month.regular.find(item=>item.name.startsWith('그룹 기간권')&&item.frequency===n);
  // Give a low-commitment comparison, not a large bundle calculated from weekly visits alone.
- const starter=regularNov.find(item=>item.name==='그룹 횟수권 8회');
+ const starter=month.regular.find(item=>item.name==='그룹 횟수권 8회');
  const items=n<=2?[...(fixed?[fixed]:[]),starter]:fixed?[fixed]:[];
  if(!items.length)return {text:'이 방문 횟수에 맞는 수강권은 직원과 확인해 주세요. 시간대와 일정을 알려 주시면 비교하기 쉬워요.'};
- return {text:'11월 정규 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 계산해요.\n'+items.map(x=>x.name+' · '+x.duration+' · '+money(x.price)).join('\n')+'\n실제 판매·등록 가능 여부는 직원에게 확인해 주세요.',source:sourcePrice};
+ return {text:month.label+' 정규 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 계산해요.\n'+items.map(x=>x.name+' · '+x.duration+' · '+money(x.price)).join('\n')+'\n실제 판매·등록 가능 여부는 직원에게 확인해 주세요.',source:sourcePrice};
 }
 export const reusableQuestion=q=>typeof q==="string"&&!privateInput(q)&&!healthInput.test(q);
 export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}={}){
@@ -121,7 +120,7 @@ export function respond(q,{mode='prospect',context='',now=new Date(),rules=null}
  const hits=q.match(/(?:주(?:당)?\s*([1-7])\s*(?:회|번)|^([1-7])\s*(?:회|번)$)/);
  if(hits&&!chooseClass)return plan(Number(hits[1]||hits[2]),now);
  if(/수강권|수강료|가격|재등록|등록|정책/.test(q)){
-   if(kstDate(now)<'2026-11-01'||kstDate(now)>'2026-11-30')return plan(2,now);
+   if(!currentPublicMonth(now))return plan(2,now);
    return {text:'일주일에 보통 몇 번 방문할 수 있으세요? 정규 그룹 수강권을 최대 2개 비교해 드려요.',context:'pass',choices:['주 1회','주 2회','주 3회']};
  }
  if(/시간표|휴무/.test(q)&&!(/추천/.test(q)))return {text:'실제 시간표·휴무는 스튜디오메이트 회원 앱의 최신 공지를 확인해 주세요. 아직 회원이 아니라면 가능한 요일과 시간을 직원에게 알려 주세요.'};

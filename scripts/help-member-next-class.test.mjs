@@ -28,7 +28,7 @@ test('uses actual booking budget and expiry, avoids private slots and never trea
   assert.match(memberPlanText([{...pass,bookable:0}],attendance,'plan',null,now).text,/추천에 사용할 수 있는 수강권이 확인되지/);
   assert.match(memberPlanText([{...pass,category:'private'}],attendance,'plan',null,now).text,/공개 그룹 시간표를 적용하지/);
   assert.match(memberPlanText([pass],null,'history',null,now).text,/미출석으로 판단하지/);
-  assert.match(memberPlanText([{...pass,expiresOn:'2026-12-05'}],attendance,'plan',null,new Date('2026-12-01T02:00:00Z')).text,/확인된 공개 예정표가 없어요/);
+  assert.match(memberPlanText([{...pass,expiresOn:'2027-01-05'}],attendance,'plan',null,new Date('2027-01-01T02:00:00Z')).text,/확인된 공개 예정표가 없어요/);
 });
 const row=(id,memberId,product,status='attendance')=>({id,studio_id:5330,status,member:{id:memberId},
   lecture:{studio_id:5330,start_on:'2026-11-26 11:00:00'},user_ticket:{ticket:{id:product}}});

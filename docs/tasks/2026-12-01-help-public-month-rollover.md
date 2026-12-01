@@ -1,0 +1,7 @@
+# Archive Help: December public content rollover
+
+Approved studio source: https://archivepilates.notion.site/3ebd49eae4bf8198ba47c4cb222d7c69 (12월 수강료). Public cross-check: https://blog.naver.com/archive_23/224499826722 and the Place notice (feed 23181605). The timetable attachment is named November in Notion but its actual image and title say December. The source image was verified by SHA-256 against the publication record and inspected. The listed recurring Friday 19:00 is 유리, not 은영 · 유리. The chart is a monthly plan, not a guarantee of a specific day's classes, booking, or seat availability.
+
+Both browser fallbacks and the GPT endpoint select the confirmed month by Asia/Seoul date. Keep the regular group rates separate from limited promotion terms; do not assume slots or individual eligibility. Both paths still refuse unpublished January, historical promotion or mismatched dates. No privacy, consent, member records, cancellation or payment behavior changes.
+
+Verification: run the Help JS suite, the TypeScript public-natural chat suite, generated-evidence check, and desktop/mobile browser smoke tests with synthetic public questions. Verify both paths after a targeted deployment of only Help Hosting and the public-chat function. Never enable the voluntary pilot or submit a test transcript for this release. For the next monthly release, add authoritative facts and KST date window rather than widening an old month.
