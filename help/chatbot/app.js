@@ -266,7 +266,7 @@ function ask(question,{focusInput=true,useAi=false}={}){
   // direct shortcuts and the basic button never send their text or preferences.
   const safePacket=connected?null:publicNaturalPacket(q,naturalHistory,{version:naturalEnabled||4,dialogue:naturalDialogue});
   const allowed=!(fallback.hideInput||fallback.memberLookup||fallback.inquiry==='refund'||
-    fallback.localProduct||fallback.localRenewal||fallback.localPolicy||fallback.localPlanReady);
+    fallback.scheduleClosed||fallback.localProduct||fallback.localRenewal||fallback.localPolicy||fallback.localPlanReady);
   const natural=useAi&&naturalEnabled!==0&&allowed?safePacket:null;
   if(!natural){
     const reply=fallback;

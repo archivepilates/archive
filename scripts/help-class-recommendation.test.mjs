@@ -51,3 +51,9 @@ test('the public form accepts only fixed options, no member or health fields',as
   assert.doesNotMatch(module,/\bfetch\b|\blocalStorage\b|\bsessionStorage\b|\.cookie/);
   assert.equal(page,await get('chatbot/index.html'));
 });
+
+test('recommendations omit the confirmed Christmas closure but keep ordinary days',()=>{
+  const now=t('2026-12-24T22:00:00');
+  assert.deepEqual(recommendClasses({...choices,through:'2026-12-25'},now).classes,[]);
+  assert.equal(recommendClasses(choices,now).classes[0].date,'2026-12-28');
+});
