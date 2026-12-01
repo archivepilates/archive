@@ -12,8 +12,8 @@ const sectionId = 'member-sms-solapi-20261031';
 test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and local CSS', { timeout: 90000 }, async t => {
   const html = await readFile(new URL('core/rules/index.html', root), 'utf8');
   const assets = new Map();
-  for (const name of ['styles.css', 'interface.css']) assets.set(`${origin}/core/assets/${name}`,
-    { contentType: 'text/css', body: await readFile(new URL(`core/assets/${name}`, root), 'utf8') });
+  for (const href of ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css']) assets.set(`${origin}/core/assets/${href}`,
+    { contentType: 'text/css', body: await readFile(new URL(`core/assets/${href.split("?")[0]}`, root), 'utf8') });
   await mkdir(output, { recursive: true });
   const reports = [], requests = [], errors = [];
   let browser, contextsClosed = false;
@@ -50,7 +50,7 @@ test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and loca
         await page.goto(fixtureUrl, { waitUntil: 'load' });
         assert.equal(await page.locator('script').count(), 0);
         assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.href)),
-          [...assets.keys()].filter(url => url.endsWith('.css')));
+          [...assets.keys()].filter(url => new URL(url).pathname.endsWith('.css')));
         const section = page.locator(`#${sectionId}`);
         assert.equal(await section.count(), 1);
         assert.equal(await section.isVisible(), true);
@@ -102,8 +102,8 @@ test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and loca
         assert.match(report.heading, /SOLAPI/);
         assert.equal(report.date, '2026.10.31');
         assert.equal(report.items, 5);
-        assert.equal(report.stylesheetRules.length, 2);
-        assert.ok(report.stylesheetRules.every(count => count > 100), 'real CSS must be parsed');
+        assert.equal(report.stylesheetRules.length, 3);
+        assert.ok(report.stylesheetRules[0] > 100 && report.stylesheetRules[1] >= 1 && report.stylesheetRules[2] > 100, 'all three real stylesheets must be parsed');
         assert.ok(report.height > 100 && report.textLines >= 7, 'section text must render');
         assert.ok(report.left >= -1 && report.right <= width + 1, 'section fits viewport');
         assert.ok(report.scroll <= report.client + 1, 'section has no horizontal overflow');

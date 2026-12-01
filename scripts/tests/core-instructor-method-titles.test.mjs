@@ -206,6 +206,7 @@ function syntheticHtml(a) {
 
 test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 without clipped text or small buttons", { timeout: 90000 }, async t => {
   const css = await fs.readFile(new URL("core/assets/styles.css", root), "utf8")
+    + "\n" + await fs.readFile(new URL("core/assets/design-tokens.css", root), "utf8")
     + "\n" + await fs.readFile(new URL("core/assets/interface.css", root), "utf8");
   const a = app();
   a.api.renderInstructorLessonRegistrationDashboard();

@@ -595,9 +595,9 @@ async function layout(page, name, instructor = true) {
 async function instructorNav(page, base) {
   const nav = page.getByRole("navigation", { name: "강사 메뉴" });
   await nav.waitFor({ state: "visible" });
-  assert.equal(await nav.getByRole("link").count(), 3);
+  assert.equal(await nav.getByRole("link").count(), 5);
   assert.equal(await nav.getByRole("link", { name: "홈", exact: true }).count(), 0);
-  for (const [name, suffix] of [["프라이빗", "private/"], ["시퀀스 노트", "sequence/"], ["에어컨", "climate/"]]) {
+  for (const [name, suffix] of [["프라이빗", "private/"], ["회원 문의", "inquiries/"], ["시퀀스 노트", "sequence/"], ["센터관리", "center-management/"], ["에어컨", "climate/"]]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).evaluate(node => node.href), `${origin}${base}${suffix}`);
   }
   assert.equal(await page.getByRole("link", { name: "ARCHIVE CORE", exact: true }).evaluate(node => node.href), `${origin}${base}private/`);
@@ -820,7 +820,7 @@ async function managerSequenceCase(page, base, name) {
   const frameElement = page.getByTestId("qa-sequence-frame");
   await frameElement.waitFor({ state: "visible" });
   assert.equal(await frameElement.getAttribute("data-auth-ready"), "true");
-  assert.equal(await frameElement.getAttribute("src"), "./studio.html");
+  assert.equal(new URL(await frameElement.getAttribute("src"), page.url()).pathname, `${base}sequence/studio.html`);
   const frame = page.frames().find(frame => new URL(frame.url()).pathname === `${base}sequence/studio.html`);
   assert.ok(frame, "Actual manager studio iframe loads on the matching surface");
   await frame.getByRole("heading", { name: "시퀀스 노트", exact: true }).waitFor();
@@ -1601,7 +1601,7 @@ async function runCase(page, base, kind, name) {
     const frameElement = page.getByTestId("qa-sequence-frame");
     await frameElement.waitFor({ state: "visible" });
     assert.equal(await frameElement.getAttribute("data-auth-ready"), "true");
-    assert.equal(await frameElement.getAttribute("src"), "./studio.html");
+    assert.equal(new URL(await frameElement.getAttribute("src"), page.url()).pathname, `${base}sequence/studio.html`);
     const frame = page.frames().find(frame => new URL(frame.url()).pathname === `${base}sequence/studio.html`);
     assert.ok(frame, "Actual sequence studio iframe must load on the matching surface");
     await frame.getByRole("tab", { name: /내 시퀀스/ }).waitFor();

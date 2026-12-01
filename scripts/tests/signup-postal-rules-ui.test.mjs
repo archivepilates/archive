@@ -13,7 +13,7 @@ test('postal-readback release changes only the rules resource',()=>{
 });
 test('postal operating note fits mobile/tablet/desktop with inert local CSS',async t=>{
   const root=new URL('../../',import.meta.url),html=await readFile(new URL('core/rules/index.html',root),'utf8');
-  const css=(await Promise.all(['styles.css','interface.css'].map(n=>readFile(new URL('core/assets/'+n,root),'utf8')))).join('\n');
+  const css=(await Promise.all(['styles.css','design-tokens.css','interface.css'].map(n=>readFile(new URL('core/assets/'+n,root),'utf8')))).join('\n');
   const dir=new URL('artifacts/signup-postal-rules/',root);await mkdir(dir,{recursive:true});
   const browser=await chromium.launch({headless:true});
   try{const ctx=await browser.newContext({offline:true,serviceWorkers:'block'});

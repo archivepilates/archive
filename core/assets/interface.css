@@ -465,3 +465,139 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
   .command-palette, .command-palette *, .login-gate, .login-gate * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .refresh-button[aria-busy="true"] .ui-icon { animation: none; }
 }
+
+/* ARCHIVE CORE DESIGN.md: shared screen chrome. Status and print styles stay independent. */
+@media screen {
+  :root {
+    --paper: var(--core-canvas);
+    --paper-deep: var(--core-selected);
+    --surface: var(--core-subtle);
+    --surface-strong: var(--core-surface);
+    --line: var(--core-line);
+    --line-soft: var(--core-line-soft);
+    --text: var(--core-ink);
+    --muted: var(--core-muted);
+    --sidebar: var(--core-canvas);
+    --font-system: var(--core-font);
+  }
+  :focus-visible { outline-color: var(--core-focus); }
+  .main :is(h1, h2, h3), .nav-label {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .sidebar .brand strong { color: var(--core-brand-deep); }
+  .nav-label { font-size: .875rem; }
+  .nav a[aria-current="page"] { background: var(--core-selected); color: var(--core-brand-deep); }
+  .nav a[aria-current="page"]::before { background: var(--core-brand); }
+  .nav a[aria-current="page"] .nav-icon { color: var(--core-brand); }
+  .nav a, .nav-more-button, .mobile-nav-toggle, .refresh-button,
+  .command-search-button, .quick-action, .secondary-action,
+  .filter-button, .login-card :is(input,button) {
+    border-radius: var(--core-control-radius);
+  }
+  :is(.topbar, .page-hero, .command-hero) { border-bottom-color: var(--core-line); }
+  :is(.topbar, .page-hero, .command-hero) h1 { color: var(--core-brand-deep); }
+  :is(.primary-action, .login-card button) {
+    background: var(--core-brand);
+    border-color: var(--core-brand);
+    border-radius: var(--core-control-radius);
+    color: var(--core-surface);
+  }
+  :is(.primary-action, .login-card button):hover:not(:disabled) {
+    background: var(--core-brand-deep);
+    border-color: var(--core-brand-deep);
+  }
+  :is(.primary-action,.secondary-action,.filter-button) {
+    min-height: var(--core-target);
+  }
+  .workflow-tabs button[aria-selected="true"] { color: var(--core-brand); border-color: var(--core-brand); }
+  .command-palette-card, .login-card { border-radius: var(--core-card-radius); }
+  .command-palette-search input { border-radius: var(--core-control-radius); }
+  .login-card input { font-size: 1rem; }
+  .core-account-bar .core-account-logout { border-radius: var(--core-control-radius); }
+  .core-account-bar .core-account-logout:focus-visible { outline-color: var(--core-focus); }
+  html .core-instructor-access .cia-header { background: var(--core-canvas); }
+  html .core-instructor-access .cia-brand { color: var(--core-brand-deep); }
+  html .core-instructor-access .cia-nav a {
+    border-radius: var(--core-control-radius);
+    word-break: keep-all;
+  }
+  html .core-instructor-access .cia-nav a[aria-current="page"] {
+    background: var(--core-selected);
+    color: var(--core-brand-deep);
+    box-shadow: inset 0 -3px 0 var(--core-brand);
+  }
+  html .core-instructor-access .cia-button:not(.cia-button--primary) { border-radius: var(--core-control-radius); }
+  html .core-instructor-access :is(.cia-button--primary, .cia-view-options .cia-button[aria-pressed="true"]) {
+    background: var(--core-brand);
+    border-color: var(--core-brand);
+    border-radius: var(--core-control-radius);
+    color: var(--core-surface);
+  }
+  html .core-instructor-access :focus-visible { outline-color: var(--core-focus); }
+  @media (forced-colors: active) {
+    .nav a[aria-current="page"], html .core-instructor-access .cia-nav a[aria-current="page"] {
+      outline: 2px solid LinkText;
+      outline-offset: -2px;
+    }
+    .nav :is(a,button):focus-visible,
+    html .core-instructor-access :focus-visible { outline: 3px solid Highlight; }
+  }
+}
+
+/* Work surfaces keep their own structure: cards for status, rows for lists, forms for entry. */
+@media screen {
+  .cleaning-board .cleaning-card, .climate-device, .private-page .stage-card {
+    border-radius: var(--core-card-radius);
+  }
+  .cleaning-board .cleaning-card:not([data-has-actor-color]) { border-color: var(--core-line); }
+  .cleaning-board h1, .climate-heading h1 { color: var(--core-brand-deep); }
+  .cleaning-board :is(button,input), .climate-field :is(select,input[type="number"],button),
+  .climate-command button, .climate-refresh, .climate-bulk-off {
+    border-radius: var(--core-control-radius);
+  }
+  .cleaning-board button[data-primary] {
+    background: var(--core-selected);
+    border-color: var(--core-control-line);
+    color: var(--core-brand-deep);
+  }
+  .cleaning-board button[data-primary]:hover:not(:disabled) { background: var(--core-line); }
+  :is(.cleaning-board,.climate-device) :focus-visible,
+  .climate-refresh:focus-visible, .climate-bulk-off:focus-visible { outline-color: var(--core-focus); }
+  .private-page .private-mast h1 { color: var(--core-brand-deep); }
+  .private-page .workflow-tabs button[aria-selected="true"] {
+    color: var(--core-brand); border-color: var(--core-brand);
+  }
+  .private-page .stage-card:focus-within { border-color: var(--core-control-line); }
+  .filter-button.is-active {
+    background: var(--core-selected);
+    border-color: var(--core-control-line);
+    color: var(--core-brand-deep);
+  }
+  .filter-bar { gap: var(--core-space-2); }
+  .search-field input { font-size: 1rem; border-radius: var(--core-control-radius); }
+  .search-field { color: var(--core-muted); }
+  .main th { background: var(--core-subtle); }
+  :is(.action-form,.instructor-registration-fields,.refund-form,.meal-editor-grid,.meal-day-editor,.quiz-form)
+  :is(input:not([type="checkbox"],[type="radio"]),select,textarea) {
+    border-color: var(--core-control-line);
+    border-radius: var(--core-control-radius);
+    font-size: 1rem;
+  }
+  :is(.action-form,.instructor-registration-fields,.refund-form,.meal-editor-grid,.meal-day-editor,.quiz-form)
+  :is(input,select,textarea)[aria-invalid="true"] { border-color: var(--red); }
+  :is(.action-form,.refund-form,.instructor-registration-form,.meal-review-panel)
+  :is(input,select,textarea):focus-visible { outline-color: var(--core-focus); }
+  .atv-form input:not([aria-invalid="true"]) {
+    border-color: var(--core-control-line);
+    font-size: 1rem;
+    border-radius: var(--core-control-radius);
+  }
+  .atv-controls button[type="submit"] {
+    background: var(--core-brand);
+    border-color: var(--core-brand);
+    border-radius: var(--core-control-radius);
+    color: var(--core-surface);
+    min-height: var(--core-target);
+  }
+}

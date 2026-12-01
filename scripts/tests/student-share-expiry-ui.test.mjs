@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 test('expiry operating note fits mobile, tablet and desktop without external requests',async t=>{
   const root=new URL('../../',import.meta.url);
   const html=await readFile(new URL('core/rules/index.html',root),'utf8');
-  const css=(await Promise.all(['styles.css','interface.css'].map(name=>readFile(new URL('core/assets/'+name,root),'utf8')))).join('\n');
+  const css=(await Promise.all(['styles.css','design-tokens.css','interface.css'].map(name=>readFile(new URL('core/assets/'+name,root),'utf8')))).join('\n');
   const output=new URL('artifacts/student-share-expiry-ui/',root);await mkdir(output,{recursive:true});
   const browser=await chromium.launch({headless:true});
   try{

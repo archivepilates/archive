@@ -7,9 +7,9 @@ import { chromium } from "playwright";
 
 const root = new URL("../../", import.meta.url);
 const output = new URL("artifacts/team-instructor-intake-qa/", root);
-const files = ["core/assets/app.js", "core/instructor-lessons/index.html", "core/assets/styles.css", "core/assets/interface.css"];
+const files = ["core/assets/app.js", "core/instructor-lessons/index.html", "core/assets/styles.css", "core/assets/design-tokens.css", "core/assets/interface.css"];
 const sources = await Promise.all(files.map(file => fs.readFile(new URL(file, root), "utf8")));
-const [source, html, styles, interfaceStyles] = sources;
+const [source, html, styles, designTokens, interfaceStyles] = sources;
 const functions = new Map([...source.matchAll(/^(?:async )?function (\w+)\([^]*?^\}/gm)].map(match => [match[1], match[0]]));
 const names = [
   "qs", "setText", "escapeHtml", "toNumber", "normalizePhone", "compactDateTime",
@@ -196,7 +196,7 @@ test("offline actual HTML/renderers/CSS: Team and standard at 320/390/768/1440",
         const page = await context.newPage();
         page.on("pageerror", error => report.errors.push(error.message));
         await page.setContent(cleanHtml);
-        await page.addStyleTag({ content: `${styles}\n${interfaceStyles}` });
+        await page.addStyleTag({ content: `${styles}\n${designTokens}\n${interfaceStyles}` });
         await page.addScriptTag({ content: `${bootstrap(fixture())}
           document.documentElement.dataset.coreAccess = "manager";
           qs("coreAccessLoading").remove();

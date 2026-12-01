@@ -144,7 +144,7 @@ test("all added Team display text is escaped and raw marker evidence is never re
 test("offline responsive Team progress remains usable at 320, 390, 768 and 1440px", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const css = ["core/assets/styles.css", "core/assets/interface.css"]
+    const css = ["core/assets/styles.css", "core/assets/design-tokens.css", "core/assets/interface.css"]
       .map(path => fs.readFileSync(new URL(path, root), "utf8")).join("\n");
     for (const width of [320, 390, 768, 1440]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
