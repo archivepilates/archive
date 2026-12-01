@@ -87,7 +87,7 @@ export function naturalFacts(now:Date){
     published:month?{from:month.validFrom,through:month.validThrough,
       timetable:weekdays.map((day,i)=>({id:"schedule-"+i,day,starts:month.times[i]})),
       prices:month.rates.map((rate,i)=>({id:"price-"+i,...rate})),
-      promotions:month.promotions.map((rate,i)=>({id:"promo-"+i,...rate}))}:null};
+      promotions:month.promotions.map((rate,i)=>({id:"promo-"+i,...rate})),promotionNotice:month.promotionNotice}:null};
 }
 
 const instructions = [
@@ -221,9 +221,8 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
   if(dayIds.length>1||dayIds.length&&data.link!=="schedule")return invalidSelection();
   const details=data.factIds.flatMap(id=>factsById.get(id)??[]);
   const hasPromo=data.factIds.some(id=>id.startsWith("promo-")),hasPrice=data.factIds.some(id=>id.startsWith("price-"));
-  if(hasPromo||hasPrice)details.push(hasPromo
-    ?"공개 프로모션 기준이에요. 부가세 포함, 첫 수업일부터 유효기간이 적용돼요. 선착순 20명 조건의 잔여와 판매 여부는 직원에게 확인해 주세요."
-    :"공개 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 적용돼요.");
+  if(hasPromo&&facts.published)details.push(facts.published.promotionNotice);
+  else if(hasPrice)details.push("공개 수강료 기준이에요. 부가세 포함이며 유효기간은 첫 수업일부터 적용돼요.");
   const scheduleDay=data.link==="schedule"?availableDays.find(row=>row.id===dayIds[0])?.day??request.day:null;
   const link=hasPromo||hasPrice?"pricing":data.link as Link;
   if(!safeText(data.answer,320)||unsafeAnswer.test(data.answer)||exactClaim.test(data.answer)){
@@ -241,9 +240,7 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
     if(["schedule","pricing","holding","booking","policy"].includes(officialTopic)){
       const nextQuestion={frequency:"일주일에 몇 번 정도 오실 수 있으세요?",day:"어느 요일이 가장 편하세요?",
         time:"오전, 오후, 저녁 중 언제가 편하세요?",passType:"기간권과 횟수권 중 어떤 종류를 이용 중이세요?",none:""}[dialogue.next];
-      const officialText=hasPromo&&facts.todayKst.startsWith("2026-12-")
-      ?"12월 1~31일 공개 프로모션이에요. 부가세 포함이고, 신규로 시작하는 수강권은 등록 후 14일 안에 첫 수업을 시작해요. 유효기간은 첫 수업일부터예요. 실제 판매 여부와 남은 혜택은 직원에게 확인해 주세요."
-      :link==="schedule"?"명지점의 공개 예정표예요. 실제 개설과 잔여 자리는 회원 앱에서 확인해 주세요."
+      const officialText=link==="schedule"?"명지점의 공개 예정표예요. 실제 개설과 잔여 자리는 회원 앱에서 확인해 주세요."
         :details.length?"확인된 공식 안내예요.":officialTopic==="schedule"?"해당 날짜의 개설 시간과 잔여 자리는 회원 앱에서 확인해 주세요."
         :nextQuestion?"":officialTopic==="pricing"?"현재 질문에 맞는 확인된 수강료는 아직 안내할 수 없어요."
         :"확인되지 않은 조건은 직원에게 문의해 주세요.";

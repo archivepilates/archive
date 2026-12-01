@@ -10,6 +10,7 @@ export function buildPublicChatEvidence({check=false}={}){
     validThrough:month.end,
     rates:month.regular.map(({name,price,duration})=>({name,price,duration})),
     promotions:month.promotions,
+    promotionNotice:month.promotionNotice,
     times:Object.values(timetables.find(t=>t.endDate===month.end).byDay).map(slots=>slots.map(([time])=>time))
   }));
   const expected=JSON.stringify(data,null,2)+'\n';

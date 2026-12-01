@@ -98,7 +98,7 @@ export function publicPassConsultation(q,previous,now){
     const text=month.label==='12월'?(!rows.length||personalOnly
       ?'12월 공개 프로모션은 그룹레슨 두 종류예요. 개인·듀엣 정규 수강료는 아래 원문을 확인해 주세요.'
       :['12월 겨울 루틴 그룹레슨 프로모션이에요.',...rows.map(pass=>passLine(pass)+'\n'+pass.conditions),
-        '12월 1~31일 판매, 부가세 포함이에요. 새로 시작하는 수강권은 등록 후 14일 안에 첫 수업을 시작해요. 유효기간은 첫 수업일부터이고 미사용 횟수는 만료돼요. 실제 판매 여부와 남은 혜택은 직원에게 확인해 주세요.'].join('\n'))
+        month.promotionNotice].join('\n'))
       :personalOnly?'11월 공개 프로모션 표에는 그룹과 듀엣만 있어요. 개인레슨은 정규 수강료 원문에서 확인해 주세요.'
       :['11월 블랙프라이데이 공개 수강료예요.',...rows.map(passLine),
         '부가세 포함, 첫 수업일부터 유효기간 적용이에요. 선착순 20명 조건이지만 잔여 혜택과 현재 판매 여부는 직원 확인이 필요해요.'].join('\n');

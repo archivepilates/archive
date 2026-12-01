@@ -19,8 +19,10 @@ export const promotionDec=[
     conditions:'신규·기존 회원 모두 등록 가능. 기존 회원은 기존 수강권 소진 또는 만료 후 시작, 등록 시 시작일 확정(최종 2027년 1월 31일).'}
 ];
 export const publicMonths=[
-  {start:'2026-11-01',end:'2026-11-30',label:'11월',source:'https://archivepilates.notion.site/',regular:regularNov,promotions:promotionNov},
-  {start:'2026-12-01',end:'2026-12-31',label:'12월',source:sourceDecember,regular:regularNov,promotions:promotionDec}
+  {start:'2026-11-01',end:'2026-11-30',label:'11월',source:'https://archivepilates.notion.site/',regular:regularNov,promotions:promotionNov,
+    promotionNotice:'공개 프로모션 기준이에요. 부가세 포함, 첫 수업일부터 유효기간이 적용돼요. 선착순 20명 조건의 잔여와 판매 여부는 직원에게 확인해 주세요.'},
+  {start:'2026-12-01',end:'2026-12-31',label:'12월',source:sourceDecember,regular:regularNov,promotions:promotionDec,
+    promotionNotice:'12월 1~31일 판매, 부가세 포함이에요. 새로 시작하는 수강권은 등록 후 14일 안에 첫 수업을 시작해요. 유효기간은 첫 수업일부터이고 미사용 횟수는 만료돼요. 실제 판매 여부와 남은 혜택은 직원에게 확인해 주세요.'}
 ];
 const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
 export const currentPublicMonth=now=>{

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {publicReplyFacts,type PublicReplySignals} from "../../firebase/kangsain-functions/functions/src/memberInquiries/publicChatReply";
 import {generatePublicNaturalChat,naturalFacts,parsePublicNaturalChat,type PublicNaturalChat} from "../../firebase/kangsain-functions/functions/src/memberInquiries/publicNaturalChat";
 
 const nov=new Date("2026-11-24T21:26:00+09:00");
@@ -221,6 +222,15 @@ test("both public answer protocols switch from verified November to verified Dec
   const reply=await generatePublicNaturalChat({...turn,question:"12월 프로모션 알려 주세요.",history:[]},
     "test",provider("현재 공개된 프로모션이에요.","pricing",["promo-0"]),december);
   assert.match(reply?.details[0]??"",/198,000원.*90일.*선착순 10명/u);
+  assert.doesNotMatch(reply?.details.join(" ")??"",/선착순 20명/u);
+  const packet={version:4 as const,consent:true as const,question:"겨울 루틴 그룹레슨 가격은?",history:[],dialogue:null};
+  const promo30=await generatePublicNaturalChat(packet,"test",structured({answer:"확인해 드릴게요.",link:"pricing",
+    factIds:["promo-1"],dialogue:{topic:"pricing",frequency:null,day:null,time:null,next:"none"}}),december);
+  assert.match(promo30?.details.join(" ")??"",/570,000원.*2027년 1월 31일.*14일.*직원/u);
+  assert.doesNotMatch(promo30?.details.join(" ")??"",/선착순/u);
+  const legacy:PublicReplySignals={version:2,topic:"pricing",detail:"regular",previousTopic:"",day:0,time:0,frequency:0,beginner:false};
+  assert.match(publicReplyFacts(legacy,december),/12월.*398,000원/su);
+  assert.doesNotMatch(publicReplyFacts(legacy,expired),/398,000원/u);
   for(const question of ["11월 프로모션","블랙프라이데이 특가","2027년 1월 프로모션"]){
     assert.equal(await generatePublicNaturalChat({...turn,question,history:[]},
       "test",provider("현재 공개된 프로모션이에요.","pricing",["promo-0"]),december),null);
