@@ -17,3 +17,8 @@
 
 - Renamed the review heading to the human-readable class name. The site theme had overridden the button foreground to `#363636` over `#242424`; the scoped rule preserves white text over the default and hover backgrounds. Existing links, notice text and purchase eligibility are unchanged.
 - Verified the saved editor, the public heading and button's computed colors at 320, 390, 768 and 1440px. No horizontal overflow; both phone widths retain a 44px touch target.
+
+## Public-site review design
+
+- Established the separate public storefront [design standard](../../imweb/DESIGN.md). The titled section uses two individual review cards, stacked on phones, and an independent reward note. Both original review excerpts, the reward criterion, the three links and the route-mount script are unchanged.
+- At 768px the Imweb theme scales the canvas to 85%; scoped minimum heights preserve 44px effective hit targets in that range. Exact native Body Code readback and public markup verification, plus Chromium and WebKit at 320, 390, 768 and 1440px, passed. At 390px both engines reached ACH8's detail without rendering the catalog review section there. No order, payment or reward operation was performed.
