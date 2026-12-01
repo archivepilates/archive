@@ -74,6 +74,9 @@ test('Christmas closure overrides dated timetable and follow-ups but leaves othe
   assert.equal(turn('크리스마스에 수업 있나요?',now).scheduleClosed,true);
   assert.equal(turn('12월 25일에 수업 있나요?',now).scheduleClosed,true);
   assert.equal(turn('성탄절에 쉬나요?',now).scheduleClosed,true);
+  assert.equal(turn('12월 크리스마스에 수업 있나요?',now).scheduleClosed,true);
+  assert.equal(turn('12월 성탄절에 쉬나요?',now).scheduleClosed,true);
+  assert.equal(turn('2027년 12월 크리스마스에 수업 있나요?',now).scheduleClosed,undefined);
   assert.equal(turn('크리스마스 이브 12월 24일 시간표',now).scheduleClosed,undefined);
   assert.equal(turn('12월 24일 시간표',now).timetable.selectedDay,'목');
   assert.equal(turn('12월 시간표',new Date('2026-12-24T15:00:00Z')).timetable.title,'12월 명지점 시간표');

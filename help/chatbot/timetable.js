@@ -69,9 +69,10 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   const rest=corrected.at(-1)?.trim()??'';
   if(corrected.length>1&&hasScheduleAnchor(rest))question=rest;
   question=question.replace(/십이\s*월/gu,'12월');
+  const holidayMonth=question.match(explicitMonth)?.[1];
   if(/크리스마스|성탄절/u.test(question)&&!/(?:크리스마스|성탄절)\s*(?:이브|전날|다음\s*날|다음\s*날짜|다음날|이후|이전|전까지|부터|연휴)/u.test(question)&&
-    !numericDate.test(question)&&!koreanDate.test(question)&&!explicitMonth.test(question)&&!relativeDay.test(question)){
-    question='12월 25일 '+question;
+    !numericDate.test(question)&&!koreanDate.test(question)&&(!holidayMonth||Number(holidayMonth)===12)&&!relativeDay.test(question)){
+    question=(holidayMonth?'25일 ':'12월 25일 ')+question;
   }
   const latest=question;
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
