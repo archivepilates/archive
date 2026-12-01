@@ -3,7 +3,7 @@ import test from "node:test";
 import {generatePublicNaturalChat,naturalFacts,parsePublicNaturalChat,type PublicNaturalChat} from "../../firebase/kangsain-functions/functions/src/memberInquiries/publicNaturalChat";
 
 const nov=new Date("2026-11-24T21:26:00+09:00");
-const dec=new Date("2026-12-01T00:01:00+09:00");
+const expired=new Date("2027-01-01T00:01:00+09:00");
 const question="일정이 들쑥날쑥해서 여행 다녀온 뒤 다시 이어갈 수 있나요?";
 const turn:PublicNaturalChat={version:3,consent:true,question,history:[
   {role:"user",text:"퇴근 무렵 가볍게 몸을 풀고 싶어요."},
@@ -48,14 +48,14 @@ test("natural mode forwards novel wording and only two recent public exchanges",
 test("identity includes verified public team and excludes expired monthly evidence",()=>{
   assert.equal(naturalFacts(nov).identity.team.length,5);
   assert.equal(naturalFacts(nov).dayKst,"화요일");
-  assert.equal(naturalFacts(dec).published,null);
+  assert.equal(naturalFacts(expired).published,null);
 });
 
 test("provider answers cannot add unpublished prices, fake links or confirmed actions",async()=>{
   for(const [answer,link,date] of [
     ["수강권은 123,456원이에요.","pricing",nov],["09:10 수업이 있어요.","schedule",nov],
     ["2021년 창립했어요.","brand",nov],["예약 완료했어요.","none",nov],
-    ["현재 가격은 안내에서 확인해 주세요.","pricing",dec],["오늘 09:00 수업이 있어요.","none",dec],
+    ["현재 가격은 안내에서 확인해 주세요.","pricing",expired],["오늘 09:00 수업이 있어요.","none",expired],
     ["정확한 안내를 확인해 주세요.","https://example.com",nov]
   ] as const)assert.equal(await generatePublicNaturalChat(turn,"test",provider(answer,link),date),null,answer);
 });
@@ -74,7 +74,7 @@ test("public facts are rendered by matching source row, never handwritten by the
   }
   const boundary=new Date("2026-11-30T23:00:00+09:00");
   assert.equal(await generatePublicNaturalChat({...turn,question:"내일은?"},"test",provider("예정표예요.","schedule",["schedule-1"]),boundary),null);
-  assert.equal(await generatePublicNaturalChat({...turn,question:"가격은?"},"test",provider("공개 기준이에요.","none",["price-0"]),dec),null);
+  assert.equal(await generatePublicNaturalChat({...turn,question:"가격은?"},"test",provider("공개 기준이에요.","none",["price-0"]),expired),null);
 });
 
 test("rejected prose does not discard independently verified facts",async()=>{
@@ -208,4 +208,22 @@ test("an explicit future year still scopes undated follow-ups",async()=>{
   const pricing=provider("공개 기준이에요.","none",["price-0"]);
   assert.equal(await generatePublicNaturalChat(scoped,"test",pricing,nov),null);
   assert.equal((await generatePublicNaturalChat({...scoped,question:"2026년 11월 수강료는요?"},"test",pricing,nov))?.link,"pricing");
+});
+
+test("both public answer protocols switch from verified November to verified December and then expire in Seoul",async()=>{
+  const before=new Date("2026-11-30T14:59:59Z"), december=new Date("2026-11-30T15:00:00Z");
+  assert.equal(naturalFacts(before).published?.promotions[0].price,870000);
+  const current=naturalFacts(december).published;
+  assert.equal(current?.through,"2026-12-31");
+  assert.deepEqual(current?.promotions.map(row=>row.price),[198000,570000]);
+  assert.match(current?.promotions[0].conditions??"",/90일.*선착순 10명/u);
+  assert.deepEqual(current?.prices.map(row=>row.price),[398000,570000,200000,450000,1000000]);
+  const reply=await generatePublicNaturalChat({...turn,question:"12월 프로모션 알려 주세요.",history:[]},
+    "test",provider("현재 공개된 프로모션이에요.","pricing",["promo-0"]),december);
+  assert.match(reply?.details[0]??"",/198,000원.*90일.*선착순 10명/u);
+  for(const question of ["11월 프로모션","블랙프라이데이 특가","2027년 1월 프로모션"]){
+    assert.equal(await generatePublicNaturalChat({...turn,question,history:[]},
+      "test",provider("현재 공개된 프로모션이에요.","pricing",["promo-0"]),december),null);
+  }
+  assert.equal(naturalFacts(new Date("2026-12-31T15:00:00Z")).published,null);
 });

@@ -81,13 +81,13 @@ export function parsePublicNaturalChat(value:unknown):PublicNaturalChat|null{
 }
 
 export function naturalFacts(now:Date){
-  const today=calendar.format(now), verifiedMonth=today>=evidence.validFrom&&today<=evidence.validThrough;
+  const today=calendar.format(now), month=evidence.find(entry=>today>=entry.validFrom&&today<=entry.validThrough);
   return {todayKst:today,dayKst:new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",weekday:"long"}).format(now),
     identity:publicIdentity, policies:guidance.rules.filter(row=>publicRules.has(row.id)),
-    published:verifiedMonth?{from:evidence.validFrom,through:evidence.validThrough,
-      timetable:weekdays.map((day,i)=>({id:"schedule-"+i,day,starts:evidence.times[i]})),
-      prices:evidence.rates.map((rate,i)=>({id:"price-"+i,...rate})),
-      promotions:evidence.promotions.map((rate,i)=>({id:"promo-"+i,...rate}))}:null};
+    published:month?{from:month.validFrom,through:month.validThrough,
+      timetable:weekdays.map((day,i)=>({id:"schedule-"+i,day,starts:month.times[i]})),
+      prices:month.rates.map((rate,i)=>({id:"price-"+i,...rate})),
+      promotions:month.promotions.map((rate,i)=>({id:"promo-"+i,...rate}))}:null};
 }
 
 const instructions = [
@@ -128,6 +128,7 @@ function monthlyRequest(turn:PublicNaturalChat,today:string){
   return request;
 }
 function monthlyDate(latest:string,today:string){
+  latest=latest.replace(/십이\s*월/gu,'12월');
   const date=new Date(today+"T12:00:00Z");
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
   const months=latest.match(/(?<!\d)\d{1,2}\s*월(?!요일)/gu)??[];
@@ -158,7 +159,8 @@ function monthlyDate(latest:string,today:string){
     &&(!explicitDay||Number(explicitDay)===date.getUTCDate())
     &&(!dated||weekdaysNamed.length!==1||weekdaysNamed[0]===dateDay)
     &&(!month||Number(month)===Number(today.slice(5,7)))&&(!year||year===today.slice(0,4))
-    &&!/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(latest);
+    &&!/(?:다음|지난|저번)\s*(?:달|월)|내년|작년/u.test(latest)
+    &&(today.slice(5,7)==='11'||!/블랙\s*프라이데이/u.test(latest));
   return {valid,day};
 }
 export async function generatePublicNaturalChat(value:PublicNaturalChat,key:string,fetcher:typeof fetch=fetch,now=new Date(),
@@ -174,7 +176,7 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
   if(facts.published)facts.published.timetable=availableDays;
   const factsById=new Map([
     ...facts.policies.map(row=>[row.id,row.text] as const),
-    ...rows.map(row=>[row.id,`${row.name} · ${"perPerson" in row&&row.perPerson?"1인 ":""}${row.price.toLocaleString("ko-KR")}원 · ${row.duration}`] as const)
+    ...rows.map(row=>[row.id,`${row.name} · ${"perPerson" in row&&row.perPerson?"1인 ":""}${row.price.toLocaleString("ko-KR")}원 · ${row.duration}${"conditions" in row&&typeof row.conditions==="string"?" · "+row.conditions:""}`] as const)
   ]);
   const allowedIds=[...factsById.keys(),...availableDays.map(row=>row.id)];
   const v4=turn.version===4;
@@ -239,7 +241,9 @@ export async function generatePublicNaturalChat(value:PublicNaturalChat,key:stri
     if(["schedule","pricing","holding","booking","policy"].includes(officialTopic)){
       const nextQuestion={frequency:"일주일에 몇 번 정도 오실 수 있으세요?",day:"어느 요일이 가장 편하세요?",
         time:"오전, 오후, 저녁 중 언제가 편하세요?",passType:"기간권과 횟수권 중 어떤 종류를 이용 중이세요?",none:""}[dialogue.next];
-      const officialText=link==="schedule"?"명지점의 공개 예정표예요. 실제 개설과 잔여 자리는 회원 앱에서 확인해 주세요."
+      const officialText=hasPromo&&facts.todayKst.startsWith("2026-12-")
+      ?"12월 1~31일 공개 프로모션이에요. 부가세 포함이고, 신규로 시작하는 수강권은 등록 후 14일 안에 첫 수업을 시작해요. 유효기간은 첫 수업일부터예요. 실제 판매 여부와 남은 혜택은 직원에게 확인해 주세요."
+      :link==="schedule"?"명지점의 공개 예정표예요. 실제 개설과 잔여 자리는 회원 앱에서 확인해 주세요."
         :details.length?"확인된 공식 안내예요.":officialTopic==="schedule"?"해당 날짜의 개설 시간과 잔여 자리는 회원 앱에서 확인해 주세요."
         :nextQuestion?"":officialTopic==="pricing"?"현재 질문에 맞는 확인된 수강료는 아직 안내할 수 없어요."
         :"확인되지 않은 조건은 직원에게 문의해 주세요.";

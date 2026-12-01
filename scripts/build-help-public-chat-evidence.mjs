@@ -1,17 +1,17 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {promotionNov,regularNov} from '../help/chatbot/content.js';
-import {novemberTimetable} from '../help/chatbot/timetable.js';
+import {publicMonths} from '../help/chatbot/content.js';
+import {timetables} from '../help/chatbot/timetable.js';
 
 export function buildPublicChatEvidence({check=false}={}){
   const out=new URL('../firebase/kangsain-functions/functions/src/memberInquiries/public-chat-evidence.generated.json',import.meta.url);
-  const data={
-    validFrom:'2026-11-01',
-    validThrough:novemberTimetable.endDate,
-    rates:regularNov.map(({name,price,duration})=>({name,price,duration})),
-    promotions:promotionNov,
-    times:Object.values(novemberTimetable.byDay).map(slots=>slots.map(([time])=>time))
-  };
+  const data=publicMonths.map(month=>({
+    validFrom:month.start,
+    validThrough:month.end,
+    rates:month.regular.map(({name,price,duration})=>({name,price,duration})),
+    promotions:month.promotions,
+    times:Object.values(timetables.find(t=>t.endDate===month.end).byDay).map(slots=>slots.map(([time])=>time))
+  }));
   const expected=JSON.stringify(data,null,2)+'\n';
   if(check){
     if(readFileSync(out,'utf8')!==expected)throw Error('Help GPT evidence is stale; run node scripts/build-help-public-chat-evidence.mjs');

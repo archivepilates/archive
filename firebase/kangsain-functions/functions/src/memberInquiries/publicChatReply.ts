@@ -43,11 +43,11 @@ const ratesUnavailable="요청하신 월에 적용할 확인된 공개 수강료
 const scheduleUnavailable="요청하신 달이나 날짜에 적용할 확인된 공개 시간표가 없어요. 최신 시간표는 스튜디오메이트 회원 앱에서 확인해 주세요.";
 
 export function publicReplyFacts(s:PublicReplySignals,now=new Date()):string{
-  const date=monthCalendar.format(now), current=date>=evidence.validFrom&&date<=evidence.validThrough;
-  const month=Number(evidence.validFrom.slice(5,7))+"월";
+  const date=monthCalendar.format(now), current=evidence.find(entry=>date>=entry.validFrom&&date<=entry.validThrough);
+  const month=Number(date.slice(5,7))+"월";
   if(s.topic==="schedule"){
     if(!current||s.detail==="unverified")return scheduleUnavailable;
-    const day=weekdays[s.day]+"요일", slots=evidence.times[s.day-1]??[];
+    const day=weekdays[s.day]+"요일", slots=current.times[s.day-1]??[];
     const selected=slots.filter(t=>s.time===0||(s.time===1?Number(t.slice(0,2))<12:s.time===2?Number(t.slice(0,2))>=12&&Number(t.slice(0,2))<17:Number(t.slice(0,2))>=17));
     return month+" 명지점 월간 예정표 · "+day+(s.time?" "+times[s.time]:"")+
       (selected.length?" 수업 시작: "+selected.join(", ")+".":"에 표시된 예정 수업은 없어요.")+" "+app;
@@ -59,7 +59,7 @@ export function publicReplyFacts(s:PublicReplySignals,now=new Date()):string{
     const selected=choices.filter(i=>s.detail!=="comparison"||s.frequency!==1||i===2);
     if(!selected.length)return "공개 자료에서 주 "+s.frequency+"회에 바로 맞는 상품을 확인하지 못했어요. 직원에게 조건을 확인해 주세요.";
     return month+" 명지점 정규 그룹 수강료 · 부가세 포함, 첫 수업일부터 기간 적용.\n"+
-      selected.map(i=>{const r=evidence.rates[i];return r.name+" · "+r.price.toLocaleString("ko-KR")+"원 · "+r.duration;}).join("\n")+
+      selected.map(i=>{const r=current.rates[i];return r.name+" · "+r.price.toLocaleString("ko-KR")+"원 · "+r.duration;}).join("\n")+
       "\n실제 판매 및 등록 가능 여부는 직원에게 확인해 주세요.";
   }
   if(s.topic==="holding"){
@@ -106,10 +106,10 @@ function allowedNext(s:PublicReplySignals,now:Date):NextQuestion[]{
     if(next.length>1)next.shift();
   }else if(s.topic==="schedule"&&s.detail==="timetable"&&!s.time){
     const date=monthCalendar.format(now);
-    if(date>=evidence.validFrom&&date<=evidence.validThrough)next.push("time");
+    if(evidence.some(entry=>date>=entry.validFrom&&date<=entry.validThrough))next.push("time");
   }else if(s.topic==="pricing"&&s.detail==="regular"&&!s.frequency){
     const date=monthCalendar.format(now);
-    if(date>=evidence.validFrom&&date<=evidence.validThrough)next.push("frequency");
+    if(evidence.some(entry=>date>=entry.validFrom&&date<=entry.validThrough))next.push("frequency");
   }else if(s.topic==="holding"&&s.detail==="general")next.push("pass_type");
   else if(s.topic==="booking"&&s.detail==="general")next.push("booking_type");
   return next;

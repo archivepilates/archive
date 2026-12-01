@@ -32,7 +32,9 @@ test('KST rollover, passed slots and insufficient results never invent or duplic
   const zero=recommendClasses(choices,t('2026-11-30T21:00:00'));
   assert.equal(zero.classes.length,0);
   assert.equal(zero.basis,'11월 명지점 시간표');
-  const expired=recommendClasses(choices,t('2026-12-01T00:00:00'));
+  const fresh=recommendClasses(choices,t('2026-12-01T00:00:00'));
+  assert.equal(fresh.basis,'12월 명지점 시간표');
+  const expired=recommendClasses(choices,t('2027-01-01T00:00:00'));
   assert.equal(expired.classes.length,0);
   assert.equal(expired.basis,null);
   assert.equal(expired.source,undefined);

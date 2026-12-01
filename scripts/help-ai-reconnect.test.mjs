@@ -30,7 +30,7 @@ test('quoted visitor conversation still works entirely in basic mode',()=>{
   assert.doesNotMatch(goal.text,/\d+일 만에|감량해요/u);
 });
 test('pricing follow-ups do not show expired or unverified month figures',()=>{
-  for(const [q,date] of [['수강료',dec],['12월 수강료',nov],['2027년 수강료',nov]]){
+  for(const [q,date] of [['수강료',new Date('2027-01-01T00:00:00+09:00')],['12월 수강료',nov],['2027년 수강료',nov]]){
     const base=turn(q,{},date);
     const cheap=turn('가장 저렴한 거',base.state,date);
     assert.match(cheap.text,/현재 적용되는 수강료를 확인하지/u);

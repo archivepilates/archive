@@ -1,17 +1,14 @@
-import {promotionNov,regularNov} from './content.js';
+import {pricingWindow} from './content.js';
 import {publishedTimetable} from './timetable.js';
 
-const source='https://archivepilates.notion.site/';
 const appGuide='https://archivepilates.notion.site/studiomate';
-const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
-const promo=/프로모션|블랙\s*프라이데이|특가/u;
+const promo=/프로모션|블랙\s*프라이데이|특가|겨울\s*루틴|처음\s*시작.{0,12}10\s*회/u;
 const recommend=/(?:추천|비교)\s*(?:상품|수강권|회원권)|(?:상품|수강권|회원권)\s*(?:을|를|이|은|는)?\s*(?:추천|비교)|어떤\s*(?:상품|수강권|회원권)|뭘\s*(?:끊|등록)/u;
 const anyDay=/요일\s*(?:은|이|에는)?\s*(?:상관\s*없|무관|관계\s*없)|아무\s*요일|요일\s*무관/u;
 const number='([1-7]|한|두|세|네|다섯|여섯|일곱)';
 const counts={한:1,두:2,세:3,네:4,다섯:5,여섯:6,일곱:7};
 const frequencyPattern=new RegExp('^(?:보통\\s*)?(?:(?:주(?:당|에)?|일주일(?:에)?)\\s*)?'+number+
   '(?:\\s*(?:에서|내지|[~～–—-])\\s*'+number+')?\\s*(?:회|번)(?:\\s*(?:정도|쯤))?(?:이요|요|이에요)?[.!?\\s]*$','u');
-const sourceLink={source,sourceLabel:'11월 수강료 원문'};
 const amount=n=>n.toLocaleString('ko-KR')+'원';
 const passLine=pass=>pass.name+' · '+(pass.perPerson?'1인 ':'')+amount(pass.price)+' · '+pass.duration;
 const minuteValue=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3,5));
@@ -66,13 +63,6 @@ function readAfter(q){
   return hour24*60+minute;
 }
 
-function publicNovember(q,now){
-  const month=q.match(/(?:^|[^\d])(\d{1,2})\s*월(?!요일)/u)?.[1];
-  const year=q.match(/(20\d{2})\s*년/u)?.[1];
-  return calendar.format(now).startsWith('2026-11-')&&(!month||month==='11')&&(!year||year==='2026')
-    &&!/(?:다음|지난)\s*달|내년|작년|십이월/u.test(q);
-}
-
 function scheduleContext(context,now){
   if(context.after==null)return '';
   const clock=String(Math.floor(context.after/60)).padStart(2,'0')+':'+String(context.after%60).padStart(2,'0');
@@ -95,13 +85,21 @@ export function publicPassConsultation(q,previous,now){
   const context={...active,...(after!==null?{after}:{}),...(range?{range}:{}),
     ...(flexibleDays?{anyDay:true,day:null}:day?{day,anyDay:false}:{})};
   const result={topic:'pricing',direct:true};
-  if(!publicNovember(q,now)){
+  const {month,valid}=pricingWindow(q,now);
+  if(!valid){
     return {context:null,result:{...result,text:'요청하신 달에 적용되는 수강료는 확인되지 않아요. 현재 상품과 가격은 직원에게 확인해 주세요.',inquiry:'staff'}};
   }
+  const sourceLink={source:month.source,sourceLabel:month.label+' 수강료 원문'};
   if(asksPromoPrices){
     const group=/그룹/u.test(q), duet=/듀엣|두\s*명|둘이/u.test(q), personalOnly=/개인|프라이빗/u.test(q)&&!group&&!duet;
-    const rows=promotionNov.filter(pass=>group===duet||pass.kind===(group?'group':'duet'));
-    const text=personalOnly?'11월 공개 프로모션 표에는 그룹과 듀엣만 있어요. 개인레슨은 정규 수강료 원문에서 확인해 주세요.'
+    const selectsTen=/10\s*회/u.test(q), selectsThirty=/30\s*회/u.test(q);
+    const rows=month.promotions.filter(pass=>(group===duet||pass.kind===(group?'group':'duet'))
+      &&(month.label!=='12월'||selectsTen===selectsThirty||pass.name.includes(selectsTen?'10회':'30회')));
+    const text=month.label==='12월'?(!rows.length||personalOnly
+      ?'12월 공개 프로모션은 그룹레슨 두 종류예요. 개인·듀엣 정규 수강료는 아래 원문을 확인해 주세요.'
+      :['12월 겨울 루틴 그룹레슨 프로모션이에요.',...rows.map(pass=>passLine(pass)+'\n'+pass.conditions),
+        '12월 1~31일 판매, 부가세 포함이에요. 새로 시작하는 수강권은 등록 후 14일 안에 첫 수업을 시작해요. 유효기간은 첫 수업일부터이고 미사용 횟수는 만료돼요. 실제 판매 여부와 남은 혜택은 직원에게 확인해 주세요.'].join('\n'))
+      :personalOnly?'11월 공개 프로모션 표에는 그룹과 듀엣만 있어요. 개인레슨은 정규 수강료 원문에서 확인해 주세요.'
       :['11월 블랙프라이데이 공개 수강료예요.',...rows.map(passLine),
         '부가세 포함, 첫 수업일부터 유효기간 적용이에요. 선착순 20명 조건이지만 잔여 혜택과 현재 판매 여부는 직원 확인이 필요해요.'].join('\n');
     return {context:active??null,result:{...result,...sourceLink,text,inquiry:'staff'}};
@@ -116,8 +114,8 @@ export function publicPassConsultation(q,previous,now){
       ...(schedule?{appGuide}:{}),choices:['주 1회','주 2회','주 2~3회','주 3회']}};
   }
   const [lower,upper]=context.range;
-  const fixed=regularNov.filter(pass=>pass.name.startsWith('그룹 기간권')&&pass.frequency>=lower&&pass.frequency<=upper);
-  const flexible=regularNov.find(pass=>pass.name===(upper===1?'그룹 횟수권 8회':'그룹 횟수권 20회'));
+  const fixed=month.regular.filter(pass=>pass.name.startsWith('그룹 기간권')&&pass.frequency>=lower&&pass.frequency<=upper);
+  const flexible=month.regular.find(pass=>pass.name===(upper===1?'그룹 횟수권 8회':'그룹 횟수권 20회'));
   const schedule=scheduleContext(context,now);
   const visit=lower===upper?'주 '+lower+'회':'주 '+lower+'~'+upper+'회';
   if(!range&&active?.range&&(recommend.test(q)||/^[?？\s]+$/u.test(q))){

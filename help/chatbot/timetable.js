@@ -1,3 +1,4 @@
+import {currentPublicMonth,sourceDecember} from './content.js';
 const days=['일','월','화','수','목','금','토'];
 const source='https://archivepilates.notion.site/#409d49eae4bf800a9bdbdfcc29f1c3cc';
 const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
@@ -25,6 +26,19 @@ export const novemberTimetable={
   }
 };
 
+export const decemberTimetable={
+  ...novemberTimetable,
+  title:'12월 명지점 시간표',
+  period:'2026.12.01~12.31',
+  endDate:'2026-12-31',
+  image:{src:'/assets/myeongji-timetable-2026-12.png',width:1414,height:2000},
+  source:sourceDecember,
+  byDay:{...novemberTimetable.byDay,
+    금:[...morning,['17:30','유리'],['19:00','유리'],['20:00','유리']]
+  }
+};
+export const timetables=[novemberTimetable,decemberTimetable];
+
 const appGuide='https://archivepilates.notion.site/studiomate';
 export const unavailableTimetable={
   text:'이 날짜에 적용할 확인된 월간 예정표가 없어요. 명지점 시간표와 남은 자리는 회원 앱의 수업 목록에서 확인해 주세요.',
@@ -43,20 +57,23 @@ export function hasScheduleDate(question){
 
 export const hasScheduleAnchor=question=>/오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|20\d{2}\s*년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(question);
 export function publishedTimetable(question,now,{suggestedDay=null}={}){
+  const published=currentPublicMonth(now);
+  if(!published)return null;
   const corrected=question.split(/(?:이|가)?\s*(?:아니라|말고|아니[,，])/u);
   const rest=corrected.at(-1)?.trim()??'';
   if(corrected.length>1&&hasScheduleAnchor(rest))question=rest;
+  question=question.replace(/십이\s*월/gu,'12월');
   const latest=question;
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
   const months=latest.match(/(?<!\d)\d{1,2}\s*월(?!요일)/gu)??[];
   const monthDays=latest.match(/(?<!\d)\d{1,2}\s*일(?!요일)/gu)??[];
   if(numericCandidates.length+Math.max(months.length,monthDays.length)>1)return null;
   const today=calendar.format(now);
-  if(!today.startsWith('2026-11-')||/(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년/u.test(question))return null;
+  if(/(?:다음|지난|저번)\s*(?:달|월)|내년|작년/u.test(question))return null;
   const numeric=question.match(numericDate);
   const month=numeric?.[2]??question.match(explicitMonth)?.[1];
   const year=numeric?.[1]?.slice(0,4)??question.match(explicitYear)?.[1];
-  if((month&&Number(month)!==11)||(year&&year!=='2026'))return null;
+  if((month&&Number(month)!==Number(today.slice(5,7)))||(year&&year!==today.slice(0,4)))return null;
 
   const relative=question.match(relativeDay)?.[0];
   const explicitDay=numeric?.[3]??question.match(koreanDate)?.[1];
@@ -80,9 +97,9 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
     const requested=days.indexOf(namedDay??suggestedDay);
     target.setUTCDate(d+(requested-target.getUTCDay()+7)%7);
   }
-  if(target.getUTCMonth()!==10||target.getUTCFullYear()!==2026)return null;
+  if(target.toISOString().slice(0,7)!==today.slice(0,7))return null;
   const dateDay=days[target.getUTCDay()];
   if((relative||explicitDay!==undefined||week)&&namedDay&&namedDay!==dateDay)return null;
-  return {...novemberTimetable,selectedDay:namedDay??(relative||explicitDay!==undefined?dateDay:
+  return {...timetables.find(t=>t.endDate===published.end),selectedDay:namedDay??(relative||explicitDay!==undefined?dateDay:
     days.includes(suggestedDay)?suggestedDay:dateDay)};
 }

@@ -1,3 +1,4 @@
+import {currentPublicMonth} from './content.js';
 import {clarification} from './member-plan.js';
 import {healthInput,privateInput} from './privacy.js';
 import {hasScheduleAnchor,hasScheduleDate,publishedTimetable,unavailableTimetable} from './timetable.js';
@@ -107,7 +108,10 @@ export function applyNaturalReply(state,reply,now=new Date(),question=''){
   const timetable=isSchedule&&!keepUnverified?publishedTimetable(relevantQuestion,now,{suggestedDay}):null;
   const scheduleState={...dialogueState(state,dialogue),topic:'schedule',scheduleQuestion:relevantQuestion,scheduleDay:timetable?.selectedDay??suggestedDay,scheduleUnavailable:!timetable};
   if(isSchedule&&!timetable)return {...unavailableTimetable,state:scheduleState,localSchedule:true};
-  const source=Object.hasOwn(sources,reply.link)?sources[reply.link]:null;
+  const month=currentPublicMonth(now);
+  const source=reply.link==='schedule'&&timetable?[timetable.title,timetable.source]:
+    reply.link==='pricing'&&month?['공식 수강료 안내',month.source]:
+    Object.hasOwn(sources,reply.link)?sources[reply.link]:null;
   const next=dialogue?.next, choices=Object.hasOwn(choicesByStep,next)?choicesByStep[next]:null;
   const asksForKnown=next==='frequency'&&dialogue.frequency||next==='day'&&dialogue.day||next==='time'&&dialogue.time;
   const productInvitation=dialogue?.topic==='plan'&&(next==='passType'||

@@ -18,11 +18,13 @@ test('book and hold follow-up correctly distinguishes conditions',()=>{
  assert.match(ask('기간권',{context:'hold'}).text,/월요일/);
  assert.match(ask('횟수권',{context:'hold'}).text,/7일/);
 });
-test('valid dated prices, no clearance or December prices',()=>{
+test('valid dated regular prices change label at December and expire in January',()=>{
  const a=ask('주 2회 다녀요',{mode:'prospect'});
  assert.match(a.text,/398,000/);assert.doesNotMatch(a.text,/870,000/);assert.equal(a.text.split('\n').length,4);
  const b=ask('주 2회 다녀요',{mode:'prospect',now:december});
- assert.doesNotMatch(b.text,/398,000/);assert.equal(b.source,undefined);
+ assert.match(b.text,/12월 정규 수강료.*[\s\S]*398,000/);
+ const expired=ask('주 2회 다녀요',{mode:'prospect',now:new Date('2027-01-01T00:00:00+09:00')});
+ assert.doesNotMatch(expired.text,/398,000/);assert.equal(expired.source,undefined);
 });
 test('personal queries point to the app, privacy markers and health go to guidance',()=>{
  for(const q of ['내 잔여 횟수','내 출석','제 수강권 확인','최근 수강 이력','패스키 로그인']){
@@ -99,7 +101,7 @@ test('public chat gives direct dated sources and respects the month rollover',()
  const rates=turn('11월 수강권 문의');
  assert.match(rates.text,/398,000원 · 10주/);
  assert.equal(rates.source,'https://archivepilates.notion.site/');
- assert.doesNotMatch(turn('수강료 알려줘',december).text,/398,000/);
+ assert.match(turn('수강료 알려줘',december).text,/12월 명지점 정규 그룹 수강료[\s\S]*398,000/);
 });
 
 test('inline schedule uses published month, exact weekday slots and no stale timetable',()=>{
@@ -336,7 +338,7 @@ test('an unavailable quote month stays in scope until the member requests curren
  assert.doesNotMatch(conversationTurn('그럼 가장 저렴한 수강권은?',conceptual.state,opts).text,/200,000/u);
  for(const q of ['지금 기준으로 가장 저렴한 수강권은?','11월 기준 가장 저렴한 수강권은?','이번 달 수강료 보여줘']){
   assert.match(conversationTurn(q,start.state,opts).text,/200,000/u,q);
-  assert.doesNotMatch(conversationTurn(q,start.state,{rules,now:december}).text,/200,000|398,000/u,q);
+  assert.doesNotMatch(conversationTurn(q,start.state,{rules,now:new Date('2027-01-01T00:00:00+09:00')}).text,/200,000|398,000/u,q);
  }
  assert.doesNotMatch(conversationTurn('12월 수강료 지금 기준으로 가장 저렴한 수강권은?',start.state,opts).text,/200,000/u);
 });
