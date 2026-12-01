@@ -1,4 +1,4 @@
-import {publishedTimetable} from './timetable.js';
+import {publishedTimetable,timetableClosure} from './timetable.js';
 
 export const bookingGuide='https://archivepilates.notion.site/studiomate';
 const weekdays=['일','월','화','수','목','금','토'];
@@ -35,6 +35,7 @@ export function recommendClasses({time,goal,intensity,through,limit=2}={},now=ne
   // Only start times still ahead in KST and inside the verified publication window.
   for(let day=start;day<=latest;day+=86400_000){
     const date=new Date(day).toISOString().slice(0,10), dow=new Date(day).getUTCDay();
+    if(timetableClosure(date))continue;
     for(const [startAt,staff] of schedule.byDay[weekdays[dow]]??[]){
       if(!times[time].match(dow===0||dow===6,Number(startAt.slice(0,2))))continue;
       if(Date.parse(date+'T'+startAt+':00+09:00')<=now.getTime())continue;

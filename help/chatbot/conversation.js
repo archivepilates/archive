@@ -178,15 +178,16 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const scheduleFollow=previous.topic==='schedule'&&!rateAsk.test(q)&&!booking.test(q)&&
     (shortWeekday.test(q)||shortDate.test(q)||scheduleContinuation.test(q)||
       hasScheduleAnchor(q)||hasScheduleDate(q)&&/수업|시간|언제|몇\s*시|있어요|있나요/u.test(q));
-  if(scheduleAsk.test(q)||scheduleFollow||previous.topic==='plan'&&shortDate.test(q)){
+  if(scheduleAsk.test(q)||scheduleFollow||previous.topic==='plan'&&shortDate.test(q)||
+    (hasScheduleAnchor(q)||/크리스마스|성탄절/u.test(q))&&/수업.{0,8}(?:있|하나요|해요|열)|영업|휴무|쉬나요|쉬어요|열어요|여나요/u.test(q)&&!rateAsk.test(q)&&!booking.test(q)){
     const scheduleQuestion=scheduleFollow&&!hasScheduleDate(q)?previous.scheduleQuestion||q:q;
     const keepUnverified=scheduleFollow&&previous.scheduleUnavailable&&!hasScheduleAnchor(q);
     const scheduleDay=scheduleQuestion===previous.scheduleQuestion?previous.scheduleDay:null;
     const timetable=keepUnverified?null:publishedTimetable(scheduleQuestion,now,{suggestedDay:scheduleDay});
     const reply=close({
-      ...(timetable?{text:'명지점 월간 예정표예요. 남은 자리와 당일 변경은 회원 앱에서 확인해 주세요.',
-        timetable,source:timetable.source,sourceLabel:timetable.title+' 원문',appGuide}:unavailableTimetable),
-      localSchedule:!timetable||scheduleFollow,topic:'schedule'});
+      ...(timetable?.closure??(timetable?{text:'명지점 월간 예정표예요. 남은 자리와 당일 변경은 회원 앱에서 확인해 주세요.',
+        timetable,source:timetable.source,sourceLabel:timetable.title+' 원문',appGuide}:unavailableTimetable)),
+      localSchedule:!timetable||Boolean(timetable.closure)||scheduleFollow,topic:'schedule'});
     return {...reply,state:{...reply.state,scheduleQuestion,scheduleDay:timetable?.selectedDay??scheduleDay,scheduleUnavailable:!timetable}};
   }
   const commonRule=parking.test(q)?'other-facility':bookingOpen.test(q)&&!/취소|변경|해지/u.test(q)?'other-booking':'';

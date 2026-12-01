@@ -53,3 +53,28 @@ test('the December timetable is the published image and new Friday list, not Nov
   assert.equal(answer.source,sourceDecember);
   assert.equal(answer.timetable.selectedDay,'수');
 });
+
+test('Christmas closure overrides dated timetable and follow-ups but leaves other Fridays intact',()=>{
+  const now=new Date('2026-12-02T00:00:00Z');
+  const control=turn('12월 18일 금요일 시간표 알려줘',now);
+  assert.equal(control.timetable.byDay.금.length,9);
+  for(const q of ['12월 25일 시간표 알려줘','2026-12-25 금요일 시간표','그럼 25일은요?']){
+    const reply=turn(q,now,control.state);
+    assert.equal(reply.scheduleClosed,true);
+    assert.equal(reply.timetable,undefined);
+    assert.match(reply.text,/12월 25일.*휴무.*수업이 없어요/);
+    const ai=applyNaturalReply(control.state,{link:'schedule',scheduleDay:'금',details:['20:00'],answer:'열어요.'},now,q);
+    assert.equal(ai.scheduleClosed,true);
+    assert.equal(ai.timetable,undefined);
+    assert.doesNotMatch(ai.text,/20:00|열어요/);
+    assert.equal(ai.source,reply.source);
+  }
+  assert.equal(turn('오늘 시간표',new Date('2026-12-24T15:00:00Z')).scheduleClosed,true);
+  assert.equal(turn('내일 시간표',new Date('2026-12-24T00:00:00Z')).scheduleClosed,true);
+  assert.equal(turn('크리스마스에 수업 있나요?',now).scheduleClosed,true);
+  assert.equal(turn('12월 25일에 수업 있나요?',now).scheduleClosed,true);
+  assert.equal(turn('성탄절에 쉬나요?',now).scheduleClosed,true);
+  assert.equal(turn('크리스마스 이브 12월 24일 시간표',now).scheduleClosed,undefined);
+  assert.equal(turn('12월 24일 시간표',now).timetable.selectedDay,'목');
+  assert.equal(turn('12월 시간표',new Date('2026-12-24T15:00:00Z')).timetable.title,'12월 명지점 시간표');
+});

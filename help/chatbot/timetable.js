@@ -38,6 +38,12 @@ export const decemberTimetable={
   }
 };
 export const timetables=[novemberTimetable,decemberTimetable];
+const closureSource='https://app.notion.com/p/304d49eae4bf80539052cecbb3f29a98';
+const confirmedClosures={
+  '2026-12-25':{text:'12월 25일(금)은 크리스마스 휴무라 명지점 수업이 없어요.',source:closureSource,
+    sourceLabel:'12월 운영 일정 공지',localSchedule:true,scheduleClosed:true}
+};
+export const timetableClosure=date=>Object.hasOwn(confirmedClosures,date)?confirmedClosures[date]:null;
 
 const appGuide='https://archivepilates.notion.site/studiomate';
 export const unavailableTimetable={
@@ -63,6 +69,10 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   const rest=corrected.at(-1)?.trim()??'';
   if(corrected.length>1&&hasScheduleAnchor(rest))question=rest;
   question=question.replace(/십이\s*월/gu,'12월');
+  if(/크리스마스|성탄절/u.test(question)&&!/(?:크리스마스|성탄절)\s*(?:이브|전날|다음\s*날|다음\s*날짜|다음날|이후|이전|전까지|부터|연휴)/u.test(question)&&
+    !numericDate.test(question)&&!koreanDate.test(question)&&!explicitMonth.test(question)&&!relativeDay.test(question)){
+    question='12월 25일 '+question;
+  }
   const latest=question;
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
   const months=latest.match(/(?<!\d)\d{1,2}\s*월(?!요일)/gu)??[];
@@ -100,6 +110,8 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   if(target.toISOString().slice(0,7)!==today.slice(0,7))return null;
   const dateDay=days[target.getUTCDay()];
   if((relative||explicitDay!==undefined||week)&&namedDay&&namedDay!==dateDay)return null;
-  return {...timetables.find(t=>t.endDate===published.end),selectedDay:namedDay??(relative||explicitDay!==undefined?dateDay:
+  const selectedDate=target.toISOString().slice(0,10);
+  const closure=(relative||explicitDay!==undefined||week||namedDay&&!month)?timetableClosure(selectedDate):null;
+  return {...timetables.find(t=>t.endDate===published.end),selectedDate,closure,selectedDay:namedDay??(relative||explicitDay!==undefined?dateDay:
     days.includes(suggestedDay)?suggestedDay:dateDay)};
 }

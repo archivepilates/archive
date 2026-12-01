@@ -107,6 +107,7 @@ export function applyNaturalReply(state,reply,now=new Date(),question=''){
   const keepUnverified=state.topic==='schedule'&&state.scheduleUnavailable&&!hasScheduleAnchor(question);
   const timetable=isSchedule&&!keepUnverified?publishedTimetable(relevantQuestion,now,{suggestedDay}):null;
   const scheduleState={...dialogueState(state,dialogue),topic:'schedule',scheduleQuestion:relevantQuestion,scheduleDay:timetable?.selectedDay??suggestedDay,scheduleUnavailable:!timetable};
+  if(timetable?.closure)return {...timetable.closure,state:scheduleState};
   if(isSchedule&&!timetable)return {...unavailableTimetable,state:scheduleState,localSchedule:true};
   const month=currentPublicMonth(now);
   const source=reply.link==='schedule'&&timetable?[timetable.title,timetable.source]:
