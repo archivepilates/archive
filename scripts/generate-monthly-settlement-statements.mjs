@@ -19,7 +19,7 @@ import {
 } from "./lib/monthly-settlement-rate-policy.mjs";
 import { summarizeCurrentSettlementOperation } from "./lib/monthly-settlement-operation.mjs";
 import { dedupeSettlementSourceRows } from "./lib/monthly-settlement-source.mjs";
-import { readSettlementSheetPointerFile, findSettlementSheetPointer } from "./lib/monthly-settlement-reference-reader.mjs";
+import { readSettlementSheetPointerFile, loadCanonicalSettlementReferences } from "./lib/monthly-settlement-reference-reader.mjs";
 import { prepareMonthlySettlementFinalization, applyMonthlySettlementFinalization } from "./lib/monthly-settlement-finalization.mjs";
 import { settlementRecipientCss } from "./lib/settlement-recipient-template.mjs";
 import { renderStandardPayrollDocument, PAYROLL_TERMS } from "./lib/settlement-payroll-presentation.mjs";
@@ -48,12 +48,16 @@ const statementXlsx = path.join(targetDir, `아카이브 정산명세서 ${ym}.x
 const settlementXlsx = path.join(targetDir, `아카이브 정산 ${ym}.xlsx`);
 const apply = Boolean(args.apply);
 const rebuildFromRaw = Boolean(args["rebuild-from-raw"]);
+const reportedFailures = new Set([
+  "MISSING_SETTLEMENT_RATE", "SETTLEMENT_REFERENCE_UNAVAILABLE", "SETTLEMENT_REFERENCE_LAYOUT",
+  "SETTLEMENT_REGULAR_PAYROLL_REVIEW_REQUIRED",
+]);
 
 main().catch(async (error) => {
   console.error(error instanceof Error ? error.stack || error.message : String(error));
-  if (apply && error?.code === "MISSING_SETTLEMENT_RATE") {
+  if (apply && reportedFailures.has(error?.code)) {
     try {
-      sendMissingRateFailureReport(error);
+      sendSettlementFailureReport(error);
     } catch (reportError) {
       console.error(`보수기준 누락 실패 메일 전송 실패: ${reportError.message}`);
     }
@@ -93,6 +97,7 @@ async function main() {
     readFileSync(reviewIndex).equals(readFileSync(canonicalIndex)) &&
     readFileSync(reviewStatement).equals(readFileSync(statementXlsx)))
     throw new Error("reviewed_finalization_legacy_overwrite_forbidden");
+  if (rebuildFromRaw || !existsSync(statementXlsx)) checkPreviousReviewedPayroll(rootDir, shiftYyyyMm(ym, -1));
   mkdirSync(targetDir, { recursive: true });
   await ensureInputWorkbooks();
   const statement = readStatementWorkbook(statementXlsx);
@@ -136,6 +141,20 @@ async function main() {
     summary,
   };
   console.log(JSON.stringify(result, null, 2));
+}
+
+function checkPreviousReviewedPayroll(root, previousMonth) {
+  const filename = `아카이브 정산명세서 ${previousMonth}.xlsx`;
+  for (const dir of [path.join(root, previousMonth), path.join(root, "정산 근거보관", previousMonth)]) {
+    const file = path.join(dir, filename);
+    if (!existsSync(file)) continue;
+    const wb = XLSX.readFile(file, { bookSheets: true });
+    if ((wb.SheetNames || []).includes("근로급여산정")) {
+      throw Object.assign(new Error("Reviewed payroll requires a current, verified statement rather than legacy carry-forward."), {
+        code: "SETTLEMENT_REGULAR_PAYROLL_REVIEW_REQUIRED",
+      });
+    }
+  }
 }
 
 async function ensureInputWorkbooks() {
@@ -212,40 +231,27 @@ async function createSettlementWorkbookFromRaw(outputPath) {
 }
 
 async function loadReferenceTables() {
-  const token = await googleAccessToken({
+  const token = googleAccessToken({
     credentialsPath,
-    scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly", "https://www.googleapis.com/auth/drive.readonly"],
+    scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
     delegatedUser,
   });
-  const priceFile = await findSettlementSheetPointer(settlementDriveRoot, "기간권 차감금액표");
-  const rateFile = await findSettlementSheetPointer(settlementDriveRoot, "아카이브 강사 보수기준표");
+  const reference = await loadCanonicalSettlementReferences(async (id, range) => readSheetValues(await token, id, range));
   const priceMap = {};
   const groupMap = {};
   const privateMap = {};
 
-  if (!rateFile) {
-    throw new Error(`보수기준표 파일을 찾을 수 없습니다: ${path.join(settlementDriveRoot, "아카이브 강사 보수기준표.gsheet")}`);
+  for (const row of reference.deduction) {
+    const ticketName = clean(row[1]);
+    if (ticketName) priceMap[ticketName] = money(row[2]);
   }
-
-  if (priceFile) {
-    const priceRows = await readSheetValues(token, priceFile, "A:Z");
-    for (const row of priceRows.slice(1)) {
-      const ticketName = clean(row[1]);
-      if (ticketName) priceMap[ticketName] = money(row[2]);
-    }
+  for (const row of reference.group) {
+    const name = clean(row[0]);
+    if (name) groupMap[name] = row.slice(1).map(number);
   }
-
-  if (rateFile) {
-    const groupRows = await readSheetValues(token, rateFile, "'그룹'!A:Z");
-    for (const row of groupRows.slice(1)) {
-      const name = clean(row[0]);
-      if (name) groupMap[name] = row.slice(1).map(number);
-    }
-    const privateRows = await readSheetValues(token, rateFile, "'프라이빗'!A:Z");
-    for (const row of privateRows.slice(1)) {
-      const name = clean(row[0]);
-      if (name) privateMap[name] = number(row[1]);
-    }
+  for (const row of reference.private) {
+    const name = clean(row[0]);
+    if (name) privateMap[name] = number(row[1]);
   }
 
   return { priceMap, groupMap, privateMap };
@@ -272,30 +278,35 @@ async function readSheetValues(token, spreadsheetId, range) {
   return result.values || [];
 }
 
-function sendMissingRateFailureReport(error) {
+function sendSettlementFailureReport(error) {
   const missing = Array.isArray(error.missing) ? error.missing : [];
   const details = missing.map((item) => `- ${item.instructorName}: ${item.rateType} 탭 기준 없음`);
+  const payrollReview = error.code === "SETTLEMENT_REGULAR_PAYROLL_REVIEW_REQUIRED";
+  const referenceFailure = /^SETTLEMENT_REFERENCE_/.test(error.code);
+  const title = payrollReview ? "정규직 급여 검토 필요" : referenceFailure ? "정산 기준표 조회 실패" : "강사 보수기준 누락";
+  const next = payrollReview ? "이번 달 급여 원본과 프리랜서 배분을 확인한 검토본이 필요합니다." :
+    referenceFailure ? "기존 정산 계정으로 공식 시트와 열을 읽을 수 있는지 확인합니다." : "공식 보수기준표의 해당 탭에서 누락 강사 기준을 확인합니다.";
   const result = spawnSync(process.execPath, [AUTOMATION_REPORT_SCRIPT], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     env: {
       ...process.env,
-      AUTOMATION_REPORT_SUBJECT: `[월말정산][실패] 강사 보수기준 누락 · ${ym}`,
+      AUTOMATION_REPORT_SUBJECT: `[월말정산][${payrollReview ? "확인필요" : "실패"}] ${title} · ${ym}`,
       AUTOMATION_REPORT_BODY: [
         "주체: ARCHIVE CORE / 월말 정산 자동화",
-        "결론: 강사 보수기준 누락으로 정산 생성을 중단했습니다.",
+        `결론: ${title}. 정산 생성을 중단했습니다.`,
         "",
         "핵심:",
         ...details,
         "- 추정 요율이나 기본값은 적용하지 않았습니다.",
         "",
-        `검증: ${path.join(settlementDriveRoot, "아카이브 강사 보수기준표.gsheet")}`,
+        `실패 분류: ${error.code}`,
         "주의: 정산 파일은 갱신되지 않았습니다.",
-        "다음: 누락 강사를 보수기준표의 해당 탭에 추가한 뒤 자동화를 다시 실행합니다.",
+        `다음: ${next}`,
       ].join("\n"),
       AUTOMATION_REPORT_FROM: "home@archivepilates.com",
       AUTOMATION_REPORT_TO: "home@archivepilates.com",
-      AUTOMATION_REPORT_LABEL: "자동화 실패",
+      AUTOMATION_REPORT_LABEL: payrollReview ? "자동화 확인필요" : "자동화 실패",
     },
   });
   if (result.status !== 0) {

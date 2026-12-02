@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {loadCanonicalSettlementReferences} from '../lib/monthly-settlement-reference-reader.mjs';
 import {
  SETTLEMENT_RULES_BASE,
  assertSettlementReferenceRulesScope,
@@ -29,11 +30,39 @@ test('contract-update task requires dates and independent reader verification wi
  assert(agents.includes('missing or conflicting terms must not receive an assumed rate'));
 });
 test('source selection, finalized-month protection and sensitive-data boundaries remain explicit',()=>{
- assert(runner.includes('findSettlementSheetPointer(settlementDriveRoot, "아카이브 강사 보수기준표")'));
- assert(runner.includes('findSettlementSheetPointer(settlementDriveRoot, "기간권 차감금액표")'));
+ assert(runner.includes('loadCanonicalSettlementReferences('));
+ assert(!runner.includes('findSettlementSheetPointer(settlementDriveRoot'));
  assert(section.includes('과거 확정 정산 재계산·이체·명세서 발송 승인이 아닙니다'));
  assert(section.includes('상세 급여·계약 내용은 공개 운영규칙에 기재하지 않습니다'));
  assert(section.includes('보수 원본은 공개 링크를 사용하지 않습니다'));
+});
+
+test('runner reads the official tabs directly and preserves explicit zero deductions', async () => {
+ const calls=[];
+ const result=await loadCanonicalSettlementReferences(async(id,range)=>{
+  calls.push([id,range]);
+  if(range.includes('Sheet1')) return [['번호','수강권명','차감금액'],[1,'Fixture',0]];
+  return [['이름',0,1],['Fixture',10,20]];
+ });
+ assert.deepEqual(calls,[
+  ['1_3gthls6B7UnPA1OD-txmvSDB2QmKX2sgxtm2TeG4-E',"'Sheet1'!A:C"],
+  ['1vMCzM58IYdCwEbrHWWhDbYPLT49MHIr6PGWqRm9ogXQ',"'그룹'!A:Z"],
+  ['1vMCzM58IYdCwEbrHWWhDbYPLT49MHIr6PGWqRm9ogXQ',"'프라이빗'!A:Z"],
+ ]);
+ assert.deepEqual(result.deduction,[[1,'Fixture',0]]);
+});
+
+test('unavailable, changed, duplicate or incomplete deduction references stop calculation', async () => {
+ await assert.rejects(loadCanonicalSettlementReferences(async()=>{throw new Error('denied');}),
+  {code:'SETTLEMENT_REFERENCE_UNAVAILABLE'});
+ for (const rows of [
+  [],
+  [['수강권명','번호','차감금액'],['Fixture',1,3]],
+  [['번호','수강권명','차감금액'],[1,'Fixture']],
+  [['번호','수강권명','차감금액'],[1,'Fixture',3],[2,'Fixture',4]],
+ ]) {
+  await assert.rejects(loadCanonicalSettlementReferences(async()=>rows), {code:'SETTLEMENT_REFERENCE_LAYOUT'});
+ }
 });
 
 test('scoped Hosting release accepts only the reviewed three policy rows',()=>{
