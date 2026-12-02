@@ -58,6 +58,16 @@ for(const {name,type,...options} of cases){
     assert.doesNotMatch(await ask('그중 회당 가격이 가장 저렴한 건?',/전 회차를 모두 이용하면[\s\S]*겨울 루틴[\s\S]*회당 19,000원/),/그룹 기간권/u);
     await ask('프로모션 말고 정규 그룹 수강권으로요',/12월 명지점 정규 그룹 수강료/,basic);
     await ask('그럼 가장 저렴한 건?',/그룹 횟수권 8회 · 200,000원/,basic);
+    assert.doesNotMatch(await ask('8회권 회당 가격이 얼마예요?',/회당 25,000원/),/회당 19,000원/u);
+    await ask('정규 8회권 회당 가격이 얼마예요?',/회당 25,000원/,basic);
+    await ask('20회권은?',/회당 22,500원/);
+    await ask('정규 8회권과 20회권 회당 가격 비교해 주세요',/회당 22,500원[\s\S]*회당 25,000원/);
+    await ask('처음 시작 10회권 가격은?',/처음 시작[\s\S]*198,000원/);
+    await ask('그건 회당 얼마예요?',/회당 19,800원/);
+    await ask('겨울 루틴은?',/겨울 루틴[\s\S]*회당 19,000원/);
+    await ask('정규 회당 얼마예요?',/어느 수강권/);
+    await ask('프로모션 중 결제 금액이 가장 저렴한 건?',/결제 총액이 가장 낮은 상품은 처음 시작[\s\S]*198,000원/);
+    await ask('그럼 회당은요?',/겨울 루틴[\s\S]*회당 19,000원/);
     await ask('프로모션 중 결제 금액이 가장 저렴한 건?',/결제 총액이 가장 낮은 상품은 처음 시작[\s\S]*198,000원/);
     await ask('기존 회원이면?',/기존 회원 기준[\s\S]*겨울 루틴[\s\S]*570,000원/);
     await page.clock.setFixedTime(new Date('2027-01-01T00:00:00+09:00'));
@@ -65,6 +75,6 @@ for(const {name,type,...options} of cases){
     assert.equal(await page.locator('#help-qa-consent').isChecked(),false);
     assert.deepEqual(writes,[]);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({surface:live?'live':'local',name,turns:8,postRequests:writes.length,errors:errors.length}));
+    console.log(JSON.stringify({surface:live?'live':'local',name,turns:18,postRequests:writes.length,errors:errors.length}));
   }finally{await browser.close();}
 }
