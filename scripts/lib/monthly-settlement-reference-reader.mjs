@@ -9,6 +9,49 @@ const ACCESS_ERRORS = new Set([
   "UNAUTHENTICATED", "UNAUTHORIZED", "FORBIDDEN",
 ]);
 
+const COMPENSATION_SHEET_ID = "1vMCzM58IYdCwEbrHWWhDbYPLT49MHIr6PGWqRm9ogXQ";
+const REFERENCES = [
+  ["deduction", "1_3gthls6B7UnPA1OD-txmvSDB2QmKX2sgxtm2TeG4-E", "'Sheet1'!A:C", ["번호", "수강권명", "차감금액"]],
+  ["group", COMPENSATION_SHEET_ID, "'그룹'!A:Z", ["이름", "0", "1"]],
+  ["private", COMPENSATION_SHEET_ID, "'프라이빗'!A:Z", ["이름", "0"]],
+];
+
+export async function loadCanonicalSettlementReferences(readValues) {
+  const references = {};
+  for (const [key, id, range, expectedHeader] of REFERENCES) {
+    let rows;
+    try {
+      rows = await readValues(id, range);
+    } catch (error) {
+      throw Object.assign(new Error(`Settlement reference unavailable: ${key}`, { cause: error }), {
+        code: "SETTLEMENT_REFERENCE_UNAVAILABLE",
+      });
+    }
+    if (!Array.isArray(rows) || rows.length < 2 || !Array.isArray(rows[0]) ||
+        !expectedHeader.every((name, index) => String(rows[0][index] ?? "").trim() === name) ||
+        !rows.slice(1).some((row) => String(row?.[key === "deduction" ? 1 : 0] ?? "").trim())) {
+      throw Object.assign(new Error(`Unexpected settlement reference layout: ${key}`), {
+        code: "SETTLEMENT_REFERENCE_LAYOUT",
+      });
+    }
+    if (key === "deduction") {
+      const names = new Set();
+      for (const row of rows.slice(1)) {
+        const name = String(row?.[1] ?? "").trim();
+        if (!name) continue;
+        if (names.has(name) || !Number.isSafeInteger(row[2]) || row[2] < 0) {
+          throw Object.assign(new Error("Invalid or duplicate settlement deduction amount"), {
+            code: "SETTLEMENT_REFERENCE_LAYOUT",
+          });
+        }
+        names.add(name);
+      }
+    }
+    references[key] = rows.slice(1);
+  }
+  return references;
+}
+
 export class SettlementSheetPointerError extends Error {
   constructor(code, message) {
     super(message);
