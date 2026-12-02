@@ -9,7 +9,10 @@ export function buildPublicChatEvidence({check=false}={}){
     validFrom:month.start,
     validThrough:month.end,
     rates:month.regular.map(({name,price,duration})=>({name,price,duration})),
-    promotions:month.promotions,
+    // Comparison metadata is client-only; keep the existing GPT evidence shape.
+    promotions:month.promotions.map(({kind,name,price,duration,perPerson,conditions})=>(
+      {kind,name,price,duration,perPerson,conditions}
+    )),
     promotionNotice:month.promotionNotice,
     times:Object.values(timetables.find(t=>t.endDate===month.end).byDay).map(slots=>slots.map(([time])=>time))
   }));

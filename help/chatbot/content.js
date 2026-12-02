@@ -7,15 +7,15 @@ export const regularNov=[
 {name:'그룹 횟수권 50회',price:1000000,duration:'10개월',frequency:50/(300/7)}
 ];
 export const promotionNov=[
-  {kind:'group',name:'그룹레슨 50회',price:870000,duration:'6개월'},
-  {kind:'duet',name:'듀엣레슨 20회 (강사)',price:600000,duration:'100일',perPerson:true},
-  {kind:'duet',name:'듀엣레슨 20회 (부원장)',price:660000,duration:'100일',perPerson:true}
+  {kind:'group',name:'그룹레슨 50회',price:870000,duration:'6개월',sessions:50},
+  {kind:'duet',name:'듀엣레슨 20회 (강사)',price:600000,duration:'100일',sessions:20,perPerson:true},
+  {kind:'duet',name:'듀엣레슨 20회 (부원장)',price:660000,duration:'100일',sessions:20,perPerson:true}
 ];
 export const sourceDecember='https://archivepilates.notion.site/3ebd49eae4bf8198ba47c4cb222d7c69';
 export const promotionDec=[
-  {kind:'group',name:'처음 시작 그룹레슨 10회',price:198000,duration:'6주',
+  {kind:'group',name:'처음 시작 그룹레슨 10회',price:198000,duration:'6주',sessions:10,newOrReturningOnly:true,
     conditions:'첫 유료 등록 또는 마지막 수업 후 90일 이상이고 유효한 수강권이 없는 복귀 회원. 1인 1회, 선착순 10명.'},
-  {kind:'group',name:'겨울 루틴 그룹레슨 30회',price:570000,duration:'4개월',
+  {kind:'group',name:'겨울 루틴 그룹레슨 30회',price:570000,duration:'4개월',sessions:30,
     conditions:'신규·기존 회원 모두 등록 가능. 기존 회원은 기존 수강권 소진 또는 만료 후 시작, 등록 시 시작일 확정(최종 2027년 1월 31일).'}
 ];
 export const publicMonths=[

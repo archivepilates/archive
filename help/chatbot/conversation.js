@@ -2,7 +2,7 @@ import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { pricingWindow, sourcePrice } from './content.js';
 import { fixedBookingDefinition, fixedBookingKeepIntent, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
-import { publicPassConsultation, publicPassExplanation } from './pass-consultation.js';
+import { explicitPricingScope, promotionAudience, publicPassConsultation, publicPassExplanation, publicPromotionReply } from './pass-consultation.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
 const timing={오전:'오전',아침:'오전',오후:'오후',저녁:'저녁',퇴근:'저녁'};
@@ -29,10 +29,10 @@ const directionsRequest=/어디로\s*(?:가|오)면|오시는\s*길|(?:센터|�
 const twoWeeks=/^(?:(?:그럼|그러면)\s*)?(?:2|두)\s*주\s*(?:정도)?\s*(?:도)?\s*(?:되나요|돼요|될까요|가능해요|가능할까요)\s*[?.!]*$/u;
 const greeting=/^(?:(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가워요|하이|hi|hello)[!\s]*){1,3}[!?~.\s\p{Extended_Pictographic}]*$/iu;
 const dayBand=/^(?:그럼\s*)?(평일|주말)(?:[에는은만]|\s)*(?:(오전|아침|오후|저녁|퇴근\s*후)\s*)?(?:이요|요|이에요|에요)?[.!?~\s]*$/u;
-const askCheap=/가장\s*(?:저렴|싼)|제일\s*(?:저렴|싼)|최저가|저렴한\s*(?:거|것|걸|수강권)/u;
+const askCheap=/가장\s*(?:저렴|싼|낮)|제일\s*(?:저렴|싼|낮)|최저가|저렴한\s*(?:거|것|걸|수강권)/u;
 const askValue=/합리적|가성비|어느\s*쪽.*낫|뭐가\s*(?:낫|좋)/u;
 const asksUnit=/회\s*당|한\s*번\s*당|한\s*회\s*당/u;
-const otherPricing=/개인|프라이빗|듀엣|프로모션|특가|블랙프라이데이/u;
+const otherPricing=/개인|프라이빗|듀엣/u;
 const weightGoal=/^(?:목표는\s*)?(?:다이어트|체중\s*관리|감량)(?:이요|요|예요|하려고요|가\s*목표예요)?[.!?~\s]*$/u;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
 const parking=/주차(?:장)?|출차|차량\s*등록/u;
@@ -103,7 +103,9 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const rates=month?.source, rateLabel=month?month.label+' 수강료 원문':undefined;
   const rateRows=month?.regular??[];
   // A product name is not a request to switch the applicable price month.
-  const priceUnavailable=!valid||previous.topic==='pricing'&&previous.priceUnavailable&&!explicitCurrent;
+  const previousPrice=previous.topic==='pricing'?previous:{};
+  const priceUnavailable=!valid||!explicitCurrent&&(previousPrice.priceUnavailable||
+    Boolean(previousPrice.pricingMonth&&previousPrice.pricingMonth!==month?.start));
   const asksRefund=refund.test(q)&&!/홀딩이나\s*환불/u.test(q);
   const shelf=hold.test(q)||previous.context==='hold'&&/^(?:기간권|횟수권|잘 모르겠어요)[이예요인데요.\s?]*$/u.test(q);
   const existing=options=>respond(q,{rules,now,mode:'member',...options});
@@ -204,28 +206,43 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     return close({text:'아카이브필라테스 명지점 위치는 공식 홈페이지에서 확인해 주세요.',
       source:'https://archivepilates.com/',sourceLabel:'명지점 공식 홈페이지',topic:'directions',localPolicy:true});
   }
-  const pass=publicPassConsultation(q,previous,now);
-  const cheap=askCheap.test(q), value=askValue.test(q), explicitPrice=/수강료|수강권|회원권|가격|비용/u.test(q);
-  const comparison=(cheap||value)&&(previous.topic==='pricing'||explicitPrice);
+  const requestedScope=explicitPricingScope(q);
+  const scope=requestedScope??previousPrice.pricingScope;
+  const cheap=askCheap.test(q), value=askValue.test(q), unit=asksUnit.test(q);
+  const explicitPrice=/수강료|수강권|회원권|가격|비용|결제\s*금액/u.test(q);
+  const comparison=(cheap||value||unit)&&(previous.topic==='pricing'||explicitPrice||requestedScope);
   const rateFollow=previous.topic==='pricing'&&(suppliedFrequency||/^(?:주\s*[1-7]\s*(?:회|번)|[1-7]\s*(?:회|번))[\s.요만]*$/u.test(q));
-  if(priceUnavailable&&(pass||comparison||rateAsk.test(q)||rateFollow||
+  const audience=scope==='promotion'?promotionAudience(q):'';
+  const promoTurn=scope==='promotion'&&Boolean(requestedScope||rateAsk.test(q)||comparison||audience);
+  const pass=promoTurn?null:publicPassConsultation(q,previous,now);
+  const priceReply=(result,pricingState={})=>{
+    const reply=close(result);
+    return {...reply,state:{...reply.state,pricingMonth:month.start,...pricingState}};
+  };
+  if(priceUnavailable&&(pass||comparison||rateAsk.test(q)||requestedScope||rateFollow||promoTurn||
     previous.topic==='pricing'&&passType.test(q))){
     const reply=close({text:comparison
       ?'현재 적용되는 수강료를 확인하지 못했어요. 확인되지 않은 달의 가격을 기준으로 추천하지는 않아요.'
       :'요청하신 달에 적용되는 수강료는 확인되지 않아요. 적용 월과 상품을 직원에게 확인해 주세요.',
-      topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true});
-    return {...reply,state:{...reply.state,priceUnavailable:true}};
+      topic:'pricing',inquiry:'staff',direct:true,localProduct:true,officialOnly:true});
+    return {...reply,state:{...reply.state,priceUnavailable:true,...(scope?{pricingScope:scope}:{})}};
   }
-  if(pass)return {...pass.result,...(month?.label==='12월'?{localProduct:true,officialOnly:true}:{}),state:{...state,topic:'pricing',passConsultation:pass.context}};
-  const otherScope=otherPricing.test(q)||!/그룹/u.test(q)&&previous.topic==='pricing'&&previous.pricingScope==='other';
+  if(promoTurn){
+    const previousAudience=previousPrice.pricingScope==='promotion'?previousPrice.promotionAudience:'';
+    const currentAudience=audience||previousAudience||'';
+    const metric=unit?'unit':cheap?'total':audience?previousPrice.promotionMetric||'':'';
+    return priceReply(publicPromotionReply(q,month,{metric,audience:currentAudience}),
+      {pricingScope:'promotion',promotionAudience:currentAudience,promotionMetric:metric});
+  }
+  if(pass)return priceReply({...pass.result,...(month?.label==='12월'?{localProduct:true,officialOnly:true}:{})},
+    {pricingScope:'regular',passConsultation:pass.context});
+  const otherScope=otherPricing.test(q)||!/그룹/u.test(q)&&scope==='other';
   if(comparison){
     if(otherScope){
-      const reply=close({text:'개인·듀엣 등 정규 그룹권과 다른 상품은 같은 기준으로 가격을 비교할 수 없어요. 요청하신 상품의 공개 조건은 원문에서, 실제 판매 여부는 직원에게 확인해 주세요.',
-        source:rates,sourceLabel:rateLabel,topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true});
-      return {...reply,state:{...reply.state,pricingScope:'other'}};
+      return priceReply({text:'개인·듀엣 등 정규 그룹권과 다른 상품은 같은 기준으로 가격을 비교할 수 없어요. 요청하신 상품의 공개 조건은 원문에서, 실제 판매 여부는 직원에게 확인해 주세요.',
+        source:rates,sourceLabel:rateLabel,topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true},{pricingScope:'other'});
     }
     const cheapest=rateRows.reduce((a,b)=>a.price<=b.price?a:b);
-    const unit=asksUnit.test(q);
     const rows=rateRows.map(r=>({...r,unit:r.price/(Number(r.name.match(/횟수권\s+(\d+)회/u)?.[1])||r.frequency*Number(r.duration.match(/^(\d+)주$/u)?.[1]))}));
     const cheapestUnit=rows.reduce((a,b)=>a.unit<=b.unit?a:b);
     const headline=unit?month.label+' 정규 그룹권을 안내 횟수만큼 모두 이용했을 때, 회당 금액이 가장 낮은 건 '+priceLine(cheapestUnit)+'으로 회당 '+amount(cheapestUnit.unit)+'이에요.':
@@ -234,22 +251,21 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     const notes=plan.frequency>=4
       ?'말씀하신 주 '+plan.frequency+'회라면 4주에 약 '+plan.frequency*4+'회예요. 8회권은 시작 비용은 낮지만 그 속도라면 약 '+(8/plan.frequency).toLocaleString('ko-KR',{maximumFractionDigits:1})+'주 분량이에요. '+month.label+' 공개표에는 주 4회 이상 기간권이 없어, 꾸준히 다닐 계획이라면 20회권도 함께 비교할 만해요.'
       :'총액이 가장 낮은 것과 한 번당 비용이 가장 낮은 건 달라요. 주 몇 회 정도 다니실지 알려주시면 실제로 쓸 횟수 기준으로 비교해드릴게요.';
-    return close({text:[headline,notes,...(!cheap?[priceLine(cheapest),priceLine(rateRows.find(r=>r.name.includes('20회')))]:[])].join('\n\n'),
-      source:rates,sourceLabel:rateLabel,topic:'pricing',localProduct:true,officialOnly:true});
+    return priceReply({text:[headline,notes,...(!cheap&&!unit?[priceLine(cheapest),priceLine(rateRows.find(r=>r.name.includes('20회')))]:[])].join('\n\n'),
+      source:rates,sourceLabel:rateLabel,topic:'pricing',localProduct:true,officialOnly:true},{pricingScope:'regular'});
   }
-  if(rateAsk.test(q)||rateFollow){
-    if(otherPricing.test(q)){
-      const reply=close({text:month.label+' 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:rateLabel,topic:'pricing'});
-      return {...reply,state:{...reply.state,pricingScope:'other'}};
+  if(rateAsk.test(q)||rateFollow||requestedScope==='regular'){
+    if(otherScope){
+      return priceReply({text:month.label+' 개인·듀엣 수강료와 프로모션 조건은 아래 원문에서 확인할 수 있어요. 실제 판매 여부나 선착순 혜택이 남았는지는 직원에게 확인해 주세요.',source:rates,sourceLabel:rateLabel,topic:'pricing'},{pricingScope:'other'});
     }
     if(weekly.test(q)||/^[1-7]\s*(?:회|번)/u.test(q)||suppliedFrequency){
       const compared=suppliedFrequency?respond('수강료 주 '+plan.frequency+'회',{rules,now,mode:'member'}):existing();
-      return close({...rateResponse(compared),topic:'pricing'});
+      return priceReply({...rateResponse(compared),topic:'pricing'},{pricingScope:'regular'});
     }
-    return close({text:[month.label+' 명지점 정규 그룹 수강료예요. 부가세가 포함되며 기간은 첫 수업일부터 계산해요.',
+    return priceReply({text:[month.label+' 명지점 정규 그룹 수강료예요. 부가세가 포함되며 기간은 첫 수업일부터 계산해요.',
       ...rateRows.map(priceLine),plan.frequency?'말씀하신 주 '+plan.frequency+'회 기준으로 비교해드릴게요.':'주 몇 회 방문할 수 있는지 알려주시면 비교해 드릴게요.'].join('\n'),
       source:rates,sourceLabel:rateLabel,choices:plan.frequency?['가장 저렴한 거','뭐가 가장 합리적이야']:['주 1회','주 2회','주 3회'],topic:'pricing',
-      ...(bareRates.test(q)?{localProduct:true,officialOnly:true}:{}),...(plan.frequency?{}:{guidanceStep:'frequency'})});
+      ...(bareRates.test(q)||requestedScope==='regular'?{localProduct:true,officialOnly:true}:{}),...(plan.frequency?{}:{guidanceStep:'frequency'})},{pricingScope:'regular'});
   }
   if(weightGoal.test(q)){
     const p=planText(plan,q);

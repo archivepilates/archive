@@ -3,6 +3,10 @@ import {publishedTimetable} from './timetable.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
 const promo=/프로모션|블랙\s*프라이데이|특가|겨울\s*루틴|처음\s*시작.{0,12}10\s*회/u;
+const regular=/정규|정가|일반\s*(?:권|수강권|가격|그룹)/u;
+const excludePromo=/프로모션(?:은|는|을|를)?\s*(?:말고|빼고|제외)/u;
+const excludeRegular=/(?:정규(?:\s*(?:그룹|가격|수강권|권))?|정가)(?:는|은|을|를)?\s*(?:말고|빼고|제외)/u;
+const audienceExpression=/(?:신규|기존|복귀|재등록|첫\s*유료\s*등록|현재\s*다니)(?:\s*회원|\s*등록|\s*이면|\s*라면|\s*기준|\s*고)/u;
 const recommend=/(?:추천|비교)\s*(?:상품|수강권|회원권)|(?:상품|수강권|회원권)\s*(?:을|를|이|은|는)?\s*(?:추천|비교)|어떤\s*(?:상품|수강권|회원권)|뭘\s*(?:끊|등록)/u;
 const anyDay=/요일\s*(?:은|이|에는)?\s*(?:상관\s*없|무관|관계\s*없)|아무\s*요일|요일\s*무관/u;
 const number='([1-7]|한|두|세|네|다섯|여섯|일곱)';
@@ -46,6 +50,59 @@ export function publicPassExplanation(q,previous,plan){
   return {text:options.join('\n\n'),topic:'pricing',officialOnly:true,localProduct:true};
 }
 
+export function explicitPricingScope(q){
+  if(excludePromo.test(q))return 'regular';
+  if(excludeRegular.test(q))return 'promotion';
+  if(regular.test(q))return 'regular';
+  return promo.test(q)?'promotion':null;
+}
+
+export function promotionAudience(q){
+  if(!audienceExpression.test(q)&&!/^(?:그럼\s*)?(?:신규|기존|복귀)\s*(?:는|은|요|면)?[.?!\s]*$/u.test(q))return '';
+  if(/복귀/u.test(q))return 'returning';
+  if(/기존|재등록|현재\s*다니/u.test(q))return 'existing';
+  return 'new';
+}
+
+export function publicPromotionReply(q,month,{metric='',audience=''}={}){
+  const group=/그룹/u.test(q), duet=/듀엣|두\s*명|둘이/u.test(q), personalOnly=/개인|프라이빗/u.test(q)&&!group&&!duet;
+  const selectsTen=/처음\s*시작|10\s*회/u.test(q), selectsThirty=/겨울\s*루틴|30\s*회/u.test(q);
+  const rows=month.promotions.filter(pass=>!personalOnly&&(group===duet||pass.kind===(group?'group':'duet'))
+    &&(month.label!=='12월'||selectsTen===selectsThirty||pass.sessions===(selectsTen?10:30))
+    &&(audience!=='existing'||!pass.newOrReturningOnly));
+  const result={topic:'pricing',direct:true,localProduct:true,officialOnly:true,
+    source:month.source,sourceLabel:month.label+' 수강료 원문',inquiry:'staff'};
+  if(!rows.length){
+    const text=month.label==='12월'
+      ?audience==='existing'&&selectsTen&&!selectsThirty&&!personalOnly&&!duet
+        ?'처음 시작 10회는 이용 중인 기존 회원이 아니라 첫 유료 등록 또는 안내된 복귀 조건을 충족하는 회원 대상이에요.'
+        :'12월 공개 프로모션은 그룹레슨 두 종류예요. 개인·듀엣 정규 수강료는 아래 원문을 확인해 주세요.'
+      :'11월 공개 프로모션 표에는 그룹과 듀엣만 있어요. 개인레슨은 정규 수강료 원문에서 확인해 주세요.';
+    return {...result,text};
+  }
+  if(metric){
+    if(rows.some(p=>p.perPerson)&&rows.some(p=>!p.perPerson)){
+      return {...result,text:'그룹권 총액과 듀엣권 1인 금액은 기준이 달라요. 그룹과 듀엣 중 어느 쪽을 비교할까요?'};
+    }
+    const unit=metric==='unit';
+    if(unit&&rows.some(p=>!Number.isSafeInteger(p.sessions)||p.sessions<=0)){
+      return {...result,text:'공개자료에서 비교에 필요한 전체 횟수를 확인하지 못했어요. 회당 금액은 직원에게 확인해 주세요.'};
+    }
+    const score=p=>unit?p.price/p.sessions:p.price;
+    const winner=rows.reduce((a,b)=>score(a)<=score(b)?a:b);
+    const lead=month.label+' 프로모션'+(audience==='existing'?' 중 이용 중인 기존 회원 기준으로':' 중')+
+      (unit?' 전 회차를 모두 이용하면 회당 금액이 가장 낮은 상품은 ':' 결제 총액이 가장 낮은 상품은 ')+
+      winner.name+'이에요.';
+    return {...result,text:[lead,
+      (unit?'회당 '+amount(score(winner))+' · ':'')+(winner.perPerson?'1인 ':'')+'결제 '+amount(winner.price)+' · '+winner.duration,
+      winner.conditions,month.promotionNotice].filter(Boolean).join('\n')};
+  }
+  const title=month.label==='12월'?'12월 겨울 루틴 그룹레슨 프로모션이에요.':'11월 블랙프라이데이 공개 수강료예요.';
+  const notice=month.label==='12월'?month.promotionNotice:
+    '부가세 포함, 첫 수업일부터 유효기간 적용이에요. 선착순 20명 조건이지만 잔여 혜택과 현재 판매 여부는 직원 확인이 필요해요.';
+  return {...result,text:[title,...rows.map(pass=>[passLine(pass),pass.conditions].filter(Boolean).join('\n')),notice].join('\n')};
+}
+
 function readFrequency(q){
   if(/^(?:주\s*)?두세\s*(?:회|번)(?:이요|요|정도)?[.?!\s]*$/u.test(q))return [2,3];
   const match=q.match(frequencyPattern);
@@ -78,10 +135,8 @@ export function publicPassConsultation(q,previous,now){
   const active=previous.passConsultation;
   const after=readAfter(q), range=readFrequency(q), flexibleDays=anyDay.test(q);
   const day=q.match(/([월화수목금토일])\s*요일/u)?.[1];
-  const wantsPromo=promo.test(q);
-  const asksPromoPrices=wantsPromo&&!recommend.test(q)&&!range;
   const wantsPass=recommend.test(q)||Boolean(active&&(after!==null||range||flexibleDays||day||/^[?？\s]+$/u.test(q)));
-  if(!asksPromoPrices&&!wantsPass)return null;
+  if(!wantsPass)return null;
   const context={...active,...(after!==null?{after}:{}),...(range?{range}:{}),
     ...(flexibleDays?{anyDay:true,day:null}:day?{day,anyDay:false}:{})};
   const result={topic:'pricing',direct:true};
@@ -90,20 +145,6 @@ export function publicPassConsultation(q,previous,now){
     return {context:null,result:{...result,text:'요청하신 달에 적용되는 수강료는 확인되지 않아요. 현재 상품과 가격은 직원에게 확인해 주세요.',inquiry:'staff'}};
   }
   const sourceLink={source:month.source,sourceLabel:month.label+' 수강료 원문'};
-  if(asksPromoPrices){
-    const group=/그룹/u.test(q), duet=/듀엣|두\s*명|둘이/u.test(q), personalOnly=/개인|프라이빗/u.test(q)&&!group&&!duet;
-    const selectsTen=/10\s*회/u.test(q), selectsThirty=/30\s*회/u.test(q);
-    const rows=month.promotions.filter(pass=>(group===duet||pass.kind===(group?'group':'duet'))
-      &&(month.label!=='12월'||selectsTen===selectsThirty||pass.name.includes(selectsTen?'10회':'30회')));
-    const text=month.label==='12월'?(!rows.length||personalOnly
-      ?'12월 공개 프로모션은 그룹레슨 두 종류예요. 개인·듀엣 정규 수강료는 아래 원문을 확인해 주세요.'
-      :['12월 겨울 루틴 그룹레슨 프로모션이에요.',...rows.map(pass=>passLine(pass)+'\n'+pass.conditions),
-        month.promotionNotice].join('\n'))
-      :personalOnly?'11월 공개 프로모션 표에는 그룹과 듀엣만 있어요. 개인레슨은 정규 수강료 원문에서 확인해 주세요.'
-      :['11월 블랙프라이데이 공개 수강료예요.',...rows.map(passLine),
-        '부가세 포함, 첫 수업일부터 유효기간 적용이에요. 선착순 20명 조건이지만 잔여 혜택과 현재 판매 여부는 직원 확인이 필요해요.'].join('\n');
-    return {context:active??null,result:{...result,...sourceLink,text,inquiry:'staff'}};
-  }
   if(/개인|프라이빗|듀엣/u.test(q)&&!/그룹/u.test(q)){
     return {context:null,result:{...result,...sourceLink,inquiry:'staff',
       text:'이용하실 개인·듀엣 수업은 담당 강사와 가능한 시간이 중요해요. 최신 수강료 원문에서 가격을 확인하고, 원하시는 시간의 담당 강사와 가능 여부는 직원에게 문의해 주세요.'}};
