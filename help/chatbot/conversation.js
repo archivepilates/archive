@@ -236,9 +236,9 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const pass=promoTurn||quoteTurn?null:publicPassConsultation(q,previous,now);
   const priceReply=(result,pricingState={})=>{
     const reply=close(result);
-    return {...reply,state:{...reply.state,pricingMonth:month.start,...pricingState}};
+    return {...reply,state:{...reply.state,pricingMonth:month?.start,...pricingState}};
   };
-  if(priceUnavailable&&(pass||comparison||quoteTurn||rateAsk.test(q)||requestedScope||rateFollow||promoTurn||
+  if(priceUnavailable&&(pass||comparison||quoteTurn||excludedPass||rateAsk.test(q)||requestedScope||rateFollow||promoTurn||
     previous.topic==='pricing'&&passType.test(q))){
     const reply=close({text:comparison
       ?'현재 적용되는 수강료를 확인하지 못했어요. 확인되지 않은 달의 가격을 기준으로 추천하지는 않아요.'
