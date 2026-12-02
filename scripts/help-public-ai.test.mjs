@@ -328,3 +328,30 @@ test('named comparison, exclusion and changes to the class type do not reuse the
   assert.match(duet.text,/어느 수강권/);
   assert.doesNotMatch(duet.text,/200,000원|25,000원/);
 });
+
+test('short pass exclusions respect the KST price window even without a comparison',()=>{
+  const dec={now:new Date('2026-12-31T23:59:59+09:00')};
+  const jan={now:new Date('2027-01-01T00:00:00+09:00')};
+  const current=preparePublicReply('8회권 빼고',{},dec).result;
+  assert.match(current.text,/어느 수강권/);
+  assert.equal(current.state.pricingMonth,'2026-12-01');
+  for(const [question,state,opts] of [
+    ['8회권 빼고',{},jan],
+    ['8회권 빼고',current.state,{now:new Date('2027-01-02T12:00:00+09:00')}],
+    ['8회권 빼고 가장 저렴한 건?',current.state,jan],
+    ['정규 20회권 회당 가격은?',current.state,jan],
+    ['지난달 8회권 빼고',{},dec]
+  ]){
+    const {result,signals}=preparePublicReply(question,state,opts);
+    assert.match(result.text,/수강료.{0,5}확인.{0,3}(?:못했어요|않아요)/u,question);
+    assert.doesNotMatch(result.text,/\d[\d,]+원/u,question);
+    assert.equal(result.state.priceUnavailable,true,question);
+    assert.equal(result.source,undefined,question);
+    assert.equal(signals,null,question);
+  }
+  const excluded=preparePublicReply('정규 8회권 빼고 결제 금액이 가장 저렴한 건?',current.state,dec).result;
+  assert.match(excluded.text,/그룹 기간권 주 2회 · 398,000원/);
+  assert.doesNotMatch(excluded.text,/200,000원/);
+  const quote=preparePublicReply('정규 8회권 회당 가격은?',excluded.state,dec).result;
+  assert.match(quote.text,/회당 25,000원/);
+});

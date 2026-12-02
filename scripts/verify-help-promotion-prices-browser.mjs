@@ -47,11 +47,16 @@ for(const {name,type,...options} of cases){
     const turns=page.locator('article.turn.assistant');
     await gpt.waitFor();
     const ask=async (q,expected,button=gpt)=>{
-      const n=await turns.count();
-      await chat.fill(q);await button.click();
-      const reply=turns.nth(n);
-      await reply.getByText(expected).waitFor({timeout:8000});
-      return reply.innerText();
+      const reply=turns.last();
+      const prior=await reply.elementHandle();
+      try{
+        await chat.fill(q);await button.click();
+        // The chat caps history, so the count may not grow on a new turn.
+        await page.waitForFunction(old=>[...document.querySelectorAll('article.turn.assistant')].at(-1)!==old,
+          prior,{timeout:8000});
+        await reply.getByText(expected).waitFor({timeout:8000});
+        return await reply.innerText();
+      }finally{await prior.dispose();}
     };
     await ask('12월 프로모션 있나요?',/12월 겨울 루틴 그룹레슨 프로모션/);
     assert.doesNotMatch(await ask('그럼 가장 저렴한 건?',/결제 총액이 가장 낮은 상품은 처음 시작[\s\S]*198,000원/),/그룹 횟수권 8회/u);
@@ -70,11 +75,16 @@ for(const {name,type,...options} of cases){
     await ask('그럼 회당은요?',/겨울 루틴[\s\S]*회당 19,000원/);
     await ask('프로모션 중 결제 금액이 가장 저렴한 건?',/결제 총액이 가장 낮은 상품은 처음 시작[\s\S]*198,000원/);
     await ask('기존 회원이면?',/기존 회원 기준[\s\S]*겨울 루틴[\s\S]*570,000원/);
+    await page.clock.setFixedTime(new Date('2026-12-31T23:59:59+09:00'));
+    await ask('8회권 빼고',/어느 수강권/);
+    assert.doesNotMatch(await ask('정규 8회권 빼고 가장 저렴한 건?',/그룹 기간권 주 2회 · 398,000원/),/200,000원/u);
     await page.clock.setFixedTime(new Date('2027-01-01T00:00:00+09:00'));
     assert.doesNotMatch(await ask('그럼 회당은?',/현재 적용되는 수강료를 확인하지 못했어요/),/19,000|198,000|570,000/u);
+    assert.doesNotMatch(await ask('8회권 빼고',/수강료는 확인되지 않아요/),/\d[\d,]+원/u);
+    assert.doesNotMatch(await ask('8회권은 회당 얼마예요?',/수강료는 확인되지 않아요/),/\d[\d,]+원/u);
     assert.equal(await page.locator('#help-qa-consent').isChecked(),false);
     assert.deepEqual(writes,[]);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({surface:live?'live':'local',name,turns:18,postRequests:writes.length,errors:errors.length}));
+    console.log(JSON.stringify({surface:live?'live':'local',name,turns:22,postRequests:writes.length,errors:errors.length}));
   }finally{await browser.close();}
 }
