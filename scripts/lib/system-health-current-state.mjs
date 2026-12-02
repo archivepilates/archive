@@ -2,6 +2,16 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { inactivePrivateBookingReason, isPrivateBooking } from "./private-session-order-policy.mjs";
 
+const STUDIO_MATE_SYNC_SOURCE = "studiomate_excel_emergency_mode";
+const HELP_ROSTER_STEP = "helpMemberRoster";
+const RECEIPT_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const HELP_ROSTER_FAILURE_CODES = new Set([
+  "roster_catalog_unverified", "roster_generation_unverified", "writer_config_invalid",
+  "writer_config_missing", "writer_readback_invalid", "scheduled_apply_required", "snapshot_not_verified",
+  "native_roster_unverified", "LIVE_BUSY", "LIVE_CHANGED", "LIVE_IDENTITY_MISMATCH", "LIVE_TIMEOUT",
+  "LIVE_LOGIN_REQUIRED", "LIVE_CLEANUP_REQUIRED", "LIVE_UNAVAILABLE", "LIVE_INCOMPLETE",
+]);
+
 function syncStepSucceeded(step) {
   if (!step || step.exitCode !== 0 || step.requiredFailed || step.stdoutOk === false || step.stdout?.ok === false) return false;
   if (step.name === "syncArchiveDashboardDbFromExcels") return step.stdout?.firebaseSync?.ok === true && step.stdout?.firebaseSync?.firestorePatch?.ok === true;
@@ -9,14 +19,19 @@ function syncStepSucceeded(step) {
   return true;
 }
 
-export function successfulSyncReport(report) {
+function isMonitoredSidecar(step, monitorHelpRoster) {
+  return step?.name?.startsWith("membershipContract") || step?.name === "staffEmployment" ||
+    (monitorHelpRoster && step?.name === HELP_ROSTER_STEP);
+}
+
+export function successfulSyncReport(report, { monitorHelpRoster = false } = {}) {
   if (!(
     report?.mode === "apply" && report.ok === true &&
     report.download !== false && report.dbSyncSucceeded !== false &&
     !report.skippedImports && !report.skippedDbSync &&
     Number.isFinite(Date.parse(report.finishedAt)) &&
     Array.isArray(report.steps) && report.steps.length &&
-    ["studiomate_excel_emergency_mode", "archive_dashboard_sales_daily"].includes(report.source)
+    [STUDIO_MATE_SYNC_SOURCE, "archive_dashboard_sales_daily"].includes(report.source)
   )) return false;
   if (report.source === "archive_dashboard_sales_daily") {
     return syncStepSucceeded(report.steps.find((step) => step.name === "downloadSalesExcels")) &&
@@ -24,37 +39,78 @@ export function successfulSyncReport(report) {
   }
   return ["download", "memberProfiles", "memberPhoneDedupe", "reservations", "deletedClassLogs"]
     .every((name) => report.steps.some((step) => step.name === name && syncStepSucceeded(step))) &&
-    report.steps.filter((step) => !step.name?.startsWith("membershipContract") && step.name !== "staffEmployment").every(syncStepSucceeded);
+    report.steps.filter((step) => !isMonitoredSidecar(step, monitorHelpRoster)).every(syncStepSucceeded);
 }
 
-export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinutes } = {}) {
+function helpRosterAttempt(report, nowMs) {
+  if (report?.source !== STUDIO_MATE_SYNC_SOURCE || report.mode !== "apply" || report.download !== true ||
+      report.notificationRefresh || !Array.isArray(report.steps)) return { state: "not_run" };
+  const steps = report.steps.filter((step) => step?.name === HELP_ROSTER_STEP);
+  if (!steps.length) return { state: "not_run" };
+  if (steps.length !== 1) return { state: "unverified", reason: "publish_receipt_unverified" };
+  const [step] = steps;
+  const receipt = step.stdout;
+  if (!syncStepSucceeded(step)) {
+    const code = receipt?.reason;
+    return { state: "failed", reason: HELP_ROSTER_FAILURE_CODES.has(code) ? code : "publish_step_failed" };
+  }
+  if (step.skipped || receipt?.skipped || receipt?.status === "skipped") return { state: "skipped" };
+
+  const timestamp = (value) => typeof value === "string" && RECEIPT_TIMESTAMP.test(value) ? Date.parse(value) : NaN;
+  const finishedAt = timestamp(report.finishedAt);
+  const observedAt = timestamp(receipt?.observedAt);
+  if (receipt?.ok !== true || receipt.status !== "general_published" ||
+      !Number.isFinite(finishedAt) || finishedAt > nowMs || !Number.isFinite(observedAt) || observedAt > finishedAt) {
+    return { state: "unverified", reason: "publish_receipt_unverified" };
+  }
+  // The receipt's observedAt dates the source snapshot; the parent completion bounds when readback was verified.
+  return { state: "verified", verifiedBy: new Date(finishedAt).toISOString(), sourceObservedAt: new Date(observedAt).toISOString() };
+}
+
+export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinutes, monitorHelpRoster = false } = {}) {
   const runs = entries.filter(({ file }) => /-run-apply\.json$/.test(file))
     .sort((a, b) => b.file.localeCompare(a.file));
   const latest = runs[0] || null;
-  const lastSuccess = runs.find(({ report }) => successfulSyncReport(report)) || null;
+  const lastSuccessIndex = runs.findIndex(({ report }) => successfulSyncReport(report, { monitorHelpRoster }));
+  const lastSuccess = runs[lastSuccessIndex] || null;
   const successReport = lastSuccess?.report;
   const download = successReport?.steps?.find((step) => ["download", "downloadSalesExcels"].includes(step.name));
   const lastSuccessAt = successReport?.finishedAt || "";
   const sourceObservedAt = download?.stdout?.startedAt || lastSuccessAt;
   const sourceTime = Date.parse(sourceObservedAt);
   const successAgeMinutes = Number.isFinite(sourceTime) ? Math.max(0, (nowMs - sourceTime) / 60000) : null;
-  const failedStep = latest && !successfulSyncReport(latest.report) ? latest.report?.steps?.find((step) => !syncStepSucceeded(step)) : null;
+  const latestSteps = Array.isArray(latest?.report?.steps) ? latest.report.steps : [];
+  const monitorLatestHelp = monitorHelpRoster && latest?.report?.source === STUDIO_MATE_SYNC_SOURCE;
+  const failedStep = latest && lastSuccessIndex !== 0 ? latestSteps.find((step) =>
+    !syncStepSucceeded(step) && !(monitorLatestHelp && isMonitoredSidecar(step, true))) : null;
   const patch = failedStep?.stdout?.firebaseSync?.firestorePatch || failedStep?.stdout?.firestorePatch;
   const error = String(failedStep?.stdout?.error || failedStep?.stderr || latest?.report?.error ||
     (failedStep ? `${failedStep.name} 정상 완료 증거 없음${patch?.status ? ` · Firestore HTTP ${patch.status}` : ""}` : ""))
     .split("\n")[0].slice(0, 600);
-  const lastSuccessIndex = runs.findIndex(({ report }) => successfulSyncReport(report));
+  let helpRoster;
+  if (monitorHelpRoster) {
+    const latestAttempt = helpRosterAttempt(latest?.report, nowMs);
+    const lastPublish = latestAttempt.state === "verified" ? latestAttempt : runs.slice(1)
+      .map(({ report }) => helpRosterAttempt(report, nowMs)).find(({ state }) => state === "verified");
+    helpRoster = {
+      state: latestAttempt.state,
+      reason: latestAttempt.reason || "",
+      lastVerifiedPublishAt: lastPublish?.verifiedBy || "",
+      lastPublishedSourceObservedAt: lastPublish?.sourceObservedAt || "",
+    };
+  }
   return {
     latestPath: latest?.file || "",
     latestAttemptAt: latest?.report?.finishedAt || "",
-    latestAttemptSucceeded: Boolean(latest && successfulSyncReport(latest.report)),
-    contractIssues: (latest?.report?.steps || [])
+    latestAttemptSucceeded: lastSuccessIndex === 0,
+    contractIssues: latestSteps
       .filter((step) => step.name?.startsWith("membershipContract") && !syncStepSucceeded(step))
       .map((step) => ({ name: step.name, reason: String(step.stderr || step.stdout?.reason || "contract_stage_incomplete").slice(0, 180) })),
-    staffEmploymentIssues: (latest?.report?.steps || [])
+    staffEmploymentIssues: latestSteps
       .filter((step) => step.name === "staffEmployment" && !syncStepSucceeded(step))
       .map((step) => ({ name: step.name, reason: String(step.stderr || step.stdout?.error || "staff_scan_incomplete").slice(0, 180) })),
-    staffEmploymentChecked: (latest?.report?.steps || []).some((step) => step.name === "staffEmployment" && syncStepSucceeded(step)),
+    staffEmploymentChecked: latestSteps.some((step) => step.name === "staffEmployment" && syncStepSucceeded(step)),
+    ...(helpRoster ? { helpRoster } : {}),
     lastSuccessPath: lastSuccess?.file || "",
     lastSuccessAt,
     sourceObservedAt,
@@ -70,7 +126,8 @@ export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinute
 }
 
 export function loadSyncRunEvidence(dir, options = {}) {
-  // Parent apply reports prove the complete pipeline; partial imports and dry runs do not.
+  // Keep reading until both the primary sync and, when monitored, a verified Help publish are evidenced.
+  const { monitorHelpRoster = false, nowMs = Date.now() } = options;
   let names;
   try {
     names = readdirSync(dir).filter((name) => /-run-apply\.json$/.test(name)).sort().reverse();
@@ -79,6 +136,8 @@ export function loadSyncRunEvidence(dir, options = {}) {
     return summarizeSyncReports([], options);
   }
   const entries = [];
+  let foundSuccess = false;
+  let foundPublish = !monitorHelpRoster;
   for (const name of names.slice(0, 240)) {
     const file = path.join(dir, name);
     let report;
@@ -88,7 +147,9 @@ export function loadSyncRunEvidence(dir, options = {}) {
       report = { error: "실행 결과 JSON을 읽을 수 없습니다." };
     }
     entries.push({ file, report });
-    if (successfulSyncReport(report)) break;
+    foundSuccess ||= successfulSyncReport(report, { monitorHelpRoster });
+    foundPublish ||= helpRosterAttempt(report, nowMs).state === "verified";
+    if (foundSuccess && foundPublish) break;
   }
   return summarizeSyncReports(entries, options);
 }

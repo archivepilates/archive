@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {auditNativeHelpRegistration,makeHelpRosterGeneration} from './help-roster-projection.mjs';
+import {auditNativeHelpRegistration,helpRosterPublicationBlockers,makeHelpRosterGeneration} from './help-roster-projection.mjs';
 import {scopeHelpRosterBinding} from './help-roster-binding.mjs';
 
 const now=Date.parse('2026-11-26T05:00:00+09:00'),at=new Date(now-1000).toISOString();
@@ -24,6 +24,8 @@ test('complete inventory projects only safe class cards and does not retain iden
   assert.equal(batch.members.length,1);
   assert.deepEqual(batch.summary.held,{contactMissing:1,contactAmbiguous:2,invalidCard:2,withoutCards:0,registrationUnverified:0});
   assert.equal(batch.summary.unreviewedProducts,1);
+  assert.deepEqual(batch.unreviewedProductEvidence,[{productId:'105',reasons:['catalog_missing']}]);
+  assert.deepEqual(helpRosterPublicationBlockers(batch),['unreviewed_products']);
   assert.equal(batch.members[0].cards[0].remaining,4);
   assert.equal(batch.members[0].cards[0].bookable,2);
   assert.deepEqual(Object.keys(batch.members[0]).sort(),['cards','memberKey','phoneKey']);
@@ -65,6 +67,28 @@ test('product title drift is reported and the separate contact observation is re
   assert.equal(batch.members.length,0);
   assert.equal(batch.summary.unreviewedProducts,2);
   assert.equal(batch.nativeContacts.length,profileList.length);
+  assert.deepEqual(batch.unreviewedProductEvidence,[
+    {productId:'104',reasons:['title_mismatch']},{productId:'105',reasons:['catalog_missing']}
+  ]);
+  assert.deepEqual(helpRosterPublicationBlockers(batch),['no_projected_members','unreviewed_products']);
+});
+
+test('publication blockers preserve all three independent checks',()=>{
+  const batch={members:[{}],nativeContacts:[{}],summary:{sourceMembers:1,unreviewedProducts:0}};
+  assert.deepEqual(helpRosterPublicationBlockers(batch),[]);
+  assert.deepEqual(helpRosterPublicationBlockers({...batch,nativeContacts:[]}),['native_contact_count_mismatch']);
+  assert.deepEqual(helpRosterPublicationBlockers({
+    members:[],nativeContacts:[],summary:{sourceMembers:1,unreviewedProducts:1}
+  }),['no_projected_members','native_contact_count_mismatch','unreviewed_products']);
+});
+
+test('source class or type drift stays blocked even for previously excluded products',()=>{
+  const profiles=[row('10','01000000010')];
+  const coverage={...inventory.coverage,nativeTotal:1,scannedMembers:1};
+  const batch=makeHelpRosterGeneration({...packageOptions,inventory:{...inventory,profiles,coverage},
+    products:[{productId:'104',sourceClass:'P',sourceType:'T',category:'excluded'}]});
+  assert.deepEqual(batch.unreviewedProductEvidence,[{productId:'104',reasons:['class_or_type_mismatch']}]);
+  assert.deepEqual(helpRosterPublicationBlockers(batch),['no_projected_members','unreviewed_products']);
 });
 
 test('an expanded data batch never gives general members access while the canary is restricted',async()=>{

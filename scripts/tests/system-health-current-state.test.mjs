@@ -25,6 +25,13 @@ const report = (overrides = {}) => ({
   steps: ["download", "memberProfiles", "memberPhoneDedupe", "reservations", "deletedClassLogs"].map(step), ...overrides,
 });
 const entry = (date, value) => ({ file: `${date}-run-apply.json`, report: value });
+const helpFailure = (reason = "roster_generation_unverified") => ({
+  name: "helpMemberRoster", exitCode: 1, stdoutOk: false,
+  stdout: { ok: false, status: "held", reason },
+});
+const helpPublished = (observedAt) => ({
+  ...step("helpMemberRoster"), stdout: { ok: true, status: "general_published", observedAt },
+});
 
 test("sync success requires complete source apply, not fresh partial or dry-run output", () => {
   assert.equal(successfulSyncReport(report()), true);
@@ -65,6 +72,81 @@ test("staff sidecar errors stay actionable without invalidating canonical source
   assert.deepEqual(evidence.staffEmploymentIssues, [{ name: "staffEmployment", reason: "incomplete_staff_roster" }]);
   const brokenImport = { ...value, steps: value.steps.map(s => s.name === "reservations" ? { ...s, exitCode: 1 } : s) };
   assert.equal(successfulSyncReport(brokenImport), false);
+});
+
+test("health-only evidence separates 18 partial syncs from the last verified Help publish", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "health-help-evidence-test-"));
+  const healthNow = Date.parse("2026-12-02T01:52:00Z");
+  const priorFinish = "2026-12-01T07:25:44.000Z";
+  const priorObservation = "2026-12-01T07:22:00.000Z";
+  const options = { nowMs: healthNow, maxAgeMinutes: 95 };
+  const store = (value) => writeFileSync(path.join(dir, entry(value.finishedAt, value).file), JSON.stringify(value));
+  try {
+    store(report({ finishedAt: priorFinish, steps: [...report().steps, helpPublished(priorObservation)] }));
+    for (let i = 0; i < 18; i++) {
+      const steps = report().steps;
+      const download = new Date(healthNow - (12 + i * 60) * 60000).toISOString();
+      steps[0].stdout = { ok: true, startedAt: download,
+        downloads: { reservation: { range: { startDate: "2026-12-01", endDate: "2026-12-13" } } } };
+      store(report({ status: "partial", finishedAt: new Date(Date.parse(download) + 600000).toISOString(),
+        steps: [...steps, { name: "membershipContractDiscovery", exitCode: 0, stdoutOk: false, stderr: "member_coverage_review_1" }, helpFailure()] }));
+    }
+    const outcome = loadSyncRunEvidence(dir, { ...options, monitorHelpRoster: true });
+    assert.equal(outcome.latestAttemptSucceeded, true);
+    assert.equal(outcome.consecutiveFailures, 0);
+    assert.equal(outcome.stale, false);
+    assert.equal(outcome.successAgeMinutes, 12);
+    assert.equal(outcome.reservationRange.endDate, "2026-12-13");
+    assert.equal(outcome.contractIssues[0].reason, "member_coverage_review_1");
+    assert.deepEqual(outcome.helpRoster, { state: "failed", reason: "roster_generation_unverified",
+      lastVerifiedPublishAt: priorFinish, lastPublishedSourceObservedAt: priorObservation });
+    const legacy = loadSyncRunEvidence(dir, options);
+    assert.equal(legacy.latestAttemptSucceeded, false);
+    assert.equal(legacy.consecutiveFailures, 18);
+    assert.equal(legacy.lastSuccessAt, priorFinish);
+    assert.equal("helpRoster" in legacy, false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Help holds cannot mask failed or stale primary sources", () => {
+  const options = { nowMs: now.getTime(), maxAgeMinutes: 95, monitorHelpRoster: true };
+  const hold = { ...helpFailure(), stderr: "synthetic private detail" };
+  const steps = report().steps;
+  steps[0].stdout.startedAt = "2026-09-04T10:00:00Z";
+  const partial = report({ status: "partial", finishedAt: now.toISOString(), steps: [hold, ...steps] });
+  const stale = summarizeSyncReports([entry("2026-09-05T02", partial)], options);
+  assert.equal(stale.latestAttemptSucceeded, true);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.successAgeMinutes, 960);
+  for (const name of ["reservations", "holdingRosterDiscovery", "privateSessionLedgerDeltaVerify"]) {
+    const failed = { name, exitCode: 1, stderr: "source step failed" };
+    const unavailable = summarizeSyncReports([entry("2026-09-05T02", { ...partial,
+      steps: [hold, ...steps.filter(step => step.name !== name), failed] })], options);
+    assert.equal(unavailable.latestAttemptSucceeded, false);
+    assert.equal(unavailable.consecutiveFailures, 1);
+    assert.equal(unavailable.stale, true);
+    assert.equal(unavailable.failedStep, name);
+    assert.equal(unavailable.error, "source step failed");
+    assert.equal(unavailable.helpRoster.state, "failed");
+    assert.doesNotMatch(JSON.stringify(unavailable), /synthetic private detail/);
+  }
+});
+
+test("untrusted Help error details and non-apply receipts cannot enter health evidence", () => {
+  const options = { nowMs: now.getTime(), maxAgeMinutes: 95, monitorHelpRoster: true };
+  const syntheticPrivate = "synthetic-private@example.invalid";
+  const hold = summarizeSyncReports([entry("2026-09-05T02", report({
+    steps: [...report().steps, { ...helpFailure(syntheticPrivate), stderr: syntheticPrivate }],
+  }))], options);
+  assert.equal(hold.helpRoster.reason, "publish_step_failed");
+  assert.doesNotMatch(JSON.stringify(hold), /synthetic-private/);
+  for (const overrides of [{ mode: "dry-run" }, { download: false }, { source: "studiomate_notification_refresh" }]) {
+    const fake = summarizeSyncReports([entry("2026-09-05T02", report({ ...overrides,
+      steps: [...report().steps, helpPublished("2026-09-04T10:12:00Z")],
+    }))], options);
+    assert.equal(fake.helpRoster.state, "not_run");
+    assert.equal(fake.helpRoster.lastVerifiedPublishAt, "");
+  }
 });
 
 test("nested sales Firestore failures and missing write evidence cannot reset freshness", () => {
@@ -600,6 +682,77 @@ test("health checker preserves staff scan warnings and resolves them after recov
       assert.ok(statuses[0].warnings.some(w => /incomplete_roster/.test(w)));
     }
   }
+});
+
+async function helpRosterAudit(entries, lastExitCode = 0) {
+  const statuses = [];
+  const globals = findingHarness({
+    READ_ONLY: false,
+    AUTOMATIONS: [{ id: "studiomate-excel-sync", area: "studiomate", title: "StudioMate Excel sync",
+      plist: "/fixture", maxAgeMinutes: 95, syncEvidence: true }],
+    syncEvidence: new Map(), db: {},
+    existsSync: () => true,
+    loadSyncRunEvidence: (_dir, options) => summarizeSyncReports(entries, options),
+    launchAgentState: () => ({ loaded: true, state: "not running", runs: 1, lastExitCode }),
+    fileEvidence: (file) => ({ exists: true, ageMinutes: 1, path: file }),
+    recordAutomationStatus: async (_db, status) => statuses.push(status),
+  });
+  await runnerFunction("checkLaunchAgents", globals)();
+  return { ...globals, status: statuses[0] };
+}
+
+test("health checker reports Help and contract holds separately from primary sync", async () => {
+  const finish = now.toISOString();
+  const older = entry("2026-09-04T10", report({ steps: [...report().steps, helpPublished("2026-09-04T10:10:00Z")] }));
+  const contract = { name: "membershipContractDiscovery", exitCode: 0,
+    stdoutOk: false, stderr: "member_coverage_review_1" };
+  const partial = report({ status: "partial", finishedAt: finish, steps: [...report().steps, contract, helpFailure()] });
+  const audit = await helpRosterAudit([entry("2026-09-05T02", partial), older]);
+  const helpKey = "sync:studiomate-excel-sync:help-member-roster";
+  assert.deepEqual(audit.findings.map(f => f.checkKey), ["sync:studiomate-excel-sync:membership-contract", helpKey]);
+  assert.equal(audit.findings[1].severity, "action_required");
+  assert.equal(audit.findings[1].autoRepairable, false);
+  assert.match(audit.findings[1].impact, /2026-09-04T10:15:00.000Z/);
+  assert.equal(audit.completedChecks.has(helpKey), false);
+  assert.equal(audit.status.status, "warning");
+  assert.match(audit.status.lastResult, /회원·예약 동기화 정상.*회원 계약.*Help 수강권/);
+  assert.equal(audit.checked[0].syncEvidence.consecutiveFailures, 0);
+
+  const launchExit = await helpRosterAudit([entry("2026-09-05T02", partial)], 1);
+  assert.equal(launchExit.status.status, "failed");
+  assert.ok(launchExit.findings.some(f => f.checkKey === "sync:studiomate-excel-sync:execution"));
+  const oldSource = { ...partial, steps: [{ ...step("download"), stdout: { ok: true, startedAt: "2026-09-04T10:00:00Z" } },
+    ...partial.steps.slice(1)] };
+  const stale = await helpRosterAudit([entry("2026-09-05T02", oldSource)]);
+  assert.ok(stale.findings.some(f => f.checkKey === "sync:studiomate-excel-sync"));
+  assert.ok(!stale.findings.some(f => f.checkKey === "sync:studiomate-excel-sync:execution"));
+});
+
+test("only a verified receipt in the latest run can resolve a Help finding", async () => {
+  const older = entry("2026-09-04T10", report({ steps: [...report().steps, helpPublished("2026-09-04T10:10:00Z")] }));
+  const audit = (steps) => helpRosterAudit([entry("2026-09-05T02", report({
+    finishedAt: now.toISOString(), steps: [...report().steps, ...steps],
+  })), older]);
+  const hold = await audit([helpFailure()]);
+  const [prior] = hold.findings;
+  assert.ok(prior);
+  const publish = helpPublished("2026-09-05T01:58:00Z");
+  for (const steps of [
+    [], [{ ...publish, stdout: { ok: true, skipped: "not due" } }],
+    [step("helpMemberRoster")], [{ ...publish, stdoutOk: false }],
+    [helpPublished("invalid")], [helpPublished("2026-09-05")], [helpPublished("2026-09-05T02:01:00Z")], [publish, publish],
+  ]) {
+    const check = await audit(steps);
+    assert.equal(check.checked[0].syncEvidence.helpRoster.lastVerifiedPublishAt, "2026-09-04T10:15:00.000Z");
+    assert.equal(resolves(prior, check), false);
+  }
+  const unverified = await audit([step("helpMemberRoster")]);
+  assert.equal(unverified.findings[0].findingId, prior.findingId);
+  assert.equal(unverified.findings[0].cause, "publish_receipt_unverified");
+  const recovered = await audit([publish]);
+  assert.equal(recovered.status.status, "healthy");
+  assert.equal(recovered.checked[0].syncEvidence.helpRoster.lastVerifiedPublishAt, now.toISOString());
+  assert.equal(resolves(prior, recovered), true);
 });
 
 test("run-evidence write failure prevents any queue resolution", async () => {
