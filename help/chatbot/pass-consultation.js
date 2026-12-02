@@ -72,7 +72,7 @@ export function regularPassSessions(pass){
 export function passPriceSelector(q){
   const period=/주\s*([1-7])\s*회/u.exec(q);
   const counts=[...new Set(Array.from(q.replace(/주\s*[1-7]\s*회/gu,'').matchAll(/(?<!\d)(\d{1,3})\s*회(?!\s*당)/gu),m=>Number(m[1])))];
-  const first=/처음\s*시작/u.test(q), winter=/겨울\s*루틴/u.test(q);
+  const first=/처음\s*시작(?!\s*(?:하|해|했|할|한|합|됩|됐|되|될))/u.test(q), winter=/겨울\s*루틴/u.test(q);
   const frequency=period&&/기간권|주\s*[1-7]\s*회\s*권/u.test(q)?Number(period[1]):0;
   if(!first&&!winter&&!frequency&&!counts.length)return null;
   return {first,winter,frequency,counts};

@@ -276,6 +276,7 @@ test('a promotion product keeps the quoted product and its eligibility across sh
   const offer=q('처음 시작 10회권 가격은?');
   assert.match(offer.text,/198,000원[\s\S]*첫 유료 등록[\s\S]*복귀 회원/);
   assert.doesNotMatch(offer.text,/겨울 루틴|회당/u);
+  assert.match(preparePublicReply('처음 시작할 건데 정규 수강료가 얼마예요?',{},opts).result.text,/12월 명지점 정규 그룹 수강료/);
   const unit=q('그건 회당 얼마예요?',offer.state);
   assert.match(unit.text,/처음 시작[\s\S]*10회를 모두 이용하면 회당 19,800원/);
   assert.match(q('겨울 루틴은?',unit.state).text,/겨울 루틴[\s\S]*30회를 모두 이용하면 회당 19,000원/);
