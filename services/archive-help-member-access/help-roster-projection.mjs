@@ -45,6 +45,14 @@ export function auditNativeHelpRegistration(inventory){
   return summary;
 }
 
+export function helpRosterPublicationBlockers(batch){
+  return [
+    ...(!batch.members.length?['no_projected_members']:[]),
+    ...(batch.nativeContacts?.length!==batch.summary.sourceMembers?['native_contact_count_mismatch']:[]),
+    ...(batch.summary.unreviewedProducts>0?['unreviewed_products']:[])
+  ];
+}
+
 export function makeHelpRosterGeneration({inventory,products,sourceDigest,memberKeySecret,contactKey,onlyMembers,now=Date.now()}={}){
   const audit=auditCurrentPassRoster(inventory);
   const began=Date.parse(inventory.startedAt??''),finished=Date.parse(audit.checkedAt);
@@ -63,7 +71,7 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
   const contactCounts=countContacts(inventory.profiles);
   const members=[];
   const held={contactMissing:0,contactAmbiguous:0,invalidCard:0,withoutCards:0,registrationUnverified:0};
-  const unreviewed=new Set();
+  const unreviewed=new Map();
   const sourceDay=localDay.format(began);
   for(const profile of inventory.profiles){
     if(onlyMembers&&!onlyMembers.has(profile.memberId))continue;
@@ -72,9 +80,13 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
     for(const row of [...profile.activeTickets].sort((a,b)=>a.userTicketId.localeCompare(b.userTicketId))){
       if(!isCandidate(row))continue;
       const product=productMap.get(row.productId);
-      if(!product||product.sourceClass!==row.sourceClass||product.sourceType!==row.type
-        ||product.sourceTitle!==undefined&&product.sourceTitle!==row.name){
-        unreviewed.add(row.productId);invalid=true;continue;
+      const discrepancy=!product?'catalog_missing':
+        product.sourceClass!==row.sourceClass||product.sourceType!==row.type?'class_or_type_mismatch':
+        product.sourceTitle!==undefined&&product.sourceTitle!==row.name?'title_mismatch':null;
+      if(discrepancy){
+        const reasons=unreviewed.get(row.productId)??new Set();
+        reasons.add(discrepancy);unreviewed.set(row.productId,reasons);
+        invalid=true;continue;
       }
       if(product.category==='excluded')continue;
       const status=statusByNative.get(row.usableStatus);
@@ -107,6 +119,9 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
   }).sort((a,b)=>a.memberKey.localeCompare(b.memberKey));
   const material=nativeContacts?{members,nativeContacts}:members;
   return {observedAt,sourceDigest:createHash('sha256').update('archive-help-roster:v1\0'+sourceDigest+'\0'+observedAt+'\0'+JSON.stringify(material)).digest('hex'),
-    members,...(nativeContacts?{nativeContacts}:{}),summary:{sourceMembers:audit.members,candidates:audit.classPassCandidateHolders,projected:members.length,
+    members,...(nativeContacts?{nativeContacts}:{}),
+    unreviewedProductEvidence:[...unreviewed.entries()].filter(([id])=>productId(id)).sort(([a],[b])=>a.localeCompare(b))
+      .map(([productId,reasons])=>({productId,reasons:[...reasons].sort()})),
+    summary:{sourceMembers:audit.members,candidates:audit.classPassCandidateHolders,projected:members.length,
       unreviewedProducts:unreviewed.size,held}};
 }

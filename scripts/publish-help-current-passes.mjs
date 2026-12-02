@@ -6,7 +6,7 @@ import {makeRecentAttendanceProjection} from '../services/archive-help-member-ac
 import {archiveAutomationPath} from './lib/archive-automation-paths.mjs';
 import {helpMemberSyncEnabled} from './lib/help-member-sync-activation.mjs';
 import {auditCurrentPassRoster,makeDailyPassBatch,makeVerifiedRosterPassBatch} from '../services/archive-help-member-access/current-pass-snapshot.mjs';
-import {auditNativeHelpRegistration,makeHelpRosterGeneration} from '../services/archive-help-member-access/help-roster-projection.mjs';
+import {auditNativeHelpRegistration,helpRosterPublicationBlockers,makeHelpRosterGeneration} from '../services/archive-help-member-access/help-roster-projection.mjs';
 
 const project='vrmtkewdqgcrhpbeijhr';
 const role='archive_help_pass_writer';
@@ -80,9 +80,10 @@ async function stageGeneralRoster(sourceDigest,apply,attendanceFile){
     batch=makeHelpRosterGeneration({inventory,products:catalogue.products,sourceDigest,
       memberKeySecret:Buffer.from(env.HELP_MEMBER_SNAPSHOT_KEY,'hex'),contactKey:Buffer.from(env.HELP_MEMBER_CONTACT_KEY,'hex')});
   }finally{await native.close();}
-  if(!apply)return {ok:true,status:'general_plan',...batch.summary};
-  if(!batch.members.length||batch.nativeContacts?.length!==batch.summary.sourceMembers
-    ||batch.summary.unreviewedProducts>0)throw Error('roster_generation_unverified');
+  const blockers=helpRosterPublicationBlockers(batch);
+  if(!apply)return {ok:true,status:'general_plan',readyToPublish:blockers.length===0,blockers,
+    ...batch.summary,unreviewedProductEvidence:batch.unreviewedProductEvidence};
+  if(blockers.length)throw Object.assign(Error('roster_generation_unverified'),{blockers});
   let attendance=null;
   if(attendanceFile&&process.env.HELP_MEMBER_ATTENDANCE_SYNC==='enabled'){
     try{
@@ -198,6 +199,7 @@ catch(error){
     'roster_catalog_unverified','roster_generation_unverified',
     'LIVE_BUSY','LIVE_CHANGED','LIVE_IDENTITY_MISMATCH','LIVE_TIMEOUT','LIVE_LOGIN_REQUIRED','LIVE_CLEANUP_REQUIRED','LIVE_UNAVAILABLE','LIVE_INCOMPLETE']);
   const note=known.has(error?.message)?error.message:known.has(error?.code)?error.code:error?.code==='ENOENT'?'writer_config_missing':'snapshot_not_verified';
-  console.log(JSON.stringify({ok:false,status:'held',reason:note}));
+  console.log(JSON.stringify({ok:false,status:'held',reason:note,
+    ...(note==='roster_generation_unverified'&&Array.isArray(error?.blockers)?{blockers:error.blockers}:{})}));
   process.exitCode=1;
 }

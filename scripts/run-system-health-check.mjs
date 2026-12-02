@@ -469,7 +469,9 @@ async function checkLaunchAgents() {
   for (const item of AUTOMATIONS) {
     const plistExists = existsSync(item.plist);
     const launchState = launchAgentState(item.label);
-    const pipeline = item.syncEvidence ? loadSyncRunEvidence(item.reportDir, { nowMs: now.getTime(), maxAgeMinutes: item.maxAgeMinutes }) : null;
+    const pipeline = item.syncEvidence ? loadSyncRunEvidence(item.reportDir, {
+      nowMs: now.getTime(), maxAgeMinutes: item.maxAgeMinutes, monitorHelpRoster: item.id === "studiomate-excel-sync",
+    }) : null;
     if (pipeline) syncEvidence.set(item.id, pipeline);
     const latest = pipeline ? fileEvidence(pipeline.latestPath || item.reportDir) : latestEvidence(item);
     const stale = pipeline ? pipeline.stale : item.maxAgeMinutes && latest.exists && latest.ageMinutes > item.maxAgeMinutes;
@@ -514,6 +516,13 @@ async function checkLaunchAgents() {
     }
     const contractIssues = pipeline?.contractIssues || [];
     const staffEmploymentIssues = pipeline?.staffEmploymentIssues || [];
+    const helpRoster = pipeline?.helpRoster;
+    const helpRosterIssue = ["failed", "unverified"].includes(helpRoster?.state);
+    const sidecarWarnings = [
+      contractIssues.length ? "회원 계약 확인 필요" : "",
+      staffEmploymentIssues.length ? "강사 근무명단 확인 필요" : "",
+      helpRosterIssue ? "Help 수강권 게시 확인 필요" : "",
+    ].filter(Boolean);
     if (pipeline) {
       const staffCheckKey = `${checkKey}:staff-employment`;
       if (pipeline.staffEmploymentChecked) completedChecks.add(staffCheckKey);
@@ -534,6 +543,18 @@ async function checkLaunchAgents() {
         cause: contractIssues.map((issue) => `${issue.name}: ${issue.reason}`).join("; "),
         impact: "회원·예약 동기화와 별개로 계약 감지 또는 서명 요청이 지연될 수 있습니다.",
         suggestedAction: "계약 후보와 StudioMate 계약 원장 및 현재 복구 승인을 확인하세요. 승인 보류는 권한 오류가 아니며, 승인 초기화나 계약 재전송으로 우회하지 않습니다.",
+        sourceRefs: [pipeline.latestPath], autoRepairable: false,
+      });
+      const helpRosterCheckKey = `${checkKey}:help-member-roster`;
+      if (helpRoster?.state === "verified") completedChecks.add(helpRosterCheckKey);
+      if (helpRosterIssue) addFinding({
+        checkKey: helpRosterCheckKey, area: item.area, severity: "action_required",
+        title: "Help 수강권 게시 확인 필요",
+        cause: helpRoster.reason,
+        impact: `회원·예약 가져오기와 별개로 Help에 새 수강권 스냅샷이 게시됐는지 확인되지 않았습니다. 게시 재조회가 확인된 마지막 실행 완료 시각: ${helpRoster.lastVerifiedPublishAt || "확인 불가"}`,
+        suggestedAction: helpRoster.reason === "roster_generation_unverified"
+          ? "Help 게시 대상, 원천 연락처 수 정합성, 상품 검토 상태를 확인하세요. 검증 조건을 우회하거나 전체 가져오기를 재실행하지 마세요."
+          : "Help 게시 단계의 오류와 게시 영수증을 확인하세요. 건너뛴 실행이나 회원·예약 가져오기 성공은 게시 증거가 아닙니다.",
         sourceRefs: [pipeline.latestPath], autoRepairable: false,
       });
     }
@@ -592,7 +613,9 @@ async function checkLaunchAgents() {
         area: item.area,
         severity: pipeline && stale ? "action_required" : "warning",
         title: `${findingTitle} 최근 실행 실패`,
-        cause: pipeline?.error || `LaunchAgent last exit code ${launchState.lastExitCode}`,
+        cause: pipeline?.error || (helpRoster && pipeline.latestPath && !pipeline.latestAttemptSucceeded
+          ? "정상 완료된 회원·예약 원천 실행 증거를 찾지 못했습니다."
+          : `LaunchAgent last exit code ${launchState.lastExitCode}`),
         impact: pipeline
           ? `마지막 정상 동기화 ${pipeline.lastSuccessAt || "확인 불가"} · 연속 실패 ${pipeline.consecutiveFailures}${pipeline.failureCountIsLowerBound ? "회 이상" : "회"}`
           : settlement ? "최근 예약 실행의 실패 기록이 남아 있습니다. 이번 점검시각은 새 실패 발생시각이 아닙니다."
@@ -634,7 +657,7 @@ async function checkLaunchAgents() {
       automationId: item.id,
       title: item.title,
       ownerArea: item.area,
-      status: !plistExists || !launchState.loaded || executionFailed ? "failed" : stale || missingEvidence || contractIssues.length || staffEmploymentIssues.length ? "warning" : "healthy",
+      status: !plistExists || !launchState.loaded || executionFailed ? "failed" : stale || missingEvidence || sidecarWarnings.length ? "warning" : "healthy",
       lastRunAt: latest.mtimeIso || null,
       runId,
       lastResult: !plistExists
@@ -645,8 +668,7 @@ async function checkLaunchAgents() {
             ? `최근 실행 실패${pipeline?.failedStep ? ` · ${pipeline.failedStep}` : ` · exit ${launchState.lastExitCode}`}`
           : stale
             ? `마지막 정상 반영 ${evidenceAge === null ? "확인 불가" : `${Math.round(evidenceAge)}분 전`}`
-            : contractIssues.length ? "회원·예약 동기화 정상 · 회원 계약 확인 필요"
-            : staffEmploymentIssues.length ? "회원·예약 동기화 정상 · 강사 근무명단 확인 필요" : "Health Check 통과",
+            : sidecarWarnings.length ? `회원·예약 동기화 정상 · ${sidecarWarnings.join(" · ")}` : "Health Check 통과",
       warnings: [
         launchState.error,
         executionFailed ? `last exit code ${launchState.lastExitCode}` : "",
@@ -654,6 +676,8 @@ async function checkLaunchAgents() {
         missingEvidence ? "missing evidence" : "",
         ...contractIssues.map((issue) => `${issue.name}: ${issue.reason}`),
         ...staffEmploymentIssues.map((issue) => `${issue.name}: ${issue.reason}`),
+        helpRosterIssue ? `helpMemberRoster: ${helpRoster.reason}` : "",
+        helpRoster?.lastVerifiedPublishAt ? `last verified Help publish by ${helpRoster.lastVerifiedPublishAt}` : "",
         pipeline?.lastSuccessAt ? `last success ${pipeline.lastSuccessAt}` : "",
       ].filter(Boolean),
     });
