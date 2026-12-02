@@ -141,7 +141,8 @@ test("only the closed public context schema and current official facts enter GPT
   assert.match(facts,/목요일 저녁/);
   assert.match(facts,/17:30, 18:30, 19:00, 19:30, 20:30/);
   assert.doesNotMatch(facts,/09:00|은영|유리/);
-  assert.doesNotMatch(publicReplyFacts(fixture,new Date("2026-12-01T00:00:00+09:00")),/17:30/);
+  assert.match(publicReplyFacts(fixture,new Date("2026-12-01T00:00:00+09:00")),/12월 명지점 월간 예정표/);
+  assert.doesNotMatch(publicReplyFacts(fixture,new Date("2027-01-01T00:00:00+09:00")),/17:30/);
   assert.doesNotMatch(publicReplyFacts({...fixture,detail:"unverified"},nov),/17:30/);
   const mock=(answer:string,next="none",expected=fixture):typeof fetch=>async(url,init)=>{
     assert.equal(url,"https://api.openai.com/v1/responses");

@@ -178,3 +178,73 @@ test('product replies expire in KST, accept Korean ranges and do not treat a pri
   }
   assert(preparePublicReply('내 수강권은 몇 번 남았어요?',offer.state,nov).result.memberLookup);
 });
+
+test('December promotion follow-ups keep scope and distinguish total from price per use',()=>{
+  const opts={now:new Date('2026-12-02T10:00:00+09:00')};
+  const turn=(q,state={})=>{
+    const {result,signals}=preparePublicReply(q,state,opts);
+    assert.equal(signals,null,q);
+    assert.equal(result.localProduct,true,q);
+    return result;
+  };
+  const first=turn('12월 프로모션 있나요?');
+  assert.equal(first.state.pricingScope,'promotion');
+  for(const total of [
+    turn('그럼 가장 저렴한 건?',first.state),
+    turn('프로모션 중 결제 금액이 가장 저렴한 건?'),
+    turn('12월 특가 중 결제 총액이 가장 낮은 건?')
+  ]){
+    assert.match(total.text,/결제 총액이 가장 낮은 상품은 처음 시작 그룹레슨 10회/);
+    assert.match(total.text,/198,000원[\s\S]*첫 유료 등록[\s\S]*복귀 회원[\s\S]*1인 1회, 선착순 10명/);
+    assert.match(total.text,/실제 판매 여부와 남은 혜택은 직원에게 확인/);
+    assert.doesNotMatch(total.text,/200,000|그룹 횟수권 8회|570,000/u);
+  }
+  const total=turn('그럼 가장 저렴한 건?',first.state);
+  for(const q of ['그중 회당 가격이 가장 저렴한 건?','그럼 회당은?']){
+    const r=turn(q,total.state);
+    assert.match(r.text,/전 회차를 모두 이용하면[\s\S]*겨울 루틴 그룹레슨 30회[\s\S]*회당 19,000원/);
+    assert.doesNotMatch(r.text,/그룹 기간권/u);
+  }
+});
+
+test('December membership conditions and explicit changes of the comparison scope',()=>{
+  const opts={now:new Date('2026-12-02T10:00:00+09:00')};
+  const q=(text,state={})=>preparePublicReply(text,state,opts).result;
+  const p=q('12월 프로모션 중 가장 저렴한 건?');
+  const member=q('기존 회원이면?',p.state);
+  assert.match(member.text,/이용 중인 기존 회원 기준[\s\S]*겨울 루틴[\s\S]*570,000원[\s\S]*2027년 1월 31일/);
+  assert.doesNotMatch(member.text,/198,000/u);
+  assert.match(q('그중 회당은?',member.state).text,/회당 19,000원/);
+  const newcomer=q('신규 회원이면?',p.state);
+  assert.match(newcomer.text,/처음 시작[\s\S]*198,000원/);
+  const returning=q('복귀 회원이면?',p.state);
+  assert.match(returning.text,/90일 이상이고 유효한 수강권이 없는 복귀 회원/);
+  const regular=q('프로모션 말고 정규 그룹 수강권으로요',p.state);
+  assert.equal(regular.state.pricingScope,'regular');
+  const regularTotal=q('그럼 가장 저렴한 건?',regular.state);
+  assert.match(regularTotal.text,/그룹 횟수권 8회 · 200,000원/);
+  assert.doesNotMatch(regularTotal.text,/198,000|겨울 루틴/u);
+  assert.match(q('그중 회당으로는?',regularTotal.state).text,/그룹 기간권 주 3회[\s\S]*회당 19,000원/);
+  assert.match(q('정규 말고 프로모션 중 가장 저렴한 건?',regularTotal.state).text,/처음 시작[\s\S]*198,000원/);
+});
+
+test('a prior promotion quote cannot roll into another month without a new dated request',()=>{
+  const at=time=>({now:new Date(time)});
+  const nov=at('2026-11-30T23:59:59+09:00');
+  const dec=at('2026-12-01T00:00:00+09:00');
+  const jan=at('2027-01-01T00:00:00+09:00');
+  const previous=preparePublicReply('11월 그룹 프로모션 있나요?',{},nov).result.state;
+  for(const [q,state,options] of [
+    ['그럼 가장 저렴한 건?',previous,dec],
+    ['11월 프로모션 중 최저가는?',{},dec],
+    ['12월 프로모션 중 최저가는?',{},nov],
+    ['그럼 회당은?',preparePublicReply('12월 프로모션',{},dec).result.state,jan]
+  ]){
+    const {result,signals}=preparePublicReply(q,state,options);
+    assert.equal(signals,null,q);
+    assert.equal(result.source,undefined,q);
+    assert.equal(result.state.priceUnavailable,true,q);
+    assert.doesNotMatch(result.text,/870,000|198,000|19,000|570,000|200,000/u,q);
+  }
+  assert.match(preparePublicReply('12월 프로모션에서 가장 저렴한 건?',previous,dec).result.text,/처음 시작[\s\S]*198,000원/);
+});
