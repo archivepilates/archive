@@ -2,7 +2,8 @@ import {chatQuestion,clarification,planFrequency} from './member-plan.js';
 import { pricingWindow, sourcePrice } from './content.js';
 import { fixedBookingDefinition, fixedBookingKeepIntent, fixedCancellationScope, fixedPassRenewal, respond, reusableQuestion } from './engine.js';
 import { hasScheduleAnchor, hasScheduleDate, publishedTimetable, unavailableTimetable } from './timetable.js';
-import { explicitPricingScope, promotionAudience, publicPassConsultation, publicPassExplanation, publicPromotionReply } from './pass-consultation.js';
+import { explicitPricingScope, passPriceSelector, promotionAudience, publicPassConsultation, publicPassExplanation,
+  publicPromotionReply, quotedPassReply, regularPassSessions, resolveQuotedPass } from './pass-consultation.js';
 
 const appGuide='https://archivepilates.notion.site/studiomate';
 const timing={오전:'오전',아침:'오전',오후:'오후',저녁:'저녁',퇴근:'저녁'};
@@ -31,7 +32,11 @@ const greeting=/^(?:(?:안녕(?:하세요|하십니까|하세용)?|안뇽|반가
 const dayBand=/^(?:그럼\s*)?(평일|주말)(?:[에는은만]|\s)*(?:(오전|아침|오후|저녁|퇴근\s*후)\s*)?(?:이요|요|이에요|에요)?[.!?~\s]*$/u;
 const askCheap=/가장\s*(?:저렴|싼|낮)|제일\s*(?:저렴|싼|낮)|최저가|저렴한\s*(?:거|것|걸|수강권)/u;
 const askValue=/합리적|가성비|어느\s*쪽.*낫|뭐가\s*(?:낫|좋)/u;
-const asksUnit=/회\s*당|한\s*번\s*당|한\s*회\s*당/u;
+const asksUnit=/회\s*당|한\s*번\s*당|수업\s*당|단가/u;
+const shortUnit=/^(?:(?:그럼|그러면)\s*)?(?:회\s*당|한\s*번\s*당|수업\s*당|단가)\s*(?:으로는|으로|은|는)?\s*(?:이요|요)?[\s.?!~]*$/u;
+const referToQuote=/(?:그건|그거|그\s*(?:상품|수강권)|방금\s*(?:상품|수강권))|^(?:(?:그럼|그러면)\s*)?(?:회\s*당|한\s*번\s*당|단가)\s*(?:가격|금액|얼마)/u;
+const shortPass=/^(?:(?:그럼|그러면)\s*)?(?:(?:정규|그룹|프로모션|횟수권|기간권)\s*)*(?:(?:처음\s*시작|겨울\s*루틴)\s*(?:그룹\s*레슨)?\s*)?(?:(?:주\s*)?\d{1,3}\s*회\s*(?:권|기간권)?)?\s*(?:은|는|이면)?\s*(?:이요|요)?[\s.?!~]*$/u;
+const excludeNamedPass=/(?:\d{1,3}\s*회(?:\s*(?:기간권|권))?|처음\s*시작|겨울\s*루틴)(?:은|는|을|를)?\s*(?:빼고|말고|제외)/u;
 const otherPricing=/개인|프라이빗|듀엣/u;
 const weightGoal=/^(?:목표는\s*)?(?:다이어트|체중\s*관리|감량)(?:이요|요|예요|하려고요|가\s*목표예요)?[.!?~\s]*$/u;
 const thanks=/^(?:고마워(?:요)?|감사(?:해요|합니다)|덕분이에요)[!?~.\s\p{Extended_Pictographic}]*$/u;
@@ -210,16 +215,30 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
   const scope=requestedScope??previousPrice.pricingScope;
   const cheap=askCheap.test(q), value=askValue.test(q), unit=asksUnit.test(q);
   const explicitPrice=/수강료|수강권|회원권|가격|비용|결제\s*금액/u.test(q);
-  const comparison=(cheap||value||unit)&&(previous.topic==='pricing'||explicitPrice||requestedScope);
+  const selector=passPriceSelector(q);
+  const excludedPass=Boolean(selector&&excludeNamedPass.test(q));
+  const namedComparison=Boolean(selector?.counts.length>1&&unit&&!excludedPass&&
+    (cheap||value||/비교|차이|어느|어떤.{0,8}(?:낫|싸)/u.test(q)));
+  const passShorthand=selector&&shortPass.test(q)&&(!suppliedFrequency&&
+    (selector.first||selector.winter||/권/u.test(q)||Boolean(previousPrice.quotedMetric)));
+  const namedTurn=Boolean(selector&&(unit||explicitPrice||/얼마|금액|총액/u.test(q)||passShorthand));
+  const acrossOffers=/그\s*중|이\s*중|중에서|중\s*회당/u.test(q);
+  const previousQuote=previousPrice.quotedPass;
+  const quoteFollow=unit&&!namedTurn&&!acrossOffers&&!cheap&&!value&&
+    (!requestedScope||requestedScope===previousQuote?.scope)&&
+    (shortUnit.test(q)||referToQuote.test(q)||otherPricing.test(q))&&previousQuote;
+  const comparison=(cheap||value||namedComparison||unit&&(acrossOffers||previousPrice.pricingComparison&&shortUnit.test(q)))&&
+    (previous.topic==='pricing'||explicitPrice||requestedScope||selector);
+  const quoteTurn=namedTurn&&!namedComparison&&!(excludedPass&&comparison)||Boolean(quoteFollow)||unit&&!comparison;
   const rateFollow=previous.topic==='pricing'&&(suppliedFrequency||/^(?:주\s*[1-7]\s*(?:회|번)|[1-7]\s*(?:회|번))[\s.요만]*$/u.test(q));
   const audience=scope==='promotion'?promotionAudience(q):'';
   const promoTurn=scope==='promotion'&&Boolean(requestedScope||rateAsk.test(q)||comparison||audience);
-  const pass=promoTurn?null:publicPassConsultation(q,previous,now);
+  const pass=promoTurn||quoteTurn?null:publicPassConsultation(q,previous,now);
   const priceReply=(result,pricingState={})=>{
     const reply=close(result);
     return {...reply,state:{...reply.state,pricingMonth:month.start,...pricingState}};
   };
-  if(priceUnavailable&&(pass||comparison||rateAsk.test(q)||requestedScope||rateFollow||promoTurn||
+  if(priceUnavailable&&(pass||comparison||quoteTurn||rateAsk.test(q)||requestedScope||rateFollow||promoTurn||
     previous.topic==='pricing'&&passType.test(q))){
     const reply=close({text:comparison
       ?'현재 적용되는 수강료를 확인하지 못했어요. 확인되지 않은 달의 가격을 기준으로 추천하지는 않아요.'
@@ -227,12 +246,41 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
       topic:'pricing',inquiry:'staff',direct:true,localProduct:true,officialOnly:true});
     return {...reply,state:{...reply.state,priceUnavailable:true,...(scope?{pricingScope:scope}:{})}};
   }
-  if(promoTurn){
+  const selectPass=(selection,reference=null)=>resolveQuotedPass(month,selection,{q,requestedScope,
+    previousScope:previousPrice.pricingScope,reference});
+  const askWhichPass=()=>priceReply({text:'어느 수강권을 말씀하시는지 알려주세요. 정확한 상품명이나 그룹·듀엣 같은 수업 종류를 알려주시면 확인해 드릴게요.',
+    topic:'pricing',direct:true,localProduct:true,officialOnly:true},
+  {pricingScope:scope,quotedMetric:unit?'unit':previousPrice.quotedMetric});
+  if(namedComparison){
+    const selected=selector.counts.map(count=>selectPass({...selector,counts:[count]}));
+    if(selected.some(p=>!p||!(p.sessions>0))||selected.some(p=>p.kind!==selected[0].kind))return askWhichPass();
+    const ranked=selected.sort((a,b)=>a.price/a.sessions-b.price/b.sessions);
+    const lines=ranked.map(p=>p.name+' · '+(p.perPerson?'1인 ':'')+'회당 '+amount(p.price/p.sessions));
+    return priceReply({text:['모든 횟수를 이용했을 때의 비교예요.',...lines,...ranked.map(p=>p.conditions).filter(Boolean),
+      ...(ranked.some(p=>p.scope==='promotion')?[month.promotionNotice]:[])].join('\n'),
+      source:rates,sourceLabel:rateLabel,topic:'pricing',direct:true,localProduct:true,officialOnly:true},
+    {pricingScope:scope,quotedMetric:'unit'});
+  }
+  const excluded=excludedPass&&comparison?selectPass(selector):null;
+  if(excludedPass&&!excluded)return askWhichPass();
+  const retainedExclusion=comparison&&!namedTurn&&!requestedScope?previousPrice.pricingExclusion:null;
+  const pricingExclusion=excluded?{scope:excluded.scope,name:excluded.name}:retainedExclusion;
+  if(quoteTurn){
+    const selected=selectPass(namedTurn?selector:null,quoteFollow||null);
+    if(!selected)return askWhichPass();
+    const quoteUnit=unit||passShorthand&&previousPrice.quotedMetric==='unit';
+    const quoteAudience=selected.scope==='promotion'?promotionAudience(q)||previousPrice.promotionAudience||'':'';
+    return priceReply(quotedPassReply(selected,month,{unit:quoteUnit,audience:quoteAudience}),
+      {pricingScope:selected.scope,promotionAudience:quoteAudience,quotedPass:{scope:selected.scope,name:selected.name},
+        quotedMetric:quoteUnit?'unit':'total'});
+  }
+  if(pricingExclusion?.scope==='promotion'||promoTurn&&pricingExclusion?.scope!=='regular'){
     const previousAudience=previousPrice.pricingScope==='promotion'?previousPrice.promotionAudience:'';
     const currentAudience=audience||previousAudience||'';
     const metric=unit?'unit':cheap?'total':audience?previousPrice.promotionMetric||'':'';
-    return priceReply(publicPromotionReply(q,month,{metric,audience:currentAudience}),
-      {pricingScope:'promotion',promotionAudience:currentAudience,promotionMetric:metric});
+    return priceReply(publicPromotionReply(q,month,{metric,audience:currentAudience,
+      excludeName:pricingExclusion?.scope==='promotion'?pricingExclusion.name:''}),
+    {pricingScope:'promotion',promotionAudience:currentAudience,promotionMetric:metric,pricingComparison:Boolean(metric),pricingExclusion});
   }
   if(pass)return priceReply({...pass.result,...(month?.label==='12월'?{localProduct:true,officialOnly:true}:{})},
     {pricingScope:'regular',passConsultation:pass.context});
@@ -242,8 +290,9 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
       return priceReply({text:'개인·듀엣 등 정규 그룹권과 다른 상품은 같은 기준으로 가격을 비교할 수 없어요. 요청하신 상품의 공개 조건은 원문에서, 실제 판매 여부는 직원에게 확인해 주세요.',
         source:rates,sourceLabel:rateLabel,topic:'pricing',inquiry:'staff',localProduct:true,officialOnly:true},{pricingScope:'other'});
     }
-    const cheapest=rateRows.reduce((a,b)=>a.price<=b.price?a:b);
-    const rows=rateRows.map(r=>({...r,unit:r.price/(Number(r.name.match(/횟수권\s+(\d+)회/u)?.[1])||r.frequency*Number(r.duration.match(/^(\d+)주$/u)?.[1]))}));
+    const comparing=rateRows.filter(r=>r.name!==pricingExclusion?.name);
+    const cheapest=comparing.reduce((a,b)=>a.price<=b.price?a:b);
+    const rows=comparing.map(r=>({...r,unit:r.price/regularPassSessions(r)}));
     const cheapestUnit=rows.reduce((a,b)=>a.unit<=b.unit?a:b);
     const headline=unit?month.label+' 정규 그룹권을 안내 횟수만큼 모두 이용했을 때, 회당 금액이 가장 낮은 건 '+priceLine(cheapestUnit)+'으로 회당 '+amount(cheapestUnit.unit)+'이에요.':
       cheap?month.label+' 정규 그룹권 중 결제 총액이 가장 낮은 건 '+priceLine(cheapest)+'이에요.':
@@ -252,7 +301,8 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
       ?'말씀하신 주 '+plan.frequency+'회라면 4주에 약 '+plan.frequency*4+'회예요. 8회권은 시작 비용은 낮지만 그 속도라면 약 '+(8/plan.frequency).toLocaleString('ko-KR',{maximumFractionDigits:1})+'주 분량이에요. '+month.label+' 공개표에는 주 4회 이상 기간권이 없어, 꾸준히 다닐 계획이라면 20회권도 함께 비교할 만해요.'
       :'총액이 가장 낮은 것과 한 번당 비용이 가장 낮은 건 달라요. 주 몇 회 정도 다니실지 알려주시면 실제로 쓸 횟수 기준으로 비교해드릴게요.';
     return priceReply({text:[headline,notes,...(!cheap&&!unit?[priceLine(cheapest),priceLine(rateRows.find(r=>r.name.includes('20회')))]:[])].join('\n\n'),
-      source:rates,sourceLabel:rateLabel,topic:'pricing',localProduct:true,officialOnly:true},{pricingScope:'regular'});
+      source:rates,sourceLabel:rateLabel,topic:'pricing',localProduct:true,officialOnly:true},
+    {pricingScope:'regular',pricingComparison:true,pricingExclusion});
   }
   if(rateAsk.test(q)||rateFollow||requestedScope==='regular'){
     if(otherScope){

@@ -248,3 +248,83 @@ test('a prior promotion quote cannot roll into another month without a new dated
   }
   assert.match(preparePublicReply('12월 프로모션에서 가장 저렴한 건?',previous,dec).result.text,/처음 시작[\s\S]*198,000원/);
 });
+
+test('an exact regular pass gets its own public unit price, not the overall cheapest offer',()=>{
+  const opts={now:new Date('2026-12-02T20:00:00+09:00')};
+  for(const [question,rate] of [
+    ['8회권 회당 가격이 얼마예요?',/회당 25,000원/],
+    ['정규 8회권 회당 가격이 얼마예요?',/회당 25,000원/],
+    ['20회권 회당 얼마예요?',/회당 22,500원/],
+    ['그룹 횟수권 8회는 한 번당 얼마인가요?',/회당 25,000원/],
+    ['정규 주 2회 기간권 회당 가격?',/회당 19,900원/],
+  ]){
+    const {result,signals}=preparePublicReply(question,{},opts);
+    assert.equal(signals,null,question);
+    assert.equal(result.localProduct,true,question);
+    assert.match(result.text,rate,question);
+    assert.doesNotMatch(result.text,/가장 낮은|회당 19,000원/u,question);
+  }
+});
+
+test('a promotion product keeps the quoted product and its eligibility across short turns',()=>{
+  const opts={now:new Date('2026-12-02T20:00:00+09:00')};
+  const q=(text,state={})=>{
+    const r=preparePublicReply(text,state,opts);
+    assert.equal(r.signals,null,text);
+    return r.result;
+  };
+  const offer=q('처음 시작 10회권 가격은?');
+  assert.match(offer.text,/198,000원[\s\S]*첫 유료 등록[\s\S]*복귀 회원/);
+  assert.doesNotMatch(offer.text,/겨울 루틴|회당/u);
+  assert.match(preparePublicReply('처음 시작할 건데 정규 수강료가 얼마예요?',{},opts).result.text,/12월 명지점 정규 그룹 수강료/);
+  const unit=q('그건 회당 얼마예요?',offer.state);
+  assert.match(unit.text,/처음 시작[\s\S]*10회를 모두 이용하면 회당 19,800원/);
+  assert.match(q('겨울 루틴은?',unit.state).text,/겨울 루틴[\s\S]*30회를 모두 이용하면 회당 19,000원/);
+  assert.match(q('기존 회원인데 처음 시작 10회 회당 얼마?',offer.state).text,/이용 중인 기존 회원은 이 프로모션 대상이 아니에요/);
+  assert.match(q('정규 20회권 회당은?',unit.state).text,/회당 22,500원/);
+});
+
+test('missing or ambiguous product is clarified without quoting a different pass',()=>{
+  const dec={now:new Date('2026-12-02T20:00:00+09:00')};
+  const nov={now:new Date('2026-11-30T23:59:59+09:00')};
+  const menu=preparePublicReply('정규 그룹 수강료',{},dec).result;
+  for(const [q,state,opts] of [
+    ['회당 얼마예요?',{},dec],['회당 얼마예요?',menu.state,dec],
+    ['정규 19회권 회당은?',{},dec],['20회권 회당은?',{},nov],
+    ['개인 8회권 회당 얼마예요?',{},dec],['8회권과 20회권 회당은?',{},dec]
+  ]){
+    const {result,signals}=preparePublicReply(q,state,opts);
+    assert.match(result.text,/어느 수강권/u,q);
+    assert.doesNotMatch(result.text,/\d+,\d+원/u,q);
+    assert.equal(signals,null,q);
+  }
+  const clarified=preparePublicReply('회당 얼마예요?',menu.state,dec).result;
+  const chosen=preparePublicReply('8회권이요',clarified.state,dec).result;
+  assert.match(chosen.text,/회당 25,000원/);
+  assert.match(preparePublicReply('20회권은?',chosen.state,dec).result.text,/회당 22,500원/);
+  const expired=preparePublicReply('그건 회당?',chosen.state,{now:new Date('2027-01-01T00:00:00+09:00')}).result;
+  assert.doesNotMatch(expired.text,/25,000원|200,000원/);
+  assert.equal(expired.source,undefined);
+});
+
+test('named comparison, exclusion and changes to the class type do not reuse the wrong quote',()=>{
+  const opts={now:new Date('2026-12-02T20:00:00+09:00')};
+  const q=(text,state={})=>preparePublicReply(text,state,opts).result;
+  const named=q('정규 8회권과 20회권 회당 가격 비교해 주세요');
+  assert.match(named.text,/그룹 횟수권 20회 · 회당 22,500원[\s\S]*그룹 횟수권 8회 · 회당 25,000원/);
+  assert.doesNotMatch(named.text,/19,000원/);
+  const remaining=q('정규 8회권 빼고 결제 금액이 가장 저렴한 건?');
+  assert.match(remaining.text,/그룹 기간권 주 2회 · 398,000원/);
+  assert.doesNotMatch(remaining.text,/200,000원/);
+  const qUnit=q('그럼 회당은요?',remaining.state);
+  assert.match(qUnit.text,/회당 19,000원/);
+  const promo=q('프로모션에서 처음 시작 10회권 빼고 가장 저렴한 건?');
+  assert.match(promo.text,/겨울 루틴[\s\S]*570,000원/);
+  assert.doesNotMatch(promo.text,/198,000원/);
+  assert.match(q('그럼 회당은요?',promo.state).text,/겨울 루틴[\s\S]*회당 19,000원/);
+  const total=q('8회권은요?');
+  assert.match(total.text,/그룹 횟수권 8회[\s\S]*200,000원/);
+  const duet=q('듀엣은 회당?',total.state);
+  assert.match(duet.text,/어느 수강권/);
+  assert.doesNotMatch(duet.text,/200,000원|25,000원/);
+});

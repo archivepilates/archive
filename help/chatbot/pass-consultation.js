@@ -64,11 +64,63 @@ export function promotionAudience(q){
   return 'new';
 }
 
-export function publicPromotionReply(q,month,{metric='',audience=''}={}){
+export function regularPassSessions(pass){
+  return Number(pass.name.match(/횟수권\s+(\d+)회/u)?.[1])||
+    pass.frequency*Number(pass.duration.match(/^(\d+)주$/u)?.[1]);
+}
+
+export function passPriceSelector(q){
+  const period=/주\s*([1-7])\s*회/u.exec(q);
+  const counts=[...new Set(Array.from(q.replace(/주\s*[1-7]\s*회/gu,'').matchAll(/(?<!\d)(\d{1,3})\s*회(?!\s*당)/gu),m=>Number(m[1])))];
+  const first=/처음\s*시작(?!\s*(?:하|해|했|할|한|합|됩|됐|되|될))/u.test(q), winter=/겨울\s*루틴/u.test(q);
+  const frequency=period&&/기간권|주\s*[1-7]\s*회\s*권/u.test(q)?Number(period[1]):0;
+  if(!first&&!winter&&!frequency&&!counts.length)return null;
+  return {first,winter,frequency,counts};
+}
+
+export function resolveQuotedPass(month,selector,{q='',requestedScope,previousScope,reference}={}){
+  const offers=[...month.regular.map(pass=>({...pass,sessions:regularPassSessions(pass),kind:'group',scope:'regular'})),
+    ...month.promotions.map(pass=>({...pass,scope:'promotion'}))];
+  let matches=offers.filter(pass=>!requestedScope||requestedScope===pass.scope);
+  if(/듀엣/u.test(q))matches=matches.filter(p=>p.kind==='duet');
+  else if(/개인|프라이빗/u.test(q))return null;
+  else if(/그룹/u.test(q))matches=matches.filter(p=>p.kind==='group');
+  if(/부원장/u.test(q))matches=matches.filter(p=>p.name.includes('(부원장)'));
+  else if(/강사\s*(?:기준|권|\))/u.test(q))matches=matches.filter(p=>p.name.includes('(강사)'));
+  if(!selector)return matches.find(pass=>pass.scope===reference?.scope&&pass.name===reference?.name)??null;
+  const {first,winter,frequency,counts}=selector;
+  if(first&&winter||counts.length>1||frequency&&counts.length)return null;
+  if(first||winter)matches=matches.filter(p=>p.scope==='promotion'&&(first?/처음\s*시작/u:/겨울\s*루틴/u).test(p.name));
+  if(counts.length)matches=matches.filter(p=>!/기간권/u.test(p.name)&&p.sessions===counts[0]);
+  if(frequency)matches=matches.filter(p=>p.scope==='regular'&&p.frequency===frequency&&/기간권/u.test(p.name));
+  if(matches.length>1&&previousScope){
+    const inScope=matches.filter(p=>p.scope===previousScope);
+    if(inScope.length)matches=inScope;
+  }
+  return matches.length===1?matches[0]:null;
+}
+
+export function quotedPassReply(pass,month,{unit,audience}){
+  const scope=pass.scope==='regular'?'정규 ':'프로모션 ';
+  const summary=month.label+' '+scope+pass.name+' 기준이에요. '+(pass.perPerson?'1인 ':'')+'결제 금액 '+amount(pass.price)+' · 유효기간 '+pass.duration+'.';
+  const perUse=Number.isSafeInteger(pass.sessions)&&pass.sessions>0
+    ?pass.sessions+'회를 모두 이용하면 회당 '+amount(pass.price/pass.sessions)+'이에요.'
+    :'공개자료에서 전체 이용 횟수를 확인할 수 없어 회당 금액은 안내하기 어려워요.';
+  return {
+    text:[summary,unit?perUse:'',pass.conditions,
+      pass.newOrReturningOnly&&audience==='existing'?'이용 중인 기존 회원은 이 프로모션 대상이 아니에요.':'',
+      pass.scope==='promotion'?month.promotionNotice:''].filter(Boolean).join('\n'),
+    source:month.source,sourceLabel:month.label+' 수강료 원문',
+    topic:'pricing',direct:true,localProduct:true,officialOnly:true,
+    ...(pass.scope==='promotion'?{inquiry:'staff'}:{})
+  };
+}
+
+export function publicPromotionReply(q,month,{metric='',audience='',excludeName=''}={}){
   const group=/그룹/u.test(q), duet=/듀엣|두\s*명|둘이/u.test(q), personalOnly=/개인|프라이빗/u.test(q)&&!group&&!duet;
   const selectsTen=/처음\s*시작|10\s*회/u.test(q), selectsThirty=/겨울\s*루틴|30\s*회/u.test(q);
-  const rows=month.promotions.filter(pass=>!personalOnly&&(group===duet||pass.kind===(group?'group':'duet'))
-    &&(month.label!=='12월'||selectsTen===selectsThirty||pass.sessions===(selectsTen?10:30))
+  const rows=month.promotions.filter(pass=>pass.name!==excludeName&&!personalOnly&&(group===duet||pass.kind===(group?'group':'duet'))
+    &&(excludeName||month.label!=='12월'||selectsTen===selectsThirty||pass.sessions===(selectsTen?10:30))
     &&(audience!=='existing'||!pass.newOrReturningOnly));
   const result={topic:'pricing',direct:true,localProduct:true,officialOnly:true,
     source:month.source,sourceLabel:month.label+' 수강료 원문',inquiry:'staff'};
