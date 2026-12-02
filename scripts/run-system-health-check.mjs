@@ -897,7 +897,14 @@ async function checkNotionSync() {
     const states = docs.map((doc) => ({ doc, ...classifyNotionDocument(doc.data, { nowMs: now.getTime(), staleMinutes: input.staleMinutes }) }));
     const issues = states.filter((row) => row.needsAttention);
     const withinGrace = states.filter((row) => row.state === "within_grace");
-    const attention = notionAttentionSummary(states);
+    const attention = notionAttentionSummary(states, { privateChart: input.collection === "privateLessonChartRecords" });
+    const kinds = attention.chartIssueKinds;
+    const chartIssueDetail = kinds && [
+      `제출 증거 있음 ${kinds.submittedProjection}`, `제출 전 신원 보류 추정 ${kinds.preSubmitIdentityHold}`,
+      `기존 연결·동기화 흔적이 있는 신원 보류 ${kinds.identityHoldWithProjectionEvidence}`,
+      `검증용 데이터 ${kinds.verifiedFixture}`, `센터 외·테스트 출처 미확인 ${kinds.outOfScopeUnverified}`,
+      `그 외 확인 필요 ${kinds.other}`,
+    ].join(" · ");
     checked.push({ id: `notion:${input.collection}`, sample: docs.length, coverage, staleMinutes: input.staleMinutes,
       aliasesExcluded: states.filter((row) => row.state === "alias").length,
       awaitingSubmission: states.filter((row) => row.state === "awaiting_submission").length,
@@ -907,6 +914,7 @@ async function checkNotionSync() {
       overdueFailed: states.filter((row) => row.state === "overdue_failed").length,
       unknownTimestamp: states.filter((row) => row.state === "timestamp_unavailable").length,
       identityUnverified: attention.identityUnverified,
+      ...(kinds ? { chartIssueKinds: kinds } : {}),
       issueRefs: attention.sourceIds.map((id) => `${input.collection}/${id}`),
     });
     const checkKey = `notion:${input.collection}:sync`;
@@ -916,9 +924,11 @@ async function checkNotionSync() {
     if (issues.length) addFinding({
       checkKey,
       area: "notion", severity: "action_required", title: `${input.title} 동기화 확인 필요`,
-      cause: `notionSync 확인필요 ${issues.length}건${coverage.complete ? "" : " 이상"} · pending 지연 ${attention.overduePending} · failed 지연 ${attention.overdueFailed} · 날짜 미상 ${attention.unknownTimestamp} · 원본 신원 미확인 ${attention.identityUnverified} · 기준 ${input.staleMinutes}분`,
+      cause: `notionSync 확인필요 ${issues.length}건${coverage.complete ? "" : " 이상"} · pending 지연 ${attention.overduePending} · failed 지연 ${attention.overdueFailed} · 날짜 미상 ${attention.unknownTimestamp} · 원본 신원 미확인 ${attention.identityUnverified} · 기준 ${input.staleMinutes}분` +
+        (chartIssueDetail ? ` · 차트 기록 기준: ${chartIssueDetail}` : ""),
       impact: "Notion 표시가 원천 기록과 다를 수 있습니다. 수업 전 응답 대기는 동기화 지연으로 분류하지 않습니다.",
-      suggestedAction: "원천 notionSync 상태와 projection worker 결과를 확인하세요. 자동 재시도나 Notion 수정은 수행하지 않습니다.",
+      suggestedAction: "원천 notionSync 상태와 projection worker 결과를 확인하세요. 자동 재시도나 Notion 수정은 수행하지 않습니다." +
+        (kinds?.outOfScopeUnverified ? " 센터 외 기록은 검증된 테스트로 간주하지 않고 확인 대상으로 유지합니다." : ""),
       sourceRefs: issues.slice(0, 20).map(({ doc }) => `${input.collection}/${doc.id}`), autoRepairable: false,
     });
   }
