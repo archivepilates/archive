@@ -7,6 +7,8 @@ import {
 
 export const CONTRACT_LANE = "studiomate-membership-contract-automation";
 const BASELINE_VERSION = 1;
+const MAX_BASELINE_BYTES = 700_000;
+const COVERAGE_FIRST_OBSERVATION_MS = 72 * 60 * 60_000;
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const text = (value) => String(value ?? "").trim();
@@ -123,6 +125,47 @@ export function isFreshContractDiscoverySource(
   );
 }
 
+function coverageSnapshot(rowCount, rowDigest, asOf, sourceImportId) {
+  return {
+    rowCount,
+    ...(typeof rowDigest === "string" && /^[a-f0-9]{64}$/.test(rowDigest) ? { rowDigest } : {}),
+    ...(isUtcTime(asOf) ? { asOf } : {}),
+    ...(typeof sourceImportId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceImportId)
+      ? { sourceImportId } : {}),
+  };
+}
+
+function collectCoverageDiagnostics(previous, source, now, heldIds, rowCounts, fingerprints) {
+  const alreadyHeld = new Set(Array.isArray(previous?.coverageLossIds) ? previous.coverageLossIds : []);
+  return Object.fromEntries(heldIds.map((id) => {
+    const key = hash(["coverage-diagnostic", id]);
+    const latest = coverageSnapshot(rowCounts[id] ?? 0, fingerprints[id], source.downloadedAt, source.sourceImportId);
+    const stored = previous.coverageDiagnostics?.[key];
+    const oldFirst = alreadyHeld.has(id) ? stored?.first : latest;
+    const firstAge = Date.parse(now) - Date.parse(oldFirst?.asOf);
+    const first = Number.isSafeInteger(oldFirst?.rowCount) && oldFirst.rowCount >= 0 &&
+        isUtcTime(oldFirst.asOf) && firstAge >= 0 && firstAge < COVERAGE_FIRST_OBSERVATION_MS &&
+        (!alreadyHeld.has(id) || Date.parse(oldFirst.asOf) <= Date.parse(previous.downloadedAt))
+      ? coverageSnapshot(oldFirst.rowCount, oldFirst.rowDigest, oldFirst.asOf, oldFirst.sourceImportId)
+      : undefined;
+
+    const priorCount = previous.rowCounts[id] ?? 0;
+    const priorDigest = previous.fingerprints[id];
+    // A reconciled member's timestamp is an issuance guard, not necessarily this row set's as-of.
+    const priorAsOf = previous.coverageReconciliations?.[id] ? undefined : previous.observedAtByMember?.[id];
+    const priorSourceId = priorAsOf === previous.downloadedAt ? previous.sourceImportId :
+      first && alreadyHeld.has(id) && priorAsOf && stored?.baseline?.asOf === priorAsOf &&
+      stored.baseline.rowCount === priorCount && stored.baseline.rowDigest === priorDigest
+        ? stored.baseline.sourceImportId : undefined;
+
+    return [key, {
+      baseline: coverageSnapshot(priorCount, priorDigest, priorAsOf, priorSourceId),
+      ...(first ? { first } : {}),
+      latest,
+    }];
+  }));
+}
+
 export async function observeMembershipContractHints({
   db,
   rows,
@@ -198,6 +241,9 @@ export async function observeMembershipContractHints({
     lostRows / priorRows > 0.05)) {
     return review("export_coverage_loss_explicit_review_required");
   }
+  // Capture the new export before replacing held counts and fingerprints with the baseline.
+  const coverageDiagnostics = coverageLossIds.length ?
+    collectCoverageDiagnostics(previous, source, now, coverageLossIds, rowCounts, fingerprints) : undefined;
   for (const id of coverageLossIds) {
     if (Object.hasOwn(previous.fingerprints, id)) {
       fingerprints[id] = previous.fingerprints[id];
@@ -216,13 +262,14 @@ export async function observeMembershipContractHints({
     coverageLossIds.includes(id) || transitions.get(id)?.suppressHint
       ? previousObservedAt(id) : source.downloadedAt,
   ]));
-  if (
-    Buffer.byteLength(JSON.stringify({ fingerprints, rowCounts, observedAtByMember, coverageReconciliations })) > 700_000
-  ) {
+  const baselineData = { fingerprints, rowCounts, observedAtByMember, coverageReconciliations };
+  if (Buffer.byteLength(JSON.stringify(baselineData)) > MAX_BASELINE_BYTES) {
     throw new Error(
       "Contract discovery baseline exceeds safe document size; no writes performed",
     );
   }
+  const diagnosticsFit = coverageDiagnostics &&
+    Buffer.byteLength(JSON.stringify({ ...baselineData, coverageDiagnostics })) <= MAX_BASELINE_BYTES;
   const changes = previous
     ? groups.filter(
         (group) => !coverageLossIds.includes(group.id) &&
@@ -287,6 +334,7 @@ export async function observeMembershipContractHints({
       updatedAt: now,
       mode: "shadow",
       coverageLossIds,
+      ...(diagnosticsFit ? { coverageDiagnostics } : {}),
     });
     return unseen.map(({ group, ref }) => ({
       phoneFingerprint: group.id,

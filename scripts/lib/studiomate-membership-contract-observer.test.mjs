@@ -72,6 +72,7 @@ function memberRows(count = 100) {
 }
 
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const diagnosticKey = (id) => digest(["coverage-diagnostic", id]);
 const rowMultiset = (rows) => contractHintRowCounts(contractObservationGroups(rows)[0]?.hints || []);
 
 function reconcileFixture(db, oldRows, currentRows) {
@@ -296,6 +297,27 @@ test("reconciliation metadata participates in the 700K safety limit", async () =
   assert.deepEqual([...db.records], before);
 });
 
+test("optional coverage diagnostics do not block an accepted baseline near its size limit", async () => {
+  const db = fakeDb();
+  const rows = memberRows();
+  await observeMembershipContractHints({ db, rows, source, now });
+  const reconciled = reconcileFixture(db, [rows[2]], [rows[2]]);
+  const { fingerprints, rowCounts, observedAtByMember, coverageReconciliations } = db.records.get(stateKey);
+  const size = () => Buffer.byteLength(JSON.stringify({ fingerprints, rowCounts, observedAtByMember, coverageReconciliations }));
+  const extraEntrySize = Buffer.byteLength(JSON.stringify({ [digest(0)]: 1 })) - 1;
+  const extraEntries = Math.floor((699_999 - size()) / extraEntrySize);
+  for (let index = 0; index < extraEntries; index++) coverageReconciliations[reconciled].historicalRows[digest(index)] = 1;
+  assert.ok(size() > 699_900 && size() < 700_000);
+
+  const result = await observeMembershipContractHints({
+    db, rows: rows.slice(1), source: { ...nextSource, downloadedAt: "2026-09-14T06:58:00.000Z" }, now,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.coverageReviewCount, 1);
+  assert.equal(result.candidates, 0);
+  assert.equal(Object.hasOwn(db.records.get(stateKey), "coverageDiagnostics"), false);
+});
+
 test("concurrent reconciliation change fails CAS without losing audit metadata or creating hints", async () => {
   const db = fakeDb();
   const rows = memberRows();
@@ -353,6 +375,17 @@ test("one missing member out of 100 does not block an unrelated new candidate", 
   assert.equal(baseline.observedAtByMember[held.id], source.downloadedAt);
   assert.equal(baseline.observedAtByMember[added.id], nextSource.downloadedAt);
   assert.equal(baseline.downloadedAt, nextSource.downloadedAt);
+  const expected = { rowCount: 0, asOf: nextSource.downloadedAt, sourceImportId: nextSource.sourceImportId };
+  assert.deepEqual(baseline.coverageDiagnostics, {
+    [diagnosticKey(held.id)]: {
+      baseline: { rowCount: 1, rowDigest: held.fingerprint, asOf: source.downloadedAt, sourceImportId: source.sourceImportId },
+      first: expected,
+      latest: expected,
+    },
+  });
+  assert.equal(Object.hasOwn(result, "coverageDiagnostics"), false);
+  assert.equal(Object.hasOwn(membershipContractDiscoveryWarning({ membershipContractDiscovery: result }).stdout,
+    "coverageDiagnostics"), false);
   assert.equal(db.records.size, 2);
 });
 
@@ -369,6 +402,10 @@ test("restoring a quarantined ticket row preserves identity and emits no duplica
   assert.equal(partial.candidates, 0);
   assert.equal(db.records.get(stateKey).fingerprints[held.id], held.fingerprint);
   assert.equal(db.records.get(stateKey).rowCounts[held.id], 2);
+  assert.deepEqual(db.records.get(stateKey).coverageDiagnostics[diagnosticKey(held.id)].latest, {
+    rowCount: 1, rowDigest: contractObservationGroups([rows[0]])[0].fingerprint,
+    asOf: nextSource.downloadedAt, sourceImportId: nextSource.sourceImportId,
+  });
   const restored = await observeMembershipContractHints({
     db, rows: complete, source: restoredSource, now,
   });
@@ -377,7 +414,54 @@ test("restoring a quarantined ticket row preserves identity and emits no duplica
   assert.deepEqual(restored.coverageLossIds, []);
   assert.equal(db.records.get(stateKey).fingerprints[held.id], held.fingerprint);
   assert.equal(db.records.get(stateKey).observedAtByMember[held.id], restoredSource.downloadedAt);
+  assert.equal(Object.hasOwn(db.records.get(stateKey), "coverageDiagnostics"), false);
   assert.equal(db.records.size, 1);
+});
+
+test("ongoing holds keep bounded first and latest evidence without moving the baseline", async () => {
+  const db = fakeDb();
+  const rows = memberRows();
+  const [held] = contractObservationGroups([rows[0]]);
+  const key = diagnosticKey(held.id);
+  await observeMembershipContractHints({ db, rows, source, now });
+  await observeMembershipContractHints({ db, rows: rows.slice(1), source: nextSource, now });
+  const initial = structuredClone(db.records.get(stateKey).coverageDiagnostics[key]);
+
+  await observeMembershipContractHints({ db, rows: rows.slice(1), source: restoredSource, now });
+  const recent = db.records.get(stateKey).coverageDiagnostics[key];
+  assert.deepEqual(recent.first, initial.first);
+  assert.deepEqual(recent.baseline, initial.baseline);
+  assert.equal(recent.latest.sourceImportId, restoredSource.sourceImportId);
+
+  const expiredSource = { ...source, sourceImportId: "later-import", downloadedAt: "2026-09-17T06:59:00Z" };
+  const result = await observeMembershipContractHints({
+    db, rows: rows.slice(1), source: expiredSource, now: "2026-09-17T07:00:00Z",
+  });
+  const baseline = db.records.get(stateKey);
+  assert.deepEqual(result.coverageLossIds, [held.id]);
+  assert.equal(result.candidates, 0);
+  assert.equal(result.sends, 0);
+  assert.equal(baseline.rowCounts[held.id], 1);
+  assert.equal(baseline.observedAtByMember[held.id], source.downloadedAt);
+  assert.deepEqual(baseline.coverageDiagnostics[key], {
+    baseline: { rowCount: 1, rowDigest: held.fingerprint, asOf: source.downloadedAt },
+    latest: { rowCount: 0, asOf: expiredSource.downloadedAt, sourceImportId: expiredSource.sourceImportId },
+  });
+});
+
+test("legacy holds do not acquire invented first or prior import provenance", async () => {
+  const db = fakeDb();
+  const rows = memberRows();
+  const [held] = contractObservationGroups([rows[0]]);
+  await observeMembershipContractHints({ db, rows, source, now });
+  await observeMembershipContractHints({ db, rows: rows.slice(1), source: nextSource, now });
+  delete db.records.get(stateKey).coverageDiagnostics;
+  const result = await observeMembershipContractHints({ db, rows: rows.slice(1), source: restoredSource, now });
+  assert.deepEqual(result.coverageLossIds, [held.id]);
+  assert.deepEqual(db.records.get(stateKey).coverageDiagnostics[diagnosticKey(held.id)], {
+    baseline: { rowCount: 1, rowDigest: held.fingerprint, asOf: source.downloadedAt },
+    latest: { rowCount: 0, asOf: restoredSource.downloadedAt, sourceImportId: restoredSource.sourceImportId },
+  });
 });
 
 test("repeated quarantine retains the old member bound and selects an issuance from the gap", async () => {
