@@ -412,6 +412,52 @@ test("Notion stable findings resolve for fully verified aliases, never a capped 
   assert.equal(resolves(coverage, healthy), true);
 });
 
+test("Notion chart report labels verified fixtures and submitted backlog without hiding historical or undated issues", async () => {
+  const failed = { notionSync: { status: "failed", failedAt: new Date(0) } };
+  const fixture = { ...failed, isTest: true, source: "notion_projection_live_canary", studioId: "notion-live-canary",
+    recordId: "0", requestId: "0", memberId: "0", staffId: "0", bookingId: "0", memberPhone: "", staffPhone: "" };
+  const rows = [fixture, { ...failed, studioId: "5330", postSubmittedAt: new Date(0) }, { notionSync: { status: "pending" } }];
+  const audit = await notionAudit(rows);
+  const finding = audit.findings[0];
+  const chart = audit.checked.find(({ id }) => id === "notion:privateLessonChartRecords");
+  assert.equal(chart.coverage.complete, true);
+  assert.deepEqual({ ...chart.chartIssueKinds }, { verifiedFixture: 1, outOfScopeUnverified: 0, submittedProjection: 1,
+    preSubmitIdentityHold: 0, identityHoldWithProjectionEvidence: 0, other: 1 });
+  assert.equal(chart.issueRefs.length, 3);
+  assert.match(finding.cause, /확인필요 3건.*날짜 미상 1.*제출 증거 있음 1.*검증용 데이터 1/);
+  assert.equal(audit.completedChecks.has(finding.checkKey), false);
+  const capped = await notionAudit([...rows, ...Array(247).fill(failed)]);
+  assert.equal(capped.findings[0].checkKey, "notion:privateLessonChartRecords:coverage");
+  assert.match(capped.findings[1].cause, /250건 이상/);
+  assert.equal(resolves(finding, capped), false);
+  const survey = await notionAudit(rows, null, { collectionName: "privateSurveyResponses" });
+  assert.doesNotMatch(survey.findings[0].cause, /검증용 데이터/);
+});
+
+test("linked identity holds and out-of-scope records with no fixture provenance stay actionable", async () => {
+  const failed = { status: "failed", failedAt: new Date(0),
+    error: "Notion 회원 폴더 자동 연결 확인 필요: 회원·강사·제출 원본 신원이 일치하지 않습니다." };
+  const linked = Array.from({ length: 6 }, (_, i) => ({ studioId: "5330", recordId: String(i), requestId: String(i),
+    gptStatus: "waiting_post", ...(i < 2 ? { cancelledAt: new Date(0) } : {}),
+    notionSync: i < 3 ? { ...failed, pageId: "synthetic-member-page" }
+      : { ...failed, instructorPageId: "synthetic-instructor-page", syncedAt: new Date(0) },
+  }));
+  const unknownScope = Array.from({ length: 2 }, () => ({ studioId: "non-production-scope", prePlan: { synthetic: true },
+    postRecord: { synthetic: true }, notionSync: failed }));
+  const audit = await notionAudit([...linked, ...unknownScope]);
+  const chart = audit.checked.find(({ id }) => id === "notion:privateLessonChartRecords");
+  assert.deepEqual({ ...chart.chartIssueKinds }, { verifiedFixture: 0, outOfScopeUnverified: 2, submittedProjection: 0,
+    preSubmitIdentityHold: 0, identityHoldWithProjectionEvidence: 6, other: 0 });
+  assert.equal(chart.overdueFailed, 8);
+  assert.equal(chart.cancelledWithoutSubmission, 0);
+  assert.equal(chart.issueRefs.length, 8);
+  const finding = audit.findings[0];
+  assert.equal(finding.severity, "action_required");
+  assert.match(finding.cause, /확인필요 8건.*기존 연결·동기화 흔적이 있는 신원 보류 6.*센터 외·테스트 출처 미확인 2/);
+  assert.match(finding.suggestedAction, /검증된 테스트로 간주하지 않고 확인 대상으로 유지/);
+  assert.equal(audit.completedChecks.has(finding.checkKey), false);
+});
+
 // Exercise both real persistence paths against synthetic in-memory collections only.
 function notionFindingStore() {
   const rows = new Map();

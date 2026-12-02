@@ -53,20 +53,30 @@ export function canAutoRetryQueueDocument(collection, data, options = {}) {
   return classifyQueueDocument(data, options).state === "stuck_processing";
 }
 
+const NOTION_IDENTITY_UNVERIFIED = "Notion 회원 폴더 자동 연결 확인 필요: 회원·강사·제출 원본 신원이 일치하지 않습니다.";
+
+function hasNotionAnswers(data) {
+  return [data.prePlan, data.postRecord, data.preAnswers, data.postAnswers]
+    .some((answers) => answers && (typeof answers !== "object" || Object.keys(answers).length > 0));
+}
+
+function hasNotionReportWork(data) {
+  return [data.gptTaskId, data.gptSourceHash, data.gptDraftSummary, data.gptDraftNextDirection,
+    data.publicSummary, data.publicNextDirection, data.publicReportUrl, data.publicReportCanonicalUrl,
+    data.media, data.publicReportApproval, data.approvedReportSnapshot, data.sentReportSnapshot,
+    data.legacySentReportSnapshot, data.manualReportEdit].some(Boolean);
+}
+
 export function classifyNotionDocument(data, { nowMs = Date.now(), staleMinutes = 60 } = {}) {
   if (data?.notionProjectionControl?.aliasOfRecordId) return { state: "alias", needsAttention: false };
   const sync = data?.notionSync;
   // Request.status describes lesson workflow, never the Notion projection queue.
   if (!["pending", "failed"].includes(sync?.status)) return { state: "inactive", needsAttention: false };
   if (data.surveyType === "group") return { state: "not_applicable", needsAttention: false };
-  const hasAnswers = [data.prePlan, data.postRecord, data.preAnswers, data.postAnswers]
-    .some((answers) => answers && (typeof answers !== "object" || Object.keys(answers).length > 0));
+  const hasAnswers = hasNotionAnswers(data);
   if (sync.status === "pending" && sync.deferredReason === "cancelled_without_submission" &&
     sync.deferredVersion && !sync.error && data.cancelledAt && data.gptStatus === "waiting_post" &&
-    ![data.gptTaskId, data.gptSourceHash, data.gptDraftSummary, data.gptDraftNextDirection,
-      data.publicSummary, data.publicNextDirection, data.publicReportUrl, data.publicReportCanonicalUrl,
-      data.media, data.publicReportApproval, data.approvedReportSnapshot, data.sentReportSnapshot,
-      data.legacySentReportSnapshot, data.manualReportEdit].some(Boolean) &&
+    !hasNotionReportWork(data) &&
     !data.preSubmittedAt && !data.postSubmittedAt && !hasAnswers && !data.notionPageId && !data.notionPageUrl &&
     !data.notionProjectionControl?.memberPageId && !sync.instructorPageId && !sync.instructorPageUrl &&
     !sync.pageId && !sync.pageUrl && !sync.creationTitle && !sync.syncedAt && !sync.sourceVersion &&
@@ -89,15 +99,43 @@ export function classifyNotionDocument(data, { nowMs = Date.now(), staleMinutes 
     ageMinutes, needsAttention: ageMinutes > staleMinutes };
 }
 
-export function notionAttentionSummary(states) {
+function chartIssueKind({ id, data }) {
+  const sync = data.notionSync;
+  // Match the server-written canary envelope, not a name or ID pattern.
+  if (data.isTest === true && data.source === "notion_projection_live_canary" &&
+    data.studioId === "notion-live-canary" && data.memberPhone === "" && data.staffPhone === "" &&
+    id && [data.recordId, data.requestId, data.bookingId, data.memberId, data.staffId].every((key) => key === id)) {
+    return "verifiedFixture";
+  }
+  const studio = typeof data.studioId === "string" ? data.studioId.trim() : "";
+  // Outside the production studio does not prove fixture provenance, even with submission content.
+  if (data.studioId !== "5330") return studio && studio !== "5330" ? "outOfScopeUnverified" : "other";
+  if (data.preSubmittedAt || data.postSubmittedAt || hasNotionAnswers(data)) return "submittedProjection";
+  // The report has the chart record only. This is a label, never recovery or proof of no submission.
+  if (id && data.recordId === id && data.requestId === id &&
+    sync?.status === "failed" && sync.error === NOTION_IDENTITY_UNVERIFIED) {
+    if ([data.notionProjectionControl?.memberPageId, data.notionPageId, data.notionPageUrl, sync.instructorPageId,
+      sync.instructorPageUrl, sync.pageId, sync.pageUrl, sync.syncedAt, sync.sourceVersion].some(Boolean)) {
+      return "identityHoldWithProjectionEvidence";
+    }
+    if (data.gptStatus === "waiting_post" && !data.cancelledAt && !hasNotionReportWork(data) &&
+      !sync.creationTitle && !sync.leaseToken && !data.notionProjectionLease?.token) return "preSubmitIdentityHold";
+  }
+  return "other";
+}
+
+export function notionAttentionSummary(states, { privateChart = false } = {}) {
   const issues = states.filter((row) => row.needsAttention);
+  const chartIssueKinds = { verifiedFixture: 0, outOfScopeUnverified: 0, submittedProjection: 0,
+    preSubmitIdentityHold: 0, identityHoldWithProjectionEvidence: 0, other: 0 };
+  if (privateChart) for (const { doc } of issues) chartIssueKinds[chartIssueKind(doc)]++;
   return {
     count: issues.length,
     overduePending: issues.filter((row) => row.state === "overdue_pending").length,
     overdueFailed: issues.filter((row) => row.state === "overdue_failed").length,
     unknownTimestamp: issues.filter((row) => row.state === "timestamp_unavailable").length,
-    identityUnverified: issues.filter((row) => row.doc?.data?.notionSync?.error ===
-      "Notion 회원 폴더 자동 연결 확인 필요: 회원·강사·제출 원본 신원이 일치하지 않습니다.").length,
+    identityUnverified: issues.filter((row) => row.doc?.data?.notionSync?.error === NOTION_IDENTITY_UNVERIFIED).length,
+    ...(privateChart ? { chartIssueKinds } : {}),
     sourceIds: issues.map((row) => row.doc.id),
   };
 }
