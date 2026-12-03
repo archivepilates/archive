@@ -146,7 +146,7 @@ export function mountCleaningChecklist(host, runtime, access) {
         });
         if (retry) actions.append(button("같은 기록 다시 확인", () => record(id, retry.status, retry.note), true));
         else {
-          actions.append(button("완료 기록", () => record(id, "done", ""), true),
+          actions.append(button("청소완료", () => record(id, "done", ""), true),
             button("확인 필요", () => { noteForm.hidden = !noteForm.hidden; if (!noteForm.hidden) input.focus(); }));
         }
         card.append(actions, noteForm);

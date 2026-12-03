@@ -8,7 +8,7 @@ const repoRoot = path.resolve(__dirname, "..");
 
 const required = [
   { file: "core/center-management/index.html", label: "CORE cleaning entry", markers: ["data-cleaning-checklist", "../assets/app.js", "../assets/cleaning-checklist.css"] },
-  { file: "core/assets/cleaning-checklist.js", label: "CORE cleaning records", markers: ["coreCleaningChecklist", "완료 기록", "최근 2일", "yesterdayByItem", "Asia/Seoul"] },
+  { file: "core/assets/cleaning-checklist.js", label: "CORE cleaning records", markers: ["coreCleaningChecklist", "청소완료", "최근 2일", "yesterdayByItem", "Asia/Seoul"] },
   {
     file: "core/climate/index.html",
     label: "operator LG climate control entry",
