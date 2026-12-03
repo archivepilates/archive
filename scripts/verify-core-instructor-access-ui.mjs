@@ -1384,7 +1384,7 @@ async function runCase(page, base, kind, name) {
       assert.equal(await supplies.getByText(/어제 경고 기록자/).count(), 0);
       assert.match(await supplies.getAttribute("style"), /#ff8a54/);
       assert.equal(await tint(), "rgb(255, 213, 193)");
-      assert.equal(await page.getByRole("button", { name: "완료 기록", exact: true }).count(), 2);
+      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), 2);
       await page.getByText("청소구역 관리", { exact: true }).click();
       await page.getByLabel("구역 이름").fill("현관");
       await page.getByLabel("작업 안내").fill("발매트 털기");
@@ -1405,9 +1405,9 @@ async function runCase(page, base, kind, name) {
       const requests = await page.evaluate(() => window.__coreFirebaseQA.callables.filter(c => c.action === "read"));
       assert.ok(requests.some(c => c.date === "2026-10-10"));
       assert.ok(requests.every(c => !c.date || c.date === "2026-10-10"));
-      await supplies.getByRole("button", { name: "완료 기록", exact: true }).click();
+      await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:16 QA 관리자.*완료 1회/).waitFor();
-      await supplies.getByRole("button", { name: "완료 기록", exact: true }).click();
+      await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:17 QA 관리자.*완료 2회/).waitFor();
       await page.getByText("완료 1/2", { exact: false }).waitFor();
       assert.match(await supplies.getAttribute("style"), /#323c67/);
@@ -1419,14 +1419,14 @@ async function runCase(page, base, kind, name) {
       await page.getByRole("button", { name: "새로고침", exact: true }).click();
       await page.getByText(/어제 완료기록을 다시 확인하지 못했어요/).waitFor();
       await supplies.getByText("완료기록 3건 · 최근 2일", { exact: true }).waitFor();
-      assert.ok(await supplies.getByRole("button", { name: "완료 기록", exact: true }).isEnabled());
+      assert.ok(await supplies.getByRole("button", { name: "청소완료", exact: true }).isEnabled());
     } else {
       assert.equal(await page.getByText("청소구역 관리", { exact: true }).count(), 0);
-      await supplies.getByRole("button", { name: "완료 기록", exact: true }).click();
+      await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByRole("button", { name: "같은 기록 다시 확인", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:15 QA 강사.*완료 1회/).waitFor();
       assert.equal(await tint(), "rgb(217, 241, 192)");
-      await supplies.getByRole("button", { name: "완료 기록", exact: true }).click();
+      await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:16 QA 강사.*완료 2회/).waitFor();
       assert.match(await supplies.getAttribute("style"), /#c9aaf4/);
       await supplies.getByText("완료기록 2건 · 오늘", { exact: true }).click();
