@@ -3,14 +3,11 @@ const time = new Intl.DateTimeFormat("ko-KR", {
   timeZone, year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
 });
 const seoulWeekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
-// Match the StudioMate swatches used by the existing cleaning actor palette.
-const eunyoung = { name: "정은영", role: "부원장", color: "#c9aaf4" };
-const yuri = { name: "정유리", role: "강사", color: "#96d750" };
-const minjin = { name: "배민진", role: "원장", color: "#ff8a54" };
 const dutyWeek = [
-  ["Mon", "월요일", eunyoung], ["Tue", "화요일", yuri], ["Wed", "수요일", eunyoung],
-  ["Thu", "목요일", yuri], ["Fri", "금요일", minjin], ["Sat", "토요일", yuri], ["Sun", "일요일", minjin],
+  ["Mon", "월요일"], ["Tue", "화요일"], ["Wed", "수요일"], ["Thu", "목요일"],
+  ["Fri", "금요일"], ["Sat", "토요일"], ["Sun", "일요일"],
 ];
+const dutyRosterCleanup = new WeakMap();
 const previousDay = date => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
 const areaIconPaths = {
   trash: "M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7",
@@ -67,25 +64,48 @@ function button(value, handler, primary = false) {
   return node;
 }
 
-function mountDutyRoster(section, alive) {
+function isDutyRoster(roster) {
+  return Array.isArray(roster) && roster.length === dutyWeek.length && dutyWeek.every(([weekday], index) => {
+    const entry = roster[index];
+    return entry && typeof entry === "object" && !Array.isArray(entry) && entry.weekday === weekday &&
+      typeof entry.name === "string" && entry.name.trim() &&
+      typeof entry.role === "string" && entry.role.trim() &&
+      typeof entry.color === "string" && /^#[0-9a-f]{6}$/i.test(entry.color);
+  });
+}
+
+function mountDutyRoster(host, anchor, roster, alive) {
+  const section = make("section", null, "cleaning-duty");
   const days = make("ol", null, "cleaning-duty-days");
   days.setAttribute("role", "list");
   let current;
-  const entries = new Map(dutyWeek.map(([weekday, label, { name, role, color }]) => {
+  let timer;
+  const entries = new Map(roster.map(({ weekday, name, role, color }, index) => {
     const item = make("li", null, "cleaning-duty-day");
     const person = make("span", name, "cleaning-duty-person");
     person.append(" ", make("span", role, "cleaning-duty-role"));
     const marker = make("span", "오늘 당번", "cleaning-duty-today");
     marker.hidden = true;
-    item.append(make("span", label, "cleaning-duty-weekday"), person, marker);
+    item.append(make("span", dutyWeek[index][1], "cleaning-duty-weekday"), person, marker);
     item.style.setProperty("--cleaning-duty-color", color);
     item.style.setProperty("--cleaning-duty-tint", cardTint(color));
     days.append(item);
     return [weekday, { item, marker }];
   }));
   section.append(make("h3", "요일별 청소 당번"), days);
+  anchor.before(section);
+  function dispose() {
+    clearTimeout(timer);
+    section.remove();
+    document.removeEventListener("core-instructor-signed-out", dispose);
+    window.removeEventListener("pagehide", dispose);
+    dutyRosterCleanup.delete(host);
+  }
   function refresh() {
-    if (!section.isConnected || !alive()) return;
+    if (!section.isConnected || !alive()) {
+      dispose();
+      return;
+    }
     const now = Date.now();
     const next = entries.get(seoulWeekday.format(now));
     if (next !== current) {
@@ -98,17 +118,20 @@ function mountDutyRoster(section, alive) {
       current = next;
     }
     // Recheck at the start of each minute, including Seoul midnight.
-    setTimeout(refresh, 60_000 - now % 60_000);
+    timer = setTimeout(refresh, 60_000 - now % 60_000);
   }
+  dutyRosterCleanup.set(host, dispose);
+  document.addEventListener("core-instructor-signed-out", dispose);
+  window.addEventListener("pagehide", dispose);
   refresh();
 }
 
 export function mountCleaningChecklist(host, runtime, access) {
   const uid = runtime.authClient.currentUser?.uid;
   const manager = access.role === "manager";
-  const alive = () => host.isConnected && Boolean(uid) && runtime.authClient.currentUser?.uid === uid;
   const call = runtime.httpsCallable(runtime.functionsClient, "coreCleaningChecklist");
   const board = make("section", null, "cleaning-board");
+  const alive = () => board.isConnected && Boolean(uid) && runtime.authClient.currentUser?.uid === uid;
   const header = make("header", null, "cleaning-bar cleaning-heading");
   const day = make("span", null, "cleaning-date");
   const summary = make("p", null, "cleaning-summary");
@@ -129,10 +152,9 @@ export function mountCleaningChecklist(host, runtime, access) {
   header.append(make("h1", "센터관리"), reload);
   const checklistHeading = make("div", null, "cleaning-bar cleaning-section-heading");
   checklistHeading.append(make("h2", "청소 체크리스트"), day);
-  const roster = make("section", null, "cleaning-duty");
-  board.append(header, summary, checklistHeading, roster, message, catalog, list);
+  board.append(header, summary, checklistHeading, message, catalog, list);
+  dutyRosterCleanup.get(host)?.();
   host.replaceChildren(board);
-  mountDutyRoster(roster, alive);
   function status(text, error = false) {
     message.textContent = text;
     message.toggleAttribute("data-error", error);
@@ -290,6 +312,7 @@ export function mountCleaningChecklist(host, runtime, access) {
     } finally { if (alive()) setBusy(false); }
   }
   async function fetchBoard() {
+    dutyRosterCleanup.get(host)?.();
     const { data } = await call({ action: "read" });
     if (!alive()) return false;
     if (data.date !== data.today) throw new Error("Expected today's cleaning checklist");
@@ -312,8 +335,10 @@ export function mountCleaningChecklist(host, runtime, access) {
     if (!alive()) return false;
     if (model?.today !== data.today) open.clear();
     for (const [itemId, request] of pending) if (request.date !== data.today) pending.delete(itemId);
-    model = { ...data, previousRecords };
+    const { dutyRoster, ...checklist } = data;
+    model = { ...checklist, previousRecords };
     paint();
+    if (isDutyRoster(dutyRoster)) mountDutyRoster(host, message, dutyRoster, alive);
     return historyReady;
   }
   async function read() {
