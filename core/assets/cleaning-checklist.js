@@ -1,6 +1,16 @@
+const timeZone = "Asia/Seoul";
 const time = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  timeZone, year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
 });
+const seoulWeekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+// Match the StudioMate swatches used by the existing cleaning actor palette.
+const eunyoung = { name: "정은영", role: "부원장", color: "#c9aaf4" };
+const yuri = { name: "정유리", role: "강사", color: "#96d750" };
+const minjin = { name: "배민진", role: "원장", color: "#ff8a54" };
+const dutyWeek = [
+  ["Mon", "월요일", eunyoung], ["Tue", "화요일", yuri], ["Wed", "수요일", eunyoung],
+  ["Thu", "목요일", yuri], ["Fri", "금요일", minjin], ["Sat", "토요일", yuri], ["Sun", "일요일", minjin],
+];
 const previousDay = date => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
 const areaIcons = new Map([
   ["coffee", "☕"], ["sink", "🚰"], ["locker", "👕"], ["shower", "🚿"],
@@ -45,6 +55,42 @@ function button(value, handler, primary = false) {
   return node;
 }
 
+function mountDutyRoster(section, alive) {
+  const days = make("ol", null, "cleaning-duty-days");
+  days.setAttribute("role", "list");
+  let current;
+  const entries = new Map(dutyWeek.map(([weekday, label, { name, role, color }]) => {
+    const item = make("li", null, "cleaning-duty-day");
+    const person = make("span", name, "cleaning-duty-person");
+    person.append(" ", make("span", role, "cleaning-duty-role"));
+    const marker = make("span", "오늘 당번", "cleaning-duty-today");
+    marker.hidden = true;
+    item.append(make("span", label, "cleaning-duty-weekday"), person, marker);
+    item.style.setProperty("--cleaning-duty-color", color);
+    item.style.setProperty("--cleaning-duty-tint", cardTint(color));
+    days.append(item);
+    return [weekday, { item, marker }];
+  }));
+  section.append(make("h3", "요일별 청소 당번"), days);
+  function refresh() {
+    if (!section.isConnected || !alive()) return;
+    const now = Date.now();
+    const next = entries.get(seoulWeekday.format(now));
+    if (next !== current) {
+      if (current) {
+        current.item.removeAttribute("aria-current");
+        current.marker.hidden = true;
+      }
+      next.item.setAttribute("aria-current", "date");
+      next.marker.hidden = false;
+      current = next;
+    }
+    // Recheck at the start of each minute, including Seoul midnight.
+    setTimeout(refresh, 60_000 - now % 60_000);
+  }
+  refresh();
+}
+
 export function mountCleaningChecklist(host, runtime, access) {
   const uid = runtime.authClient.currentUser?.uid;
   const manager = access.role === "manager";
@@ -71,8 +117,10 @@ export function mountCleaningChecklist(host, runtime, access) {
   header.append(make("h1", "센터관리"), reload);
   const checklistHeading = make("div", null, "cleaning-bar cleaning-section-heading");
   checklistHeading.append(make("h2", "청소 체크리스트"), day);
-  board.append(header, summary, checklistHeading, message, catalog, list);
+  const roster = make("section", null, "cleaning-duty");
+  board.append(header, summary, checklistHeading, roster, message, catalog, list);
   host.replaceChildren(board);
+  mountDutyRoster(roster, alive);
   function status(text, error = false) {
     message.textContent = text;
     message.toggleAttribute("data-error", error);

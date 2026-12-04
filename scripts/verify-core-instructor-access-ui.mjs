@@ -1358,11 +1358,82 @@ async function currentRefreshDowngrade(page, base, name) {
   return { ...state, currentRefreshDowngrade: true };
 }
 
+const expectedDutyWeek = [
+  ["월요일", "정은영 부원장", "#c9aaf4"], ["화요일", "정유리 강사", "#96d750"],
+  ["수요일", "정은영 부원장", "#c9aaf4"], ["목요일", "정유리 강사", "#96d750"],
+  ["금요일", "배민진 원장", "#ff8a54"], ["토요일", "정유리 강사", "#96d750"],
+  ["일요일", "배민진 원장", "#ff8a54"],
+];
+async function checkCleaningDuty(page, checkWeek, timezone) {
+  const roster = page.locator(".cleaning-duty");
+  await roster.getByRole("heading", { name: "요일별 청소 당번", exact: true }).waitFor();
+  const days = roster.getByRole("list").getByRole("listitem");
+  assert.deepEqual(await days.locator(".cleaning-duty-weekday").allTextContents(), expectedDutyWeek.map(row => row[0]));
+  assert.deepEqual(await days.locator(".cleaning-duty-person").allTextContents(), expectedDutyWeek.map(row => row[1]));
+  assert.equal(await roster.locator("button, a, [tabindex]").count(), 0);
+  const layout = await roster.evaluate(node => {
+    const list = node.querySelector("ol");
+    return {
+      columns: getComputedStyle(list).gridTemplateColumns.split(" ").length,
+      overflow: [...list.children, list, node].some(item => item.scrollWidth > item.clientWidth + 1),
+    };
+  });
+  assert.equal(layout.overflow, false, "Duty roster fits its available width");
+  if (page.viewportSize().width <= 390) assert.equal(layout.columns, 4);
+  if (page.viewportSize().width === 1440) assert.equal(layout.columns, 7);
+
+  async function checkToday(index) {
+    const current = roster.locator('[aria-current="date"]');
+    const visibleMarker = roster.getByText("오늘 당번", { exact: true }).filter({ visible: true });
+    assert.equal(await current.count(), 1);
+    assert.equal(await visibleMarker.count(), 1);
+    assert.equal(await current.locator(".cleaning-duty-weekday").textContent(), expectedDutyWeek[index][0]);
+    assert.equal(await current.getByText("오늘 당번", { exact: true }).isVisible(), true);
+    assert.equal(await current.evaluate(node => node.style.getPropertyValue("--cleaning-duty-color")), expectedDutyWeek[index][2]);
+    assert.notEqual(await current.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
+    assert.ok((await days.evaluateAll(nodes => nodes.filter(node => !node.hasAttribute("aria-current"))
+      .map(node => getComputedStyle(node).backgroundColor))).every(color => color === "rgb(255, 255, 255)"));
+  }
+  await checkToday(6);
+  if (!checkWeek) return;
+
+  const calls = () => page.evaluate(() => window.__coreFirebaseQA.callables.length);
+  const before = await calls();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  try {
+    for (let index = 0; index < 7; index++) {
+      const localHour = timezone === "Pacific/Kiritimati" ? "12" : "00";
+      await page.clock.setSystemTime(new Date(`2026-12-${7 + index < 10 ? "0" : ""}${7 + index}T${localHour}:00:00Z`));
+      await page.clock.fastForward(60_001);
+      const weekday = await page.evaluate(() => new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(Date.now()));
+      assert.notEqual(weekday, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index]);
+      await checkToday(index);
+    }
+    for (const [at, prior, next] of [
+      ["2026-12-06T15:00:00.000Z", 6, 0],
+      ["2026-12-31T15:00:00.000Z", 3, 4],
+    ]) {
+      await page.clock.setSystemTime(Date.parse(at) - 61_001);
+      await page.clock.fastForward(61_000);
+      await checkToday(prior);
+      await page.clock.runFor(1);
+      await checkToday(next);
+    }
+  } finally {
+    await page.clock.resume();
+  }
+  assert.equal(await calls(), before, "Duty changes do not access the checklist backend");
+}
+
 async function runCase(page, base, kind, name) {
   if (kind === "cleaning" || kind === "manager-cleaning") {
     const manager = kind.startsWith("manager");
     await page.getByRole("heading", { name: "청소 체크리스트", exact: true }).waitFor();
     await page.getByText("완료 0/3", { exact: false }).waitFor();
+    await checkCleaningDuty(page, false);
+    if (base === "/" && manager && [320, 1440].includes(page.viewportSize().width)) {
+      await page.locator(".cleaning-duty").screenshot({ path: path.join(output, `${name}-duty.png`) });
+    }
     const supplies = page.getByRole("article").filter({ hasText: "샤워실 비품 보충" });
     await supplies.getByText("미기록", { exact: true }).waitFor();
     assert.equal(await supplies.getAttribute("data-state"), "unrecorded");
@@ -1455,6 +1526,9 @@ async function runCase(page, base, kind, name) {
       assert.equal(requests.length, 4);
       assert.equal(requests[0].requestId, requests[1].requestId);
       assert.notEqual(requests[1].requestId, requests[2].requestId);
+    }
+    if (base === "/" && page.viewportSize().width === 390) {
+      await checkCleaningDuty(page, true, manager ? "Pacific/Kiritimati" : "America/Los_Angeles");
     }
     const state = await telemetry(page);
     assert.equal(state.events[0]?.name, "getCoreAccessSession");
@@ -1751,9 +1825,11 @@ function routeFor(base, kind) {
 async function attemptCase(base, viewport, kind, retry) {
   const fixture = await seedFixture(["home", "private", "sequence"].includes(kind) || kind.startsWith("blocked-") ? "instructor" : kind);
   const name = `${base === "/" ? "root" : "core"}-${viewport.width}-${kind.replace(/[^a-z0-9-]/g, "-")}-${retry}`;
+  const timezoneId = kind === "cleaning" ? "America/Los_Angeles" :
+    kind === "manager-cleaning" ? "Pacific/Kiritimati" : "Asia/Seoul";
   const context = await browser.newContext({
     viewport, hasTouch: viewport.width <= 390, isMobile: viewport.width <= 390,
-    locale: "ko-KR", timezoneId: "Asia/Seoul", reducedMotion: "reduce", serviceWorkers: "block",
+    locale: "ko-KR", timezoneId, reducedMotion: "reduce", serviceWorkers: "block",
     storageState: { cookies: [], origins: [{ origin, localStorage: [
       { name: "core-ui-fixture", value: fixture.id }, { name: "core-ui-user", value: kind === "logged-out" ? "" : fixture.uid },
     ] }] },
@@ -1798,7 +1874,9 @@ async function attemptCase(base, viewport, kind, retry) {
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on("pageerror", error => pageErrors.push(error.message));
-    if (kind.endsWith("destination-timeout")) await page.clock.install({ time: new Date(fixedTime) });
+    if (kind.endsWith("destination-timeout") || ["cleaning", "manager-cleaning"].includes(kind)) {
+      await page.clock.install({ time: new Date(fixedTime) });
+    }
     else await page.clock.setFixedTime(new Date(fixedTime));
     await page.goto(`${origin}${routeFor(base, kind)}`, { waitUntil: "commit" });
     await page.getByTestId("qa-operator-shell").waitFor({ state: "attached" });
