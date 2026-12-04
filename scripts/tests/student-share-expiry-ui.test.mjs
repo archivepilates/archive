@@ -35,6 +35,7 @@ test('expiry operating note fits mobile, tablet and desktop without external req
         });
         assert(data.left>=0&&data.right<=width);assert(data.scroll<=data.client+1);assert.deepEqual(data.issues,[]);
         assert.match(data.text,/960시간/);assert.match(data.text,/e-2/);assert.match(data.text,/만료 전에는 아임웹 원격 조회/);
+        assert.match(data.text,/점검 도중 새로 만료된 권한/);assert.match(data.text,/회원정보·원본 응답은 넣지 않습니다/);
         await page.screenshot({path:new URL(`rules-${width}.png`,output).pathname});
       });
       assert.equal(await page.locator('script').count(),0);

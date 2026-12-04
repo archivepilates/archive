@@ -318,7 +318,8 @@ for (const [name, invalidResults] of [
   test(`runExpiryWorker rejects ${name} execution results rather than claiming completion`, async t => {
     const f = fixture(t); f.execute = invalidResults;
     const result = await f.run();
-    assert.deepEqual(result, { ok: false, status: 'review_required', errorCode: 'EXPIRY_REVIEW_REQUIRED', retryWrites: false });
+    assert.deepEqual(result, { ok: false, status: 'review_required', errorCode: 'EXPIRY_REVIEW_REQUIRED', retryWrites: false,
+      observedAt: END, failureDetails: { phase: 'expiry_result_validation' } });
     assert.deepEqual(f.executions, [{ args: ['--apply'] }]);
     assert.deepEqual(f.events, ['acquire', 'read', 'execute', 'notify', 'release']);
     assert.equal(f.notices.length, 1);
@@ -355,7 +356,8 @@ for (const status of ['intent', 'result_unknown']) {
     noRemoteCalls(f);
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await f.run();
-      assert.deepEqual(result, { ok: false, status: 'review_required', errorCode: 'EXPIRY_UNKNOWN_RESULT', retryWrites: false });
+      assert.deepEqual(result, { ok: false, status: 'review_required', errorCode: 'EXPIRY_UNKNOWN_RESULT', retryWrites: false,
+        observedAt: iso(f.clock), failureDetails: { phase: 'expiry_unknown_outcome' } });
       f.clock += HOUR;
     }
     assert.deepEqual(f.executions, []);
@@ -415,6 +417,7 @@ test('runExpiryWorker releases its lock when reading ledgers throws', async t =>
   const result = await f.run();
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, 'EXPIRY_REVIEW_REQUIRED');
+  assert.deepEqual(result.failureDetails, { phase: 'expiry_ledger_read' });
   assert.deepEqual(f.executions, []);
   assert.equal(f.notices.length, 1);
   assert.equal(f.releases, 1);
@@ -601,6 +604,56 @@ test('runExpiryWorker protected-expiry backoff never skips the next future expir
   assert.equal(f.notices.length, 0);
   assert.equal(f.releases, 3);
   assert.equal(f.held, false);
+});
+
+test('a grant expiring during a run is picked up at the next wake, even with a protected grant', async t => {
+  const f = fixture(t, { rows: terminal(ledgers()) });
+  const [staff, later] = f.rows;
+  staff.state = ledger(staff.source);
+  later.state = ledger(later.source, { start: START_MS + 60_000 });
+  f.execute = () => {
+    if (f.executions.length === 1) {
+      f.clock += 61_000; // The later source saw not_due before the pass finished.
+      return results(['staff_access_preserved', 'not_due']);
+    }
+    Object.assign(later.state.entitlements[MEMBER], { status: 'revoked', revocation: { status: 'verified' } });
+    return results(['staff_access_preserved', 'remove_group_only']);
+  };
+  assert.equal((await f.run()).due, 2);
+  assert.equal(f.readState().nextReviewAt, iso(END_MS + 60_000));
+  assert.equal(f.readState().reviewStartedAt, END);
+  f.clock += 60_000;
+  assert.equal((await f.run()).removed, 1);
+  assert.equal(staff.state.entitlements[MEMBER].status, 'active');
+  assert.equal((await f.run()).status, 'backoff');
+  assert.equal(f.executions.length, 2);
+  assert.equal(f.notices.length, 0);
+});
+
+test('a pre-fix success cooldown is reassessed once without ignoring failure backoff', async t => {
+  const f = fixture(t);
+  const previous = { version: 1, fingerprint: expiryPlan(f.rows, f.clock).fingerprint,
+    lastRunAt: END, nextReviewAt: iso(f.clock + HOUR) };
+  assert.equal(expiryPlan(f.rows, f.clock, { ...previous, lastErrorCode: 'EXPIRY_REVIEW_REQUIRED' }).status, 'backoff');
+  f.writeState(previous);
+  f.execute = () => results(['staff_access_preserved']);
+  assert.equal((await f.run()).status, 'processed');
+  assert.equal((await f.run()).status, 'backoff');
+  assert.equal(f.executions.length, 1);
+});
+
+test('expiry diagnostics persist only allowlisted details in the result, checkpoint and notice', async t => {
+  const f = fixture(t);
+  const privateText = 'sensitive fixture member@example.test';
+  f.execute = () => { throw Object.assign(Error(privateText), {
+    failureDetails: { phase: 'expiry_readback', statusCode: 503, payload: privateText, transportCode: privateText },
+  }); };
+  const result = await f.run();
+  const expected = { phase: 'expiry_readback', statusCode: 503 };
+  assert.deepEqual(result.failureDetails, expected);
+  assert.deepEqual(f.readState().lastFailureDetails, expected);
+  assert.deepEqual(f.notices[0].failureDetails, expected);
+  assert.equal(JSON.stringify([result, f.readState(), f.notices]).includes(privateText), false);
 });
 
 test('member-local purchase hold keeps verified progress and emits a distinct review once', async t => {

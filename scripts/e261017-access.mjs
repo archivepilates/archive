@@ -7,6 +7,7 @@ import { imwebJson, readReferralMembers, IMWEB_REFERRAL_SCOPE } from './lib/imwe
 import { STAFF_GRADE, protectedPurchaseGroups } from './lib/imweb-staff-video-policy.mjs';
 import { MEMBER_GROUP_LOCK, staffPages } from './lib/imweb-staff-video-sync.mjs';
 import { acquireStudioMateBrowserLock } from './lib/studiomate-browser-lock.mjs';
+import { sanitizeImwebFailureDetails } from './lib/imweb-read-failure.mjs';
 import { E261017_SHARE, STUDENT_SHARE_SOURCES, STUDENT_SHARE_DAYS, STUDENT_SHARE_WINDOW_MS, shareInstant,
   firstVerifiedShareWindow, assertSharePolicy, validatedShareEntries, studentShareSourceDirectory } from './lib/imweb-student-share-policy.mjs';
 
@@ -154,16 +155,20 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
     entry.revocation = { status: 'intent', attemptedAt: new Date(now).toISOString(),
       beforeGroups: plan.beforeGroups, afterGroups: plan.afterGroups, memberInvariantHash: memberHash(before) };
     save(state);
+    let phase = 'expiry_write';
     try {
       run([...args, '--yes', '--confirm-token', dry.confirmation_token]);
+      phase = 'expiry_readback';
       const after = memberFor(code);
       verifyRemoval(before, after, plan.afterGroups);
       verifyGroupAbsence(code);
       entry.status = 'revoked'; entry.revocation.status = 'verified';
       entry.verifiedAt = new Date(now).toISOString(); save(state);
-    } catch {
+    } catch (error) {
       entry.revocation.status = 'result_unknown'; save(state);
-      throw Error('Group removal or readback failed; reconcile live state before retry');
+      throw Object.assign(Error('Group removal or readback failed; reconcile live state before retry'), {
+        failureDetails: sanitizeImwebFailureDetails({ ...error.failureDetails, phase }),
+      });
     }
   }
   if (apply) {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { installExpiryWorker } from '../install-student-share-expiry.mjs';
 import { EXPIRY_WORKER_POLICY } from '../lib/student-share-expiry-worker.mjs';
 import { STUDENT_SHARE_SOURCES } from '../lib/imweb-student-share-policy.mjs';
-import { MEAL_RELEASE_TARGETS, mealReleaseManifest } from '../release-team-instructor-intake-20261029.mjs';
+import { MEAL_RELEASE_TARGETS, mealReleaseManifest, assertStudentShareExpiryReviewOnly } from '../release-team-instructor-intake-20261029.mjs';
 
 const ledgers = () => STUDENT_SHARE_SOURCES.map(source => ({source,state:{
   accessPolicy:{id:source.policyId,approved:true,days:40,basis:'first_verified_grant',revocation:source.revocation},
@@ -23,6 +23,21 @@ test('prepare is read-only and does not install, create configuration or run a p
   let calls=0;
   const result=await installExpiryWorker(['--prepare'],{readLedgers:ledgers,execute:()=>{calls++;throw Error('unexpected');}});
   assert.equal(result.status,'prepared');assert.equal(calls,0);
+});
+test('expiry review may update only the existing note and its single Hosting asset', () => {
+  const target = 'studentShareExpiryReview';
+  const note = text => `  <div class="rule-note" id="student-share-expiry-worker"><strong>Expiry</strong><span>${text}</span></div>\n`;
+  const base = `<main>\n${note('before')}<p>Unchanged</p>\n</main>`;
+  const source = base.replace(note('before'), note('after'));
+  assert.doesNotThrow(() => assertStudentShareExpiryReviewOnly(base, source));
+  const moved = source.replace(note('after'), '').replace('</main>', note('after') + '</main>');
+  for (const other of [base, moved, source.replace('main', 'article'), source + note('duplicate'), source.replace('<span>', '<span><b>')])
+    assert.throws(() => assertStudentShareExpiryReviewOnly(base, other));
+  assert.deepEqual(MEAL_RELEASE_TARGETS[target], { site: 'archive-pilates-core', files: {'/rules/index.html':'core/rules/index.html'} });
+  const prior = 'a'.repeat(64), next = 'b'.repeat(64);
+  const files = [{path:'/rules/index.html',hash:prior},{path:'/assets/app.js',hash:prior}];
+  assert.equal(mealReleaseManifest(files, {'/rules/index.html':next}, target)['/assets/app.js'], prior);
+  assert.throws(() => mealReleaseManifest(files, {'/rules/index.html':next,'/assets/app.js':next}, target));
 });
 test('installer rejects unknown modes and dirty or wrong runtime before installation',async()=>{
   await assert.rejects(installExpiryWorker(['--apply']),/Use/);

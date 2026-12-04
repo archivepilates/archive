@@ -27,6 +27,16 @@ test('prolonged Imweb lock notice describes a delay rather than a provider failu
   assert.doesNotMatch(ordinary, /30분 이상 지연/);
 });
 
+test('student-share expiry mail distinguishes verification failure from an unattempted run', () => {
+  const body = automationHealthEmailBody({ area: '강사레슨영상', title: '40일 만료 회수' },
+    { type: 'failure', errorCode: 'EXPIRY_REVIEW_REQUIRED', consecutiveFailures: 1, firstFailureAt: now, observedAt: now,
+      failureDetails: { phase: 'expiry_readback', statusCode: 503, raw: 'private payload' } });
+  assert.match(body, /확인 단계: 회수 결과 재조회/);
+  assert.match(body, /statusCode: 503/);
+  assert.match(body, /결과가 불명확한 권한 회수는 다시 요청하지 않습니다/);
+  assert.doesNotMatch(body, /적립·접수|private payload/);
+});
+
 test('lock-delay mail uses attention subject/label while real failures and recovery keep their routing', () => {
   for (const [type, errorCode, status, label] of [
     ['failure', LOCK_WAIT_DELAYED_CODE, '확인필요', '자동화 확인필요'],

@@ -46,8 +46,20 @@ export const MEAL_RELEASE_TARGETS = {
   solapiSms: { site: 'archive-pilates-core', files: {'/rules/index.html':'core/rules/index.html'} },
   studentShareExpiry: { site: 'archive-pilates-core', files: {'/rules/index.html':'core/rules/index.html'} },
   signupPostalReadback: { site: 'archive-pilates-core', files: {'/rules/index.html':'core/rules/index.html'} },
+  studentShareExpiryReview: { site: 'archive-pilates-core', files: {'/rules/index.html':'core/rules/index.html'} },
 };
 const sha = value => createHash('sha256').update(value).digest('hex');
+
+export function assertStudentShareExpiryReviewOnly(base, source) {
+  const note = /^ +<div class="rule-note" id="student-share-expiry-worker"><strong>[^<>\r\n]+<\/strong><span>[^<>\r\n]+<\/span><\/div>\n/gm;
+  const before = base.toString('utf8'), after = source.toString('utf8');
+  const [old, extraOld] = before.matchAll(note), [proposed, extraProposed] = after.matchAll(note);
+  if (!old || !proposed || extraOld || extraProposed || old[0] === proposed[0]
+      || before.slice(0, old.index) !== after.slice(0, proposed.index)
+      || before.slice(old.index + old[0].length) !== after.slice(proposed.index + proposed[0].length)) {
+    throw Error('Release must update only the existing student-share expiry note');
+  }
+}
 
 export function mealReleaseManifest(files, replacements, target) {
   const expected = MEAL_RELEASE_TARGETS[target]?.files;
@@ -99,7 +111,8 @@ async function main() {
   if (!baseline.config || baseline.name !== baselineRelease.version.name) throw Error('Missing baseline config');
   const sources = [];
   for (const [resource, file] of Object.entries(selected.files)) {
-    const sourceBase = target === 'signupPostalReadback' ? '17894614'
+    const sourceBase = target === 'studentShareExpiryReview' ? '68edd5303dd386c028537527e212c0561c1d393f'
+      : target === 'signupPostalReadback' ? '17894614'
       : target === 'studentShareExpiry' ? '8004e9b7'
       : target === 'solapiSms' ? '08e8a0086e935aa1aecefd12d92eff23bca9cf10'
       : target === 'instructorSignupBirthDate' ? '98596f872dd7039cf1358e2cae0ec1ec9cdf2527'
@@ -117,6 +130,7 @@ async function main() {
       : target === 'fulfillment' ? 'e942b7d7e9db39751f50f9a95212a99bf7ca01b6'
       : target === 'verification' ? 'd918050bc51bd24da9dce7466c07937e0a0799ea' : BASE;
     const base = execFileSync('git', ['show', `${sourceBase}:${file}`]), source = fs.readFileSync(path.join(root, file));
+    if (target === 'studentShareExpiryReview') assertStudentShareExpiryReviewOnly(base, source);
     const url = `https://${selected.site}.web.app${resource.replace(/index\.html$/, '')}`;
     const live = await fetch(url, { cache: 'no-store' });
     if (!live.ok || sha(Buffer.from(await live.arrayBuffer())) !== sha(base)) throw Error(`Meal baseline source drift: ${resource}`);
@@ -158,7 +172,8 @@ async function main() {
     await unchanged();
     await request(`${version.name}?updateMask=status`, 'PATCH', { status: 'FINALIZED' });
     await unchanged(); evidence.releaseIntentAt = new Date().toISOString(); save();
-    const label = target === 'teamHeadcount' ? 'Team confirmed headcount' : 'Team intake';
+    const label = target === 'studentShareExpiryReview' ? 'Student-share expiry review'
+      : target === 'teamHeadcount' ? 'Team confirmed headcount' : 'Team intake';
     const release = await request(`sites/${selected.site}/releases?versionName=${version.name}`, 'POST', { message: `ARCHIVE PILATES OPS ${label} ${commit.slice(0, 12)}` });
     evidence.releaseName = release.name; save();
     for (const s of sources) {

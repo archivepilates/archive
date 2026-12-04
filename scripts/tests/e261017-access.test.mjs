@@ -337,7 +337,8 @@ test('incomplete or duplicated E purchase pages prevent a permission write', () 
 });
 test('uncertain write is durably recorded and blocked until independently reconciled', () => {
   const f = fixture({ fail: true });
-  assert.throws(() => reconcile(f.s, { run: f.run, now: Date.parse(end), apply: true, save: f.save }), /reconcile/);
+  assert.throws(() => reconcile(f.s, { run: f.run, now: Date.parse(end), apply: true, save: f.save }),
+    { message: /reconcile/, failureDetails: { phase: 'expiry_write' } });
   assert.equal(f.writes, 1); assert.equal(f.s.entitlements[code].revocation.status, 'result_unknown');
   assert.throws(() => reconcile(f.s, { run: f.run, now: Date.parse(end), apply: true, save: f.save }), /unresolved/);
   assert.equal(f.writes, 1);
@@ -352,7 +353,8 @@ test('unknown-result recovery only reads when the group is already absent', () =
     if (args[1] === 'groups') throw Error('fixture lost readback');
     return f.run(args);
   };
-  assert.throws(() => reconcile(f.s, { run: lostReadback, now: Date.parse(end), apply: true, save: f.save }), /reconcile/);
+  assert.throws(() => reconcile(f.s, { run: lostReadback, now: Date.parse(end), apply: true, save: f.save }),
+    { message: /reconcile/, failureDetails: { phase: 'expiry_readback' } });
   assert.equal(f.writes, 1);
   reconcile(f.s, { run: f.run, now: Date.parse(end), apply: true, save: f.save });
   assert.equal(f.s.entitlements[code].status, 'revoked'); assert.equal(f.writes, 1);

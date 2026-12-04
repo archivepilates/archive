@@ -6,6 +6,7 @@ import { readStudentShareLedgers, validatedShareEntries, STUDENT_SHARE_SOURCES }
 import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
 import { runStudentShareAccess } from '../e261017-access.mjs';
 import { sendAutomationHealthEmail } from './automation-failure-notifications.mjs';
+import { sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
 
 export const EXPIRY_WORKER_DIR = archiveAutomationPath('automation/student-share-expiry');
 export const EXPIRY_WORKER_POLICY = 'student-share-expiry-worker-v1';
@@ -29,7 +30,13 @@ export function expiryPlan(ledgers, now, previous = {}) {
   if (unknown) return { ...base, status: 'blocked_unknown_result' };
   if (!active.length) return { ...base, status: 'complete' };
   if (!due.length) return { ...base, status: 'not_due' };
-  if (previous.fingerprint === fingerprint && Date.parse(previous.nextReviewAt) > now)
+  // Successful cooldowns only cover grants due when the pass began. Older
+  // checkpoints did not record that boundary; reassess them once.
+  const reviewStarted = Date.parse(previous.reviewStartedAt);
+  const successfulCooldown = previous.lastRunAt && !previous.lastErrorCode;
+  const coversDue = !successfulCooldown
+    || (reviewStarted <= now && due.every(row => Date.parse(row.expiresAt) <= reviewStarted));
+  if (coversDue && previous.fingerprint === fingerprint && Date.parse(previous.nextReviewAt) > now)
     return { ...base, status: 'backoff', nextReviewAt: previous.nextReviewAt };
   return { ...base, status: 'due' };
 }
@@ -67,6 +74,7 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
   const release = await acquire({ lockPath: path.join(directory, 'worker.lock'), owner: 'student-share-expiry-worker', waitMs: 0, staleMs: HOUR });
   const file = path.join(directory, 'state.json');
   let state;
+  let phase = 'expiry_checkpoint';
   try {
     state = privateJson(file, { version: 1 });
     if (state.version !== 1 || state.nextReviewAt != null && (!Number.isFinite(Date.parse(state.nextReviewAt))
@@ -83,24 +91,37 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
         return { ok: false, status: 'notification_pending', errorCode: 'EXPIRY_OPERATOR_NOTICE_UNVERIFIED', retryWrites: false };
       }
     }
-    const plan = expiryPlan(readLedgers(), now(), state);
+    const readPlan = previous => {
+      phase = 'expiry_ledger_read';
+      const ledgers = readLedgers();
+      phase = 'expiry_source_validation';
+      return expiryPlan(ledgers, now(), previous);
+    };
+    const plan = readPlan(state);
     if (!apply) return { ok: true, ...plan, mode: 'read_only', remoteCalls: 0 };
     state = { ...state, ...plan, checkedAt: new Date(now()).toISOString() };
-    if (plan.status === 'blocked_unknown_result') throw Object.assign(Error('EXPIRY_UNKNOWN_RESULT'), { code: 'EXPIRY_UNKNOWN_RESULT' });
+    if (plan.status === 'blocked_unknown_result') {
+      phase = 'expiry_unknown_outcome';
+      throw Object.assign(Error('EXPIRY_UNKNOWN_RESULT'), { code: 'EXPIRY_UNKNOWN_RESULT' });
+    }
     if (plan.status !== 'due') {
       if (['not_due','complete'].includes(plan.status)) {
         delete state.notifiedKey; delete state.firstFailureAt;
-        delete state.lastErrorCode; delete state.lastErrorKey;
+        delete state.lastErrorCode; delete state.lastErrorKey; delete state.lastFailureDetails;
       }
+      phase = 'expiry_checkpoint';
       savePrivateJson(file, state); return { ok: true, ...plan, remoteCalls: 0 };
     }
+    phase = 'expiry_reconcile';
     const results = await execute({ args: ['--apply'] });
+    phase = 'expiry_result_validation';
     if (!Array.isArray(results) || results.length !== STUDENT_SHARE_SOURCES.length
       || results.some(row => row.ok !== true || row.mode !== 'apply')
       || new Set(results.map(row => row.source)).size !== STUDENT_SHARE_SOURCES.length
       || results.some(row => !STUDENT_SHARE_SOURCES.some(source => source.policyId === row.source)
         || !Array.isArray(row.outcomes))) throw Error('EXPIRY_RESULT_UNVERIFIED');
-    const after = expiryPlan(readLedgers(), now());
+    const after = readPlan();
+    phase = 'expiry_result_validation';
     if (after.status === 'blocked_unknown_result') throw Error('EXPIRY_RESULT_UNVERIFIED');
     const removed = results.flatMap(row => row.outcomes).filter(row => ['remove_group_only','reconcile_absent_unknown','already_absent'].includes(row.action)).length;
     const purchaseHolds = results.flatMap(row => row.outcomes)
@@ -110,10 +131,12 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
       if (purchaseHolds > after.due) throw Error('EXPIRY_PURCHASE_HOLD_MISMATCH');
       throw Object.assign(Error('EXPIRY_PURCHASE_REVIEW_REQUIRED'), { code: 'EXPIRY_PURCHASE_REVIEW_REQUIRED' });
     }
-    state = { ...state,
-      nextReviewAt: after.due ? new Date(Math.min(now() + 24 * HOUR, Date.parse(after.nextExpiryAt) || Infinity)).toISOString() : null,
+    state = { ...state, reviewStartedAt: state.checkedAt,
+      nextReviewAt: after.due ? new Date(Math.min(now() + 24 * HOUR,
+        Date.parse(plan.nextExpiryAt) || Infinity, Date.parse(after.nextExpiryAt) || Infinity)).toISOString() : null,
       lastErrorCode: null, lastErrorKey: null };
-    delete state.notifiedKey; delete state.firstFailureAt;
+    delete state.notifiedKey; delete state.firstFailureAt; delete state.lastFailureDetails;
+    phase = 'expiry_checkpoint';
     savePrivateJson(file, state);
     return { ok: true, status: 'processed', active: after.active, due: after.due, removed, nextExpiryAt: after.nextExpiryAt };
   } catch (error) {
@@ -122,13 +145,15 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
     const code = busy ? 'EXPIRY_SHARED_LOCK_BUSY' : ['EXPIRY_UNKNOWN_RESULT', 'EXPIRY_PURCHASE_REVIEW_REQUIRED'].includes(error.code) ? error.code : 'EXPIRY_REVIEW_REQUIRED';
     const key = hash([code, state.fingerprint || null]);
     const current = new Date(now()).toISOString();
+    const failureDetails = { phase, ...sanitizeImwebFailureDetails(error.failureDetails) };
     state = { ...state, status: busy ? 'deferred_lock' : 'review_required', lastErrorCode: code,
+      lastFailureDetails: failureDetails,
       nextReviewAt: new Date(now() + (busy ? 60000 : 30 * 60000)).toISOString() };
     const first = state.lastErrorKey === key ? state.firstFailureAt : current;
     state.firstFailureAt = first; state.lastErrorKey = key;
     if ((!busy || now() - Date.parse(first) >= 30 * 60000) && state.notifiedKey !== key) {
       state.pendingNotice = { type: 'failure', noticeVersion: 2, errorCode: code, firstFailureAt: first,
-        observedAt: current, consecutiveFailures: 1 };
+        observedAt: current, consecutiveFailures: 1, failureDetails };
       state.pendingNoticeKey = key;
       savePrivateJson(file, state);
       const receipt = await notify(state.pendingNotice);
@@ -136,6 +161,7 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
       state.notifiedKey = key; delete state.pendingNotice; delete state.pendingNoticeKey;
     }
     savePrivateJson(file, state);
-    return { ok: false, status: state.status, errorCode: code, retryWrites: false };
+    return { ok: false, status: state.status, errorCode: code, retryWrites: false,
+      observedAt: current, failureDetails };
   } finally { await release(); }
 }
