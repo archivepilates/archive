@@ -4,7 +4,7 @@ const time = new Intl.DateTimeFormat("ko-KR", {
 const previousDay = date => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
 const areaIcons = new Map([
   ["coffee", "☕"], ["sink", "🚰"], ["locker", "👕"], ["shower", "🚿"],
-  ["shower-supplies", "🧴"], ["laundry", "🧺"], ["robot", "🤖"],
+  ["shower-supplies", "🧴"], ["robot", "🤖"],
 ]);
 function areaIcon(id, label) {
   if (id.startsWith("trash-") || /쓰레기|휴지통|분리수거/.test(label)) return "🗑️";
@@ -118,7 +118,10 @@ export function mountCleaningChecklist(host, runtime, access) {
         card.style.setProperty("--cleaning-card-tint", cardTint(accent));
         card.dataset.hasActorColor = "";
       }
-      const symbol = make("span", areaIcon(id, label), "cleaning-symbol");
+      const symbol = make("span", id === "laundry" ? null : areaIcon(id, label), "cleaning-symbol");
+      if (id === "laundry") {
+        symbol.append(lineIcon("M3 5h18m-15 0v14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5M6 15h11m0-4h2a1 1 0 0 0 1-1V5"));
+      }
       symbol.setAttribute("aria-hidden", "true");
       title.append(make("h3", label), make("p", help, "cleaning-help"));
       const badge = make("span", state === "done" ? "완료" : state === "needs-attention" ?
