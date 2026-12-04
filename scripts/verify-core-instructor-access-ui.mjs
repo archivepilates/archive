@@ -13,6 +13,12 @@ import { chromium, webkit } from "playwright";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = await fs.mkdtemp(path.join(os.tmpdir(), "core-instructor-access-ui-"));
 const fixedTime = "2026-10-11T00:00:00.000Z";
+const dutyWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const dutyWeekLabels = ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"];
+const makeDutyRoster = (prefix = "QA") => dutyWeekdays.map((weekday, index) => ({
+  weekday, name: `${prefix} ${"ABCDEFG"[index]}`, role: `테스트 ${index + 1}`,
+  color: ["#32517a", "#8d4128", "#356b5e", "#c45720", "#635078", "#3e5b68", "#486a29"][index],
+}));
 const cleaningAreas = [
   ["trash-desk", "데스크 쓰레기통", "trash"], ["trash-meeting", "회의실 쓰레기통", "trash"],
   ["trash-main", "메인 쓰레기통", "trash"], ["trash-locker", "탈의실 쓰레기통", "trash"],
@@ -239,8 +245,19 @@ function firebaseModule(kind) {
           return { data: { ok: true } };
         }
         if (payload.date && state.qaFailYesterday) throw new Error("Synthetic unavailable history");
+        if (!payload.date && ["cleaning", "manager-cleaning"].includes(fixture.mode) && !state.firstCleaningRead) {
+          state.firstCleaningRead = true;
+          await new Promise(resolve => { state.releaseFirstCleaningRead = resolve; });
+        }
+        if (!payload.date && !authClient.currentUser) throw denied("Synthetic session ended");
+        if (!payload.date && state.qaFailCleaningRead) {
+          throw Object.assign(new Error("Synthetic confidential failure detail"), { code: "functions/unavailable" });
+        }
+        const dutyRoster = payload.date ? state.qaPreviousDutyRoster : Object.hasOwn(state, "qaDutyRoster")
+          ? state.qaDutyRoster : ${JSON.stringify(makeDutyRoster())};
         return { data: { today: "2026-10-11", date: payload.date || "2026-10-11",
           items: state.cleaningItems, revision: state.cleaningRevision,
+          ...(dutyRoster === undefined ? {} : { dutyRoster }),
           records: state.session.role === "manager" && payload.date === "2026-10-10"
             ? [
               { itemId: "coffee", itemLabel: "커피머신", actorName: "삭제구역 기록자", recordedAt: Date.parse("2026-10-10T09:41:00Z"), status: "done" },
@@ -693,13 +710,15 @@ async function simplifiedChrome(frame) {
   assert.equal(await author.inputValue(), "", "Fresh author must be blank for managers and instructors");
   assert.equal(await author.getAttribute("placeholder"), "강사명");
   assert.equal(await frame.evaluate(() => window.ARCHIVE_TEST.getState().teacher), "");
-  assert.equal(await frame.evaluate(() => window.ARCHIVE_TEST.sample().teacher), "정유리", "Sample keeps its explicitly named author");
+  const sampleAuthor = await frame.evaluate(() => window.ARCHIVE_TEST.sample().teacher);
+  assert.ok(typeof sampleAuthor === "string" && sampleAuthor.trim(), "Sample has an explicit author");
   const previousId = await frame.evaluate(() => window.ARCHIVE_TEST.getState().id);
   await frame.getByRole("button", { name: "새 시퀀스", exact: true }).click();
   await frame.waitForFunction(id => window.ARCHIVE_TEST.getState().id !== id, previousId);
   assert.equal(await author.inputValue(), "", "New sequence author must be blank");
   assert.equal(await author.getAttribute("placeholder"), "강사명");
   assert.equal(await frame.evaluate(() => window.ARCHIVE_TEST.getState().teacher), "");
+  assert.ok(await frame.evaluate(() => window.ARCHIVE_TEST.sample().teacher) === sampleAuthor, "New sequence does not change the sample author");
   const metrics = await frame.evaluate(() => {
     const header = document.querySelector("header.top").getBoundingClientRect();
     const tabs = document.querySelector('[role="tablist"]').getBoundingClientRect();
@@ -1364,12 +1383,6 @@ async function currentRefreshDowngrade(page, base, name) {
   return { ...state, currentRefreshDowngrade: true };
 }
 
-const expectedDutyWeek = [
-  ["월요일", "정은영 부원장", "#c9aaf4"], ["화요일", "정유리 강사", "#96d750"],
-  ["수요일", "정은영 부원장", "#c9aaf4"], ["목요일", "정유리 강사", "#96d750"],
-  ["금요일", "배민진 원장", "#ff8a54"], ["토요일", "정유리 강사", "#96d750"],
-  ["일요일", "배민진 원장", "#ff8a54"],
-];
 const cleaningIconStarts = {
   trash: "M3 6h18M9 6", coffee: "M4 8h13v5", sink: "M9 11V6a3 3", locker: "M8 4 3 7l2 5",
   shower: "M4 5h3l4 4", "shower-supplies": "M10 3h6l2 2", robot: "M12 3a9 9",
@@ -1410,12 +1423,12 @@ async function checkCleaningIcons(cards, expected) {
   }
   assert.equal(new Set(pathsByKind.values()).size, pathsByKind.size, "Different categories use distinct SVG paths");
 }
-async function checkCleaningDuty(page, checkWeek, timezone) {
+async function checkCleaningDuty(page, checkWeek, timezone, entries = makeDutyRoster()) {
   const roster = page.locator(".cleaning-duty");
   await roster.getByRole("heading", { name: "요일별 청소 당번", exact: true }).waitFor();
   const days = roster.getByRole("list").getByRole("listitem");
-  assert.deepEqual(await days.locator(".cleaning-duty-weekday").allTextContents(), expectedDutyWeek.map(row => row[0]));
-  assert.deepEqual(await days.locator(".cleaning-duty-person").allTextContents(), expectedDutyWeek.map(row => row[1]));
+  assert.deepEqual(await days.locator(".cleaning-duty-weekday").allTextContents(), dutyWeekLabels);
+  assert.deepEqual(await days.locator(".cleaning-duty-person").allTextContents(), entries.map(({ name, role }) => `${name} ${role}`));
   assert.equal(await roster.locator("button, a, [tabindex]").count(), 0);
   const layout = await roster.evaluate(node => {
     const list = node.querySelector("ol");
@@ -1433,9 +1446,9 @@ async function checkCleaningDuty(page, checkWeek, timezone) {
     const visibleMarker = roster.getByText("오늘 당번", { exact: true }).filter({ visible: true });
     assert.equal(await current.count(), 1);
     assert.equal(await visibleMarker.count(), 1);
-    assert.equal(await current.locator(".cleaning-duty-weekday").textContent(), expectedDutyWeek[index][0]);
+    assert.equal(await current.locator(".cleaning-duty-weekday").textContent(), dutyWeekLabels[index]);
     assert.equal(await current.getByText("오늘 당번", { exact: true }).isVisible(), true);
-    assert.equal(await current.evaluate(node => node.style.getPropertyValue("--cleaning-duty-color")), expectedDutyWeek[index][2]);
+    assert.equal(await current.evaluate(node => node.style.getPropertyValue("--cleaning-duty-color")), entries[index].color);
     assert.notEqual(await current.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
     assert.ok((await days.evaluateAll(nodes => nodes.filter(node => !node.hasAttribute("aria-current"))
       .map(node => getComputedStyle(node).backgroundColor))).every(color => color === "rgb(255, 255, 255)"));
@@ -1452,7 +1465,7 @@ async function checkCleaningDuty(page, checkWeek, timezone) {
       await page.clock.setSystemTime(new Date(`2026-12-${7 + index < 10 ? "0" : ""}${7 + index}T${localHour}:00:00Z`));
       await page.clock.fastForward(60_001);
       const weekday = await page.evaluate(() => new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(Date.now()));
-      assert.notEqual(weekday, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index]);
+      assert.notEqual(weekday, dutyWeekdays[index]);
       await checkToday(index);
     }
     for (const [at, prior, next] of [
@@ -1471,11 +1484,70 @@ async function checkCleaningDuty(page, checkWeek, timezone) {
   assert.equal(await calls(), before, "Duty changes do not access the checklist backend");
 }
 
+function cleaningReads(page) {
+  return page.evaluate(() => window.__coreFirebaseQA.callables
+    .filter(call => call.name === "coreCleaningChecklist" && call.action === "read")
+    .map(call => call.date ?? "today"));
+}
+
+async function noCleaningDuty(page, reason) {
+  assert.equal(await page.locator(".cleaning-duty, .cleaning-duty-person").count(), 0, reason);
+}
+
+async function checkCleaningDutyPrivacy(page, manager, towels) {
+  const replacement = makeDutyRoster("QB");
+  const invalid = change => replacement.map((row, index) => index ? row : { ...row, ...change });
+  const refresh = page.getByRole("button", { name: "새로고침", exact: true });
+  const readDates = manager ? ["today", "2026-10-10"] : ["today"];
+  await page.evaluate(() => { window.__coreFirebaseQA.qaFailYesterday = false; });
+  const reloadWith = async (data, failed = false) => {
+    const before = (await cleaningReads(page)).length;
+    await page.evaluate(({ data, failed, past }) => {
+      const state = window.__coreFirebaseQA;
+      state.qaDutyRoster = data;
+      state.qaFailCleaningRead = failed;
+      state.qaPreviousDutyRoster = past;
+    }, { data, failed, past: makeDutyRoster("QP") });
+    await refresh.click();
+    await page.locator('.cleaning-board[aria-busy="false"]').waitFor();
+    assert.deepEqual((await cleaningReads(page)).slice(before), failed ? ["today"] : readDates);
+  };
+  for (const [reason, data, failed] of [
+    ["failed current-day read", replacement, true],
+    ["omitted roster with roster in yesterday's response", undefined],
+    ["disabled roster", null],
+    ["partial week", replacement.slice(0, 6)],
+    ["wrong weekday order", invalid({ weekday: "Tue" })],
+    ["invalid swatch", invalid({ color: "#123" })],
+    ["empty name", invalid({ name: " " })],
+    ["non-string role", invalid({ role: 1 })],
+  ]) {
+    await reloadWith(data, failed);
+    await noCleaningDuty(page, reason);
+    await towels.getByText("세탁,건조,수건 정리까지!", { exact: true }).waitFor();
+    await checkCleaningIcons(towels, [["수건 정리", "laundry"]]);
+    if (manager) await towels.getByRole("listitem").filter({ hasText: "당시 구역: 세탁물 정리" }).waitFor();
+    if (failed) {
+      await page.getByRole("status").filter({ hasText: "기록을 불러오지 못했어요." }).waitFor();
+      assert.equal(await page.getByText("Synthetic confidential failure detail").count(), 0);
+    }
+  }
+  await reloadWith(replacement);
+  await checkCleaningDuty(page, false, undefined, replacement);
+  await reloadWith(makeDutyRoster());
+  await checkCleaningDuty(page, false);
+}
+
 async function runCase(page, base, kind, name) {
   if (kind === "cleaning" || kind === "manager-cleaning") {
     const manager = kind.startsWith("manager");
     await page.getByRole("heading", { name: "청소 체크리스트", exact: true }).waitFor();
+    await page.waitForFunction(() => typeof window.__coreFirebaseQA?.releaseFirstCleaningRead === "function");
+    await noCleaningDuty(page, "No roster while the first authorized read is pending");
+    assert.deepEqual(await cleaningReads(page), ["today"]);
+    await page.evaluate(() => { window.__coreFirebaseQA.releaseFirstCleaningRead(); });
     await page.getByText(`완료 0/${cleaningAreas.length}`, { exact: false }).waitFor();
+    assert.deepEqual(await cleaningReads(page), manager ? ["today", "2026-10-10"] : ["today"]);
     await checkCleaningIcons(page.locator(".cleaning-cards .cleaning-card"), cleaningAreas.map(([, label, kind]) => [label, kind]));
     await checkCleaningDuty(page, false);
     if (base === "/" && manager && [320, 1440].includes(page.viewportSize().width)) {
@@ -1572,6 +1644,7 @@ async function runCase(page, base, kind, name) {
       assert.notEqual(requests[1].requestId, requests[2].requestId);
     }
     if (base === "/" && page.viewportSize().width === 390) {
+      await checkCleaningDutyPrivacy(page, manager, towels);
       await checkCleaningDuty(page, true, manager ? "Pacific/Kiritimati" : "America/Los_Angeles");
     }
     const state = await telemetry(page);
@@ -1927,6 +2000,7 @@ async function attemptCase(base, viewport, kind, retry) {
     await page.waitForFunction(() => window.__coreUiQA.frames >= 3);
     assert.equal(await page.getByTestId("qa-operator-shell").isVisible(), false, "Operator shell hidden before app/auth startup");
     assert.equal(await page.evaluate(() => window.__coreUiQA.operatorFlashes), 0, "No first-paint flash while module is delayed");
+    if (["cleaning", "manager-cleaning"].includes(kind)) await noCleaningDuty(page, "No roster before access is checked");
     if (kind === "manager-sequence") {
       const frame = page.getByTestId("qa-sequence-frame");
       assert.equal(await frame.isVisible(), false, "Manager studio hidden before access check");
@@ -1952,6 +2026,13 @@ async function attemptCase(base, viewport, kind, retry) {
       await clearedLoginName(page);
     }
     if (["manager", "owner", "manager-sequence"].includes(kind)) state = await managerLogout(page);
+    if (base === "/" && viewport.width === 390 && ["cleaning", "manager-cleaning"].includes(kind)) {
+      const before = await cleaningReads(page);
+      await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+      await page.getByTestId("qa-login").waitFor({ state: "visible" });
+      await noCleaningDuty(page, "Logout removes roster data from the DOM for both roles");
+      assert.deepEqual(await cleaningReads(page), before, "No checklist reads after logout");
+    }
     if (kind === "manager-sequence") {
       await page.getByTestId("qa-sequence-frame").waitFor({ state: "hidden" });
       assert.equal(await page.getByTestId("qa-sequence-frame").getAttribute("src"), null, "Logout unloads manager studio");

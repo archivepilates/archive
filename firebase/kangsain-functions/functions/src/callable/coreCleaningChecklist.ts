@@ -6,6 +6,7 @@ import { db } from "../config/firebase";
 import { isManagerRole } from "../security/authGuards";
 import { AppError } from "../utils/errors";
 import { resolveCleaningActorColor, type CleaningActor } from "./coreCleaningActorColor";
+import { readCleaningDutyRoster } from "./coreCleaningDutyRoster";
 import { requireCoreSessionStaff } from "./coreInstructorAccess";
 import { applyCleaningCatalogEdit, DEFAULT_CLEANING_CATALOG, parseCleaningCatalogEdit, parseCleaningRequest, type CleaningCatalog } from "./coreCleaningPolicy";
 
@@ -50,9 +51,12 @@ export async function coreCleaningChecklistHandler(request: CallableRequest): Pr
   if (input.action === "read") {
     // In the board, past records are shown under the current active areas.
     // Each record keeps its own original label; revision snapshots are audit-only.
-    const [snapshot, catalogResult] = await Promise.all([
+    const [snapshot, catalogResult, dutyRoster] = await Promise.all([
       records.orderBy("recordedAt", "desc").limit(1001).get(),
       settings.get().then(s => s.data()),
+      readCleaningDutyRoster(input.date, today, async () => (
+        await studio.collection("configuration").doc("dutyRoster").get()
+      ).data()),
     ]);
     if (snapshot.size > 1000) throw new AppError("FAILED_PRECONDITION", "하루 기록이 많아 관리자 확인이 필요합니다.");
     const catalog = toCatalog(catalogResult);
@@ -72,7 +76,8 @@ export async function coreCleaningChecklistHandler(request: CallableRequest): Pr
           { staffId, wasManager: isManagerRole(role) } : undefined);
       }
     }
-    return { today, date: input.date, revision: catalog.revision, items: catalog.items, records: values.map(({ id, data }) => {
+    return { today, date: input.date, revision: catalog.revision, items: catalog.items,
+      ...(dutyRoster ? { dutyRoster } : {}), records: values.map(({ id, data }) => {
       const { itemId, itemLabel, itemHelp, actorName, recordedAt, status, note, actorStaffId, actorWasManager, actorUid } = data;
       const actor = typeof actorStaffId === "string" && typeof actorWasManager === "boolean"
         ? { staffId: actorStaffId, wasManager: actorWasManager } : legacyActors.get(actorUid);
