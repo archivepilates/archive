@@ -133,7 +133,7 @@ test("reservation open stays outside member-care cooldown and preserves weekly i
   const open = { ...fact, type: "reservation_open" as const, payload: { reservationWeek: "2026-10-05" } };
   assert.equal(memberCareCandidatesConflict(open, fact), false);
   assert.equal(memberCareCandidatesConflict(fact, open), false);
-  assert.equal(memberCareCandidatesConflict(fact, { ...fact, type: "long_absence" }), true);
+  assert.equal(memberCareCandidatesConflict(fact, { ...fact, type: "long_absence" }), false);
   assert.equal(alimtalkDedupeKey(open), alimtalkDedupeKey({ ...open, templateCode: "next-version", memberPhone: "+821000000001" }));
   assert.notEqual(alimtalkDedupeKey(open), alimtalkDedupeKey({ ...open, payload: { reservationWeek: "2026-10-12" } }));
 });
@@ -158,5 +158,54 @@ test("reservation send lookup never queries member-care history and blocks same-
   } finally {
     refs.alimtalkSends = oldSends;
     refs.alimtalkSend = oldSend;
+  }
+});
+
+test("send lookup allows fresh facts after absence or a different fact, but keeps same-type duplicates", async () => {
+  const restoreSends = refs.alimtalkSends;
+  const restoreCandidate = refs.alimtalkCandidate;
+  const current = candidate();
+  const now = Date.now();
+  let previous: AlimtalkCandidateDoc;
+  let sentAt = now;
+  const previousId = "prior-send";
+  function query(fields: Record<string, unknown> = {}) {
+    return {
+      where(field: string, op: string, value: unknown) {
+        assert.equal(op, "==");
+        return query({ ...fields, [field]: value });
+      },
+      async get() {
+        const row = {
+          status: "done", memberId: previous.memberId, memberPhone: previous.memberPhone,
+          candidateId: previousId, templateCode: previous.templateCode,
+          dedupeKey: alimtalkDedupeKey(previous), createdAt: { toMillis: () => sentAt },
+        };
+        const matches = Object.entries(fields).every(([key, value]) => Reflect.get(row, key) === value);
+        return { docs: matches ? [{ id: previousId, data: () => row }] : [] };
+      },
+    };
+  }
+  refs.alimtalkSends = (() => query()) as unknown as typeof refs.alimtalkSends;
+  refs.alimtalkCandidate = ((id: string) => ({
+    get: async () => ({ data: () => id === previousId ? previous : undefined }),
+  })) as unknown as typeof refs.alimtalkCandidate;
+  try {
+    const find = (notice: AlimtalkCandidateDoc) =>
+      findCompletedDuplicateForCandidate(notice, alimtalkDedupeKey(notice), 30);
+    const old = { ...current, candidateId: previousId };
+    previous = { ...old, type: "long_absence", templateCode: "absence-template" };
+    assert.equal(await find(current), "");
+    previous = { ...old, type: "ticket_expiring", templateCode: "expiry-template" };
+    assert.equal(await find(current), "");
+    previous = old;
+    assert.equal(await find(current), previousId);
+    sentAt = now - 20 * 86_400_000;
+    assert.equal(await find(current), previousId);
+    sentAt = now - 31 * 86_400_000;
+    assert.equal(await find(current), "");
+  } finally {
+    refs.alimtalkSends = restoreSends;
+    refs.alimtalkCandidate = restoreCandidate;
   }
 });

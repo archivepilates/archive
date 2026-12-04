@@ -146,7 +146,10 @@ export function memberCareCandidatesConflict(
   const samePhone = Boolean(currentPhone && previousPhone && currentPhone === previousPhone);
   if (!sameMemberId && !samePhone) return false;
   if (!MEMBER_CARE_TYPES.has(current.type) || !MEMBER_CARE_TYPES.has(previous.type)) return false;
-  if (current.type === "long_absence" || previous.type === "long_absence") return true;
+  // A factual ticket notice takes priority over a general absence check-in.
+  // Keep the cooldown for subsequent check-ins, not for new ticket facts.
+  if (current.type === "long_absence") return true;
+  if (previous.type === "long_absence" || current.type !== previous.type) return false;
   if (!RENEWAL_MEMBER_CARE_TYPES.has(current.type) || !RENEWAL_MEMBER_CARE_TYPES.has(previous.type)) return false;
   const currentIdentity = renewalReminderIdentity(current);
   const previousIdentity = renewalReminderIdentity(previous);
