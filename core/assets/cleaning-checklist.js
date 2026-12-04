@@ -1,19 +1,41 @@
+const timeZone = "Asia/Seoul";
 const time = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  timeZone, year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
 });
+const seoulWeekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+// Match the StudioMate swatches used by the existing cleaning actor palette.
+const eunyoung = { name: "정은영", role: "부원장", color: "#c9aaf4" };
+const yuri = { name: "정유리", role: "강사", color: "#96d750" };
+const minjin = { name: "배민진", role: "원장", color: "#ff8a54" };
+const dutyWeek = [
+  ["Mon", "월요일", eunyoung], ["Tue", "화요일", yuri], ["Wed", "수요일", eunyoung],
+  ["Thu", "목요일", yuri], ["Fri", "금요일", minjin], ["Sat", "토요일", yuri], ["Sun", "일요일", minjin],
+];
 const previousDay = date => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
-const areaIcons = new Map([
-  ["coffee", "☕"], ["sink", "🚰"], ["locker", "👕"], ["shower", "🚿"],
-  ["shower-supplies", "🧴"], ["robot", "🤖"],
-]);
-function areaIcon(id, label) {
-  if (id.startsWith("trash-") || /쓰레기|휴지통|분리수거/.test(label)) return "🗑️";
-  if (areaIcons.has(id)) return areaIcons.get(id);
-  const matches = [
-    [/로봇/, "🤖"], [/세탁|수건/, "🧺"], [/비품|샴푸|바디워시/, "🧴"], [/커피/, "☕"],
-    [/세면|수전/, "🚰"], [/탈의/, "👕"], [/샤워/, "🚿"], [/유리|창문/, "🪟"], [/바닥|현관/, "🧹"],
-  ];
-  return matches.find(([pattern]) => pattern.test(label))?.[1] || "🧽";
+const areaIconPaths = {
+  trash: "M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7",
+  coffee: "M4 8h13v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8Zm13 1h2a2 2 0 0 1 0 4h-2M3 21h15M8 3v2m5-2v2",
+  sink: "M9 11V6a3 3 0 0 1 6 0v1M6 11h12M3 14h18v1a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-1Z",
+  locker: "M8 4 3 7l2 5 3-1v9h8v-9l3 1 2-5-5-3a4 4 0 0 1-8 0Z",
+  shower: "M4 5h3l4 4m-4 4 6-6 4 4-6 6Zm7 4 1 1m2-4 1 1m-2 5 1 1m2-4 2 2",
+  "shower-supplies": "M10 3h6l2 2m-5-2v5m-3 3V8h6v3m-6 0h6a2 2 0 0 1 2 2v7a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-7a2 2 0 0 1 2-2Zm1 5h4",
+  laundry: "M3 5h18m-15 0v14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5M6 15h11m0-4h2a1 1 0 0 0 1-1V5",
+  robot: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-2 5h4m-8 7h12",
+  window: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM12 4v16M4 12h16",
+  floor: "M14 3 9 13m-2-1 6 3-2 6-8-4 4-5Zm0 7 2-4",
+  general: "M9 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M9 3h6v4H9Zm0 9h6m-6 4h4",
+};
+const defaultAreaIds = new Set(["coffee", "sink", "locker", "shower", "shower-supplies", "laundry", "robot"]);
+const customAreaIcons = [
+  [/쓰레기|휴지통|분리수거/, "trash"], [/로봇/, "robot"], [/세탁|수건/, "laundry"],
+  [/비품|샴푸|바디워시/, "shower-supplies"], [/커피/, "coffee"], [/세면|수전/, "sink"],
+  [/탈의/, "locker"], [/샤워/, "shower"], [/유리|창문/, "window"], [/바닥|현관/, "floor"],
+];
+function areaIconPath(id, label) {
+  if (id.startsWith("trash-")) return areaIconPaths.trash;
+  if (defaultAreaIds.has(id)) return areaIconPaths[id];
+  const kind = customAreaIcons.find(([pattern]) => pattern.test(label))?.[1] ?? "general";
+  return areaIconPaths[kind];
 }
 function cardTint(hex) {
   const channels = [1, 3, 5].map(offset =>
@@ -45,6 +67,42 @@ function button(value, handler, primary = false) {
   return node;
 }
 
+function mountDutyRoster(section, alive) {
+  const days = make("ol", null, "cleaning-duty-days");
+  days.setAttribute("role", "list");
+  let current;
+  const entries = new Map(dutyWeek.map(([weekday, label, { name, role, color }]) => {
+    const item = make("li", null, "cleaning-duty-day");
+    const person = make("span", name, "cleaning-duty-person");
+    person.append(" ", make("span", role, "cleaning-duty-role"));
+    const marker = make("span", "오늘 당번", "cleaning-duty-today");
+    marker.hidden = true;
+    item.append(make("span", label, "cleaning-duty-weekday"), person, marker);
+    item.style.setProperty("--cleaning-duty-color", color);
+    item.style.setProperty("--cleaning-duty-tint", cardTint(color));
+    days.append(item);
+    return [weekday, { item, marker }];
+  }));
+  section.append(make("h3", "요일별 청소 당번"), days);
+  function refresh() {
+    if (!section.isConnected || !alive()) return;
+    const now = Date.now();
+    const next = entries.get(seoulWeekday.format(now));
+    if (next !== current) {
+      if (current) {
+        current.item.removeAttribute("aria-current");
+        current.marker.hidden = true;
+      }
+      next.item.setAttribute("aria-current", "date");
+      next.marker.hidden = false;
+      current = next;
+    }
+    // Recheck at the start of each minute, including Seoul midnight.
+    setTimeout(refresh, 60_000 - now % 60_000);
+  }
+  refresh();
+}
+
 export function mountCleaningChecklist(host, runtime, access) {
   const uid = runtime.authClient.currentUser?.uid;
   const manager = access.role === "manager";
@@ -71,8 +129,10 @@ export function mountCleaningChecklist(host, runtime, access) {
   header.append(make("h1", "센터관리"), reload);
   const checklistHeading = make("div", null, "cleaning-bar cleaning-section-heading");
   checklistHeading.append(make("h2", "청소 체크리스트"), day);
-  board.append(header, summary, checklistHeading, message, catalog, list);
+  const roster = make("section", null, "cleaning-duty");
+  board.append(header, summary, checklistHeading, roster, message, catalog, list);
   host.replaceChildren(board);
+  mountDutyRoster(roster, alive);
   function status(text, error = false) {
     message.textContent = text;
     message.toggleAttribute("data-error", error);
@@ -118,10 +178,8 @@ export function mountCleaningChecklist(host, runtime, access) {
         card.style.setProperty("--cleaning-card-tint", cardTint(accent));
         card.dataset.hasActorColor = "";
       }
-      const symbol = make("span", id === "laundry" ? null : areaIcon(id, label), "cleaning-symbol");
-      if (id === "laundry") {
-        symbol.append(lineIcon("M3 5h18m-15 0v14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5M6 15h11m0-4h2a1 1 0 0 0 1-1V5"));
-      }
+      const symbol = make("span", null, "cleaning-symbol");
+      symbol.append(lineIcon(areaIconPath(id, label)));
       symbol.setAttribute("aria-hidden", "true");
       title.append(make("h3", label), make("p", help, "cleaning-help"));
       const badge = make("span", state === "done" ? "완료" : state === "needs-attention" ?

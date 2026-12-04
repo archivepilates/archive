@@ -13,6 +13,16 @@ import { chromium, webkit } from "playwright";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = await fs.mkdtemp(path.join(os.tmpdir(), "core-instructor-access-ui-"));
 const fixedTime = "2026-10-11T00:00:00.000Z";
+const cleaningAreas = [
+  ["trash-desk", "데스크 쓰레기통", "trash"], ["trash-meeting", "회의실 쓰레기통", "trash"],
+  ["trash-main", "메인 쓰레기통", "trash"], ["trash-locker", "탈의실 쓰레기통", "trash"],
+  ["trash-chair", "체어룸 쓰레기통", "trash"], ["trash-reformer", "리포머룸 쓰레기통", "trash"],
+  ["trash-barrel", "바렐룸 쓰레기통", "trash"], ["coffee", "커피머신", "coffee", "물받이 닦기"],
+  ["sink", "세면대", "sink"], ["locker", "탈의실", "locker"], ["shower", "샤워실 청소", "shower"],
+  ["shower-supplies", "샤워실 비품 보충", "shower-supplies", "비품 확인"],
+  ["laundry", "수건 정리", "laundry", "세탁,건조,수건 정리까지!"], ["robot", "로봇청소기 먼지통", "robot"],
+  ["qa-custom-trash", "탈의실 휴지통", "trash"], ["qa-custom-window", "창문 닦기", "window"],
+];
 const viewports = [
   { width: 320, height: 860 }, { width: 390, height: 844 },
   { width: 768, height: 1024 }, { width: 1440, height: 1000 },
@@ -195,11 +205,7 @@ function firebaseModule(kind) {
         if (!state.accessResolved || fixture.mustChangePassword) throw denied("Cleaning scope unavailable");
         state.cleaningRecords ||= [];
         state.cleaningRevision ||= 0;
-        state.cleaningItems ||= [
-          { id: "shower-supplies", label: "샤워실 비품 보충", help: "비품 확인" },
-          { id: "coffee", label: "커피머신", help: "물받이 닦기" },
-          { id: "laundry", label: "수건 정리", help: "세탁,건조,수건 정리까지!" },
-        ];
+        state.cleaningItems ||= ${JSON.stringify(cleaningAreas.map(([id, label, , help = ""]) => ({ id, label, help })))};
         if (payload.action === "catalog") {
           if (state.session.role !== "manager" || payload.revision !== state.cleaningRevision++) throw denied("Catalog authority required");
           if (payload.operation === "add") state.cleaningItems.push({ id: "added", label: payload.label, help: payload.help });
@@ -1358,22 +1364,129 @@ async function currentRefreshDowngrade(page, base, name) {
   return { ...state, currentRefreshDowngrade: true };
 }
 
+const expectedDutyWeek = [
+  ["월요일", "정은영 부원장", "#c9aaf4"], ["화요일", "정유리 강사", "#96d750"],
+  ["수요일", "정은영 부원장", "#c9aaf4"], ["목요일", "정유리 강사", "#96d750"],
+  ["금요일", "배민진 원장", "#ff8a54"], ["토요일", "정유리 강사", "#96d750"],
+  ["일요일", "배민진 원장", "#ff8a54"],
+];
+const cleaningIconStarts = {
+  trash: "M3 6h18M9 6", coffee: "M4 8h13v5", sink: "M9 11V6a3 3", locker: "M8 4 3 7l2 5",
+  shower: "M4 5h3l4 4", "shower-supplies": "M10 3h6l2 2", robot: "M12 3a9 9",
+  window: "M5 4h14", floor: "M14 3 9 13", general: "M9 5H6",
+};
+async function checkCleaningIcons(cards, expected) {
+  const rendered = await cards.evaluateAll(nodes => nodes.map(card => {
+    const symbol = card.querySelector(".cleaning-symbol");
+    const svg = symbol?.querySelector(":scope > svg:only-child");
+    const line = svg?.querySelector(":scope > path:only-child");
+    const label = card.querySelector("h3").textContent;
+    if (!line) return { label };
+    const { width, height } = svg.getBoundingClientRect();
+    const shape = line.getBBox();
+    const style = getComputedStyle(line);
+    return {
+      label, path: line.getAttribute("d"), text: symbol.textContent,
+      hidden: [symbol, svg].every(node => node.getAttribute("aria-hidden") === "true"),
+      framed: svg.getAttribute("viewBox") === "0 0 24 24" && width === 20 && height === 20 &&
+        shape.width > 0 && shape.height > 0 && shape.x >= 0 && shape.y >= 0 &&
+        shape.x + shape.width <= 24 && shape.y + shape.height <= 24,
+      outline: style.visibility === "visible" && style.fill === "none" && style.stroke === style.color &&
+        style.strokeLinecap === "round" && style.strokeLinejoin === "round",
+    };
+  }));
+  assert.equal(rendered.length, expected.length);
+  const pathsByKind = new Map();
+  for (const [label, kind] of expected) {
+    const icon = rendered.find(row => row.label === label);
+    assert.ok(icon?.path && icon.hidden && icon.framed && icon.outline && icon.text === "", `${label}: decorative 20px outline SVG`);
+    if (kind === "laundry") {
+      assert.equal(icon.path, "M3 5h18m-15 0v14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5M6 15h11m0-4h2a1 1 0 0 0 1-1V5");
+    } else {
+      assert.ok(icon.path.startsWith(cleaningIconStarts[kind]), `${label}: expected ${kind} motif`);
+    }
+    if (pathsByKind.has(kind)) assert.equal(icon.path, pathsByKind.get(kind), `${label}: shared ${kind} motif`);
+    pathsByKind.set(kind, icon.path);
+  }
+  assert.equal(new Set(pathsByKind.values()).size, pathsByKind.size, "Different categories use distinct SVG paths");
+}
+async function checkCleaningDuty(page, checkWeek, timezone) {
+  const roster = page.locator(".cleaning-duty");
+  await roster.getByRole("heading", { name: "요일별 청소 당번", exact: true }).waitFor();
+  const days = roster.getByRole("list").getByRole("listitem");
+  assert.deepEqual(await days.locator(".cleaning-duty-weekday").allTextContents(), expectedDutyWeek.map(row => row[0]));
+  assert.deepEqual(await days.locator(".cleaning-duty-person").allTextContents(), expectedDutyWeek.map(row => row[1]));
+  assert.equal(await roster.locator("button, a, [tabindex]").count(), 0);
+  const layout = await roster.evaluate(node => {
+    const list = node.querySelector("ol");
+    return {
+      columns: getComputedStyle(list).gridTemplateColumns.split(" ").length,
+      overflow: [...list.children, list, node].some(item => item.scrollWidth > item.clientWidth + 1),
+    };
+  });
+  assert.equal(layout.overflow, false, "Duty roster fits its available width");
+  if (page.viewportSize().width <= 390) assert.equal(layout.columns, 4);
+  if (page.viewportSize().width === 1440) assert.equal(layout.columns, 7);
+
+  async function checkToday(index) {
+    const current = roster.locator('[aria-current="date"]');
+    const visibleMarker = roster.getByText("오늘 당번", { exact: true }).filter({ visible: true });
+    assert.equal(await current.count(), 1);
+    assert.equal(await visibleMarker.count(), 1);
+    assert.equal(await current.locator(".cleaning-duty-weekday").textContent(), expectedDutyWeek[index][0]);
+    assert.equal(await current.getByText("오늘 당번", { exact: true }).isVisible(), true);
+    assert.equal(await current.evaluate(node => node.style.getPropertyValue("--cleaning-duty-color")), expectedDutyWeek[index][2]);
+    assert.notEqual(await current.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
+    assert.ok((await days.evaluateAll(nodes => nodes.filter(node => !node.hasAttribute("aria-current"))
+      .map(node => getComputedStyle(node).backgroundColor))).every(color => color === "rgb(255, 255, 255)"));
+  }
+  await checkToday(6);
+  if (!checkWeek) return;
+
+  const calls = () => page.evaluate(() => window.__coreFirebaseQA.callables.length);
+  const before = await calls();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  try {
+    for (let index = 0; index < 7; index++) {
+      const localHour = timezone === "Pacific/Kiritimati" ? "12" : "00";
+      await page.clock.setSystemTime(new Date(`2026-12-${7 + index < 10 ? "0" : ""}${7 + index}T${localHour}:00:00Z`));
+      await page.clock.fastForward(60_001);
+      const weekday = await page.evaluate(() => new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(Date.now()));
+      assert.notEqual(weekday, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index]);
+      await checkToday(index);
+    }
+    for (const [at, prior, next] of [
+      ["2026-12-06T15:00:00.000Z", 6, 0],
+      ["2026-12-31T15:00:00.000Z", 3, 4],
+    ]) {
+      await page.clock.setSystemTime(Date.parse(at) - 61_001);
+      await page.clock.fastForward(61_000);
+      await checkToday(prior);
+      await page.clock.runFor(1);
+      await checkToday(next);
+    }
+  } finally {
+    await page.clock.resume();
+  }
+  assert.equal(await calls(), before, "Duty changes do not access the checklist backend");
+}
+
 async function runCase(page, base, kind, name) {
   if (kind === "cleaning" || kind === "manager-cleaning") {
     const manager = kind.startsWith("manager");
     await page.getByRole("heading", { name: "청소 체크리스트", exact: true }).waitFor();
-    await page.getByText("완료 0/3", { exact: false }).waitFor();
+    await page.getByText(`완료 0/${cleaningAreas.length}`, { exact: false }).waitFor();
+    await checkCleaningIcons(page.locator(".cleaning-cards .cleaning-card"), cleaningAreas.map(([, label, kind]) => [label, kind]));
+    await checkCleaningDuty(page, false);
+    if (base === "/" && manager && [320, 1440].includes(page.viewportSize().width)) {
+      await page.locator(".cleaning-duty").screenshot({ path: path.join(output, `${name}-duty.png`) });
+    }
     const supplies = page.getByRole("article").filter({ hasText: "샤워실 비품 보충" });
     await supplies.getByText("미기록", { exact: true }).waitFor();
     assert.equal(await supplies.getAttribute("data-state"), "unrecorded");
     const tint = () => supplies.evaluate(node => getComputedStyle(node).backgroundColor);
-    assert.equal(await supplies.locator(".cleaning-symbol").textContent(), "🧴");
-    assert.equal(await page.getByRole("article").filter({hasText: "커피머신"}).locator(".cleaning-symbol").textContent(), "☕");
     const towels = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "수건 정리", exact: true }) });
     await towels.getByText("세탁,건조,수건 정리까지!", { exact: true }).waitFor();
-    const towelIcon = towels.locator(".cleaning-symbol svg[aria-hidden='true']");
-    assert.equal(await towelIcon.isVisible(), true);
-    assert.equal((await towelIcon.boundingBox()).width, 20);
     assert.equal(await page.getByRole("button", { name: "오늘", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "어제", exact: true }).count(), 0);
     assert.ok((await page.getByRole("button", { name: "새로고침", exact: true }).boundingBox()).height >= 44);
@@ -1393,21 +1506,23 @@ async function runCase(page, base, kind, name) {
       assert.equal(await supplies.getByText(/어제 경고 기록자/).count(), 0);
       assert.match(await supplies.getAttribute("style"), /#ff8a54/);
       assert.equal(await tint(), "rgb(255, 213, 193)");
-      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), 3);
+      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), cleaningAreas.length);
       await page.getByText("청소구역 관리", { exact: true }).click();
       await page.getByLabel("구역 이름").fill("현관");
       await page.getByLabel("작업 안내").fill("발매트 털기");
       await page.getByRole("button", { name: "구역 추가", exact: true }).click();
-      await page.getByText("완료 0/4", { exact: false }).waitFor();
-      assert.equal(await page.getByRole("article").filter({hasText: "현관"}).locator(".cleaning-symbol").textContent(), "🧹");
+      await page.getByText(`완료 0/${cleaningAreas.length + 1}`, { exact: false }).waitFor();
+      await checkCleaningIcons(page.getByRole("article").filter({ hasText: "현관" }), [["현관", "floor"]]);
       await page.locator(".cleaning-zones li").filter({ hasText: "현관" }).getByRole("button", { name: "수정", exact: true }).click();
       await page.getByLabel("구역 이름").fill("입구");
       await page.getByRole("button", { name: "변경 저장", exact: true }).click();
-      await page.getByRole("article").filter({ hasText: "입구" }).waitFor();
+      const entrance = page.getByRole("article").filter({ hasText: "입구" });
+      await entrance.waitFor();
+      await checkCleaningIcons(entrance, [["입구", "general"]]);
       const zone = page.locator(".cleaning-zones li").filter({ hasText: "커피머신" });
       await zone.getByRole("button", { name: "삭제", exact: true }).click();
       await zone.getByRole("button", { name: "삭제 확인", exact: true }).click();
-      await page.getByText("완료 0/3", { exact: false }).waitFor();
+      await page.getByText(`완료 0/${cleaningAreas.length}`, { exact: false }).waitFor();
       const removed = page.getByRole("article").filter({ hasText: "커피머신" });
       assert.equal(await removed.count(), 0);
       assert.equal(await page.getByText("삭제구역 기록자", { exact: false }).count(), 0);
@@ -1418,7 +1533,7 @@ async function runCase(page, base, kind, name) {
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:16 QA 관리자.*완료 1회/).waitFor();
       await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:17 QA 관리자.*완료 2회/).waitFor();
-      await page.getByText("완료 1/3", { exact: false }).waitFor();
+      await page.getByText(`완료 1/${cleaningAreas.length}`, { exact: false }).waitFor();
       assert.match(await supplies.getAttribute("style"), /#323c67/);
       assert.equal(await tint(), "rgb(181, 185, 200)");
       await supplies.getByText("완료기록 3건 · 최근 2일", { exact: true }).waitFor();
@@ -1455,6 +1570,9 @@ async function runCase(page, base, kind, name) {
       assert.equal(requests.length, 4);
       assert.equal(requests[0].requestId, requests[1].requestId);
       assert.notEqual(requests[1].requestId, requests[2].requestId);
+    }
+    if (base === "/" && page.viewportSize().width === 390) {
+      await checkCleaningDuty(page, true, manager ? "Pacific/Kiritimati" : "America/Los_Angeles");
     }
     const state = await telemetry(page);
     assert.equal(state.events[0]?.name, "getCoreAccessSession");
@@ -1751,9 +1869,11 @@ function routeFor(base, kind) {
 async function attemptCase(base, viewport, kind, retry) {
   const fixture = await seedFixture(["home", "private", "sequence"].includes(kind) || kind.startsWith("blocked-") ? "instructor" : kind);
   const name = `${base === "/" ? "root" : "core"}-${viewport.width}-${kind.replace(/[^a-z0-9-]/g, "-")}-${retry}`;
+  const timezoneId = kind === "cleaning" ? "America/Los_Angeles" :
+    kind === "manager-cleaning" ? "Pacific/Kiritimati" : "Asia/Seoul";
   const context = await browser.newContext({
     viewport, hasTouch: viewport.width <= 390, isMobile: viewport.width <= 390,
-    locale: "ko-KR", timezoneId: "Asia/Seoul", reducedMotion: "reduce", serviceWorkers: "block",
+    locale: "ko-KR", timezoneId, reducedMotion: "reduce", serviceWorkers: "block",
     storageState: { cookies: [], origins: [{ origin, localStorage: [
       { name: "core-ui-fixture", value: fixture.id }, { name: "core-ui-user", value: kind === "logged-out" ? "" : fixture.uid },
     ] }] },
@@ -1798,7 +1918,9 @@ async function attemptCase(base, viewport, kind, retry) {
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on("pageerror", error => pageErrors.push(error.message));
-    if (kind.endsWith("destination-timeout")) await page.clock.install({ time: new Date(fixedTime) });
+    if (kind.endsWith("destination-timeout") || ["cleaning", "manager-cleaning"].includes(kind)) {
+      await page.clock.install({ time: new Date(fixedTime) });
+    }
     else await page.clock.setFixedTime(new Date(fixedTime));
     await page.goto(`${origin}${routeFor(base, kind)}`, { waitUntil: "commit" });
     await page.getByTestId("qa-operator-shell").waitFor({ state: "attached" });

@@ -10,6 +10,29 @@
 .cleaning-board .cleaning-section-heading { margin: 20px 0 14px; }
 .cleaning-board .cleaning-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cleaning-board .cleaning-date { min-width: 0; color: #596676; font-size: .8125rem; }
+.cleaning-board .cleaning-duty { container-type: inline-size; margin-bottom: 14px; }
+.cleaning-board .cleaning-duty h3 { font-size: .875rem; }
+.cleaning-board .cleaning-duty-days {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px;
+  list-style: none; margin: 8px 0 0; padding: 0;
+}
+.cleaning-board .cleaning-duty-day {
+  display: grid; grid-template-rows: auto 1fr minmax(1rem, auto); gap: 2px; align-items: start;
+  min-width: 0; padding: 5px 4px; border: 1px solid #dce1e8; border-block-start-width: 3px; border-radius: 6px;
+  background: #fff; text-align: center; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
+}
+.cleaning-board .cleaning-duty-weekday { color: #465468; font-size: .75rem; }
+.cleaning-board .cleaning-duty-person { font-size: .8125rem; font-weight: 600; }
+.cleaning-board .cleaning-duty-role { display: block; font-size: .6875rem; font-weight: 400; }
+.cleaning-board .cleaning-duty-today { grid-row: 3; font-size: .6875rem; font-weight: 700; }
+.cleaning-board .cleaning-duty-day[aria-current="date"] {
+  border-block-start-color: var(--cleaning-duty-color);
+  background: var(--cleaning-duty-tint);
+}
+@container (min-width: 37rem) {
+  .cleaning-board .cleaning-duty-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+  .cleaning-board .cleaning-duty-role { display: inline; }
+}
 .cleaning-board .cleaning-status { margin: 12px 0; color: #596676; font-size: .8125rem; overflow-wrap: anywhere; }
 .cleaning-board .cleaning-status:empty { margin: 0; }
 .cleaning-board .cleaning-status[data-error] { color: #a62836; }
