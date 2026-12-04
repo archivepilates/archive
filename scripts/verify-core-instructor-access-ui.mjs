@@ -198,6 +198,7 @@ function firebaseModule(kind) {
         state.cleaningItems ||= [
           { id: "shower-supplies", label: "샤워실 비품 보충", help: "비품 확인" },
           { id: "coffee", label: "커피머신", help: "물받이 닦기" },
+          { id: "laundry", label: "수건 정리", help: "세탁,건조,수건 정리까지!" },
         ];
         if (payload.action === "catalog") {
           if (state.session.role !== "manager" || payload.revision !== state.cleaningRevision++) throw denied("Catalog authority required");
@@ -239,6 +240,7 @@ function firebaseModule(kind) {
               { itemId: "coffee", itemLabel: "커피머신", actorName: "삭제구역 기록자", recordedAt: Date.parse("2026-10-10T09:41:00Z"), status: "done" },
               { itemId: "shower-supplies", itemLabel: "샤워실 비품 보충", actorName: "다른 강사", actorColor: "#ff8a54", recordedAt: Date.parse("2026-10-10T09:40:00Z"), status: "done" },
               { itemId: "shower-supplies", itemLabel: "샤워실 비품 보충", actorName: "어제 경고 기록자", recordedAt: Date.parse("2026-10-10T09:50:00Z"), status: "needs-attention" },
+              { itemId: "laundry", itemLabel: "세탁물 정리", actorName: "QA 어제 기록자", recordedAt: Date.parse("2026-10-10T09:45:00Z"), status: "done" },
             ]
             : state.cleaningRecords } };
       }
@@ -1360,13 +1362,18 @@ async function runCase(page, base, kind, name) {
   if (kind === "cleaning" || kind === "manager-cleaning") {
     const manager = kind.startsWith("manager");
     await page.getByRole("heading", { name: "청소 체크리스트", exact: true }).waitFor();
-    await page.getByText("완료 0/2", { exact: false }).waitFor();
+    await page.getByText("완료 0/3", { exact: false }).waitFor();
     const supplies = page.getByRole("article").filter({ hasText: "샤워실 비품 보충" });
     await supplies.getByText("미기록", { exact: true }).waitFor();
     assert.equal(await supplies.getAttribute("data-state"), "unrecorded");
     const tint = () => supplies.evaluate(node => getComputedStyle(node).backgroundColor);
     assert.equal(await supplies.locator(".cleaning-symbol").textContent(), "🧴");
     assert.equal(await page.getByRole("article").filter({hasText: "커피머신"}).locator(".cleaning-symbol").textContent(), "☕");
+    const towels = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "수건 정리", exact: true }) });
+    await towels.getByText("세탁,건조,수건 정리까지!", { exact: true }).waitFor();
+    const towelIcon = towels.locator(".cleaning-symbol svg[aria-hidden='true']");
+    assert.equal(await towelIcon.isVisible(), true);
+    assert.equal((await towelIcon.boundingBox()).width, 20);
     assert.equal(await page.getByRole("button", { name: "오늘", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "어제", exact: true }).count(), 0);
     assert.ok((await page.getByRole("button", { name: "새로고침", exact: true }).boundingBox()).height >= 44);
@@ -1378,18 +1385,20 @@ async function runCase(page, base, kind, name) {
     if (page.viewportSize().width <= 390) assert.equal(cards.columns, 1);
     if (page.viewportSize().width >= 1440) assert.ok(cards.columns > 1);
     if (manager) {
+      await towels.getByText("완료기록 1건 · 최근 2일", { exact: true }).click();
+      await towels.getByRole("listitem").filter({ hasText: "당시 구역: 세탁물 정리" }).waitFor();
       await supplies.getByText(/최근 완료: 2026\. 10\. 10\. 18:40 다른 강사/).waitFor();
       await supplies.getByText("완료기록 1건 · 최근 2일", { exact: true }).press("Enter");
       await supplies.getByRole("listitem").filter({ hasText: "18:40 다른 강사" }).waitFor();
       assert.equal(await supplies.getByText(/어제 경고 기록자/).count(), 0);
       assert.match(await supplies.getAttribute("style"), /#ff8a54/);
       assert.equal(await tint(), "rgb(255, 213, 193)");
-      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), 2);
+      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), 3);
       await page.getByText("청소구역 관리", { exact: true }).click();
       await page.getByLabel("구역 이름").fill("현관");
       await page.getByLabel("작업 안내").fill("발매트 털기");
       await page.getByRole("button", { name: "구역 추가", exact: true }).click();
-      await page.getByText("완료 0/3", { exact: false }).waitFor();
+      await page.getByText("완료 0/4", { exact: false }).waitFor();
       assert.equal(await page.getByRole("article").filter({hasText: "현관"}).locator(".cleaning-symbol").textContent(), "🧹");
       await page.locator(".cleaning-zones li").filter({ hasText: "현관" }).getByRole("button", { name: "수정", exact: true }).click();
       await page.getByLabel("구역 이름").fill("입구");
@@ -1398,7 +1407,7 @@ async function runCase(page, base, kind, name) {
       const zone = page.locator(".cleaning-zones li").filter({ hasText: "커피머신" });
       await zone.getByRole("button", { name: "삭제", exact: true }).click();
       await zone.getByRole("button", { name: "삭제 확인", exact: true }).click();
-      await page.getByText("완료 0/2", { exact: false }).waitFor();
+      await page.getByText("완료 0/3", { exact: false }).waitFor();
       const removed = page.getByRole("article").filter({ hasText: "커피머신" });
       assert.equal(await removed.count(), 0);
       assert.equal(await page.getByText("삭제구역 기록자", { exact: false }).count(), 0);
@@ -1409,7 +1418,7 @@ async function runCase(page, base, kind, name) {
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:16 QA 관리자.*완료 1회/).waitFor();
       await supplies.getByRole("button", { name: "청소완료", exact: true }).click();
       await supplies.getByText(/최근 2026\. 10\. 11\. 10:17 QA 관리자.*완료 2회/).waitFor();
-      await page.getByText("완료 1/2", { exact: false }).waitFor();
+      await page.getByText("완료 1/3", { exact: false }).waitFor();
       assert.match(await supplies.getAttribute("style"), /#323c67/);
       assert.equal(await tint(), "rgb(181, 185, 200)");
       await supplies.getByText("완료기록 3건 · 최근 2일", { exact: true }).waitFor();
