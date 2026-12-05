@@ -148,6 +148,7 @@ let videoWatchMembers = [];
 let selectedVideoWatchMemberId = "";
 let instructorLessonRegistrationFilter = "active";
 let memberRegistrationFilter = "active";
+let memberRegistrationTypeFilter = "all";
 let renewalView = "today";
 let renewalVisibleLimit = 20;
 let privateScope = "today";
@@ -8288,6 +8289,31 @@ function memberRegistrationWelcomeState(contract, candidate, send) {
   return { status: "pending", label: "대기" };
 }
 
+const MEMBER_REGISTRATION_TYPES = { first: "신규회원", renewal: "재등록", unclassified: "미분류" };
+
+function memberRegistrationType(contract) {
+  const binding = contract?.binding;
+  const action = binding?.contractAction;
+  if (contract?.schemaVersion !== 1 || contract.source !== "studiomate_native_contract" ||
+      contract.studioId !== STUDIO_ID || contract.bindingVerified !== true || binding?.verified !== true ||
+      binding.studioId !== STUDIO_ID || !/^[a-f0-9]{64}$/.test(contract.contractId || "") ||
+      contract.id !== contract.contractId || binding.contractId !== contract.contractId ||
+      ![binding.memberId, binding.userTicketId].every(id => typeof id === "string" && /^[1-9]\d{0,63}$/.test(id)) ||
+      (contract.selection?.action && contract.selection.action !== action)) return "unclassified";
+  for (const proof of [contract.completion, contract.signatureReceipt]) {
+    if (proof && ["contractId", "studioId", "memberId", "userTicketId", "contractAction"]
+      .some(key => proof[key] != null && proof[key] !== binding[key])) return "unclassified";
+  }
+  return action === "first_purchase_contract" ? "first" :
+    action === "renewal_purchase_confirmation" ? "renewal" : "unclassified";
+}
+
+function memberRegistrationRenewalWelcomeConflict(contract, reference) {
+  return Boolean(contract.welcomeCandidateId || reference?.candidate || reference?.send || reference?.sendReadError ||
+    ["queued", "processing", "sending", "sent", "accepted", "delivered"].includes(contract.welcomeStatus) ||
+    ["provider_terminal_failure", "operator_recovery_claimed_no_retry", "operator_recovery_reconciliation_required"].includes(contract.welcomeReason));
+}
+
 function memberRegistrationProfilePreference(item) {
   const id = String(item?.memberId || item?.id || "");
   const temporary = /^(reservation_phone_|excel_|usage_)/.test(id) ? 1 : 0;
@@ -8463,13 +8489,16 @@ async function loadMemberRegistrationDashboard(runtime) {
     const contractCreated = Boolean(contract?.contractId || contract?.id);
     const ticketConfirmed = Boolean(contract && (ticketHint || contract.binding?.userTicketId || contract.selection?.userTicketId));
     const identityConfirmed = Boolean(profile || contract?.binding?.memberId || contract?.completion?.memberId || candidate?.memberId);
-    const welcome = reference?.sendReadError
+    const registrationType = memberRegistrationType(contract);
+    const renewalWelcomeConflict = registrationType === "renewal" && memberRegistrationRenewalWelcomeConflict(contract, reference);
+    const welcome = registrationType === "renewal" ? { status: "not_required", label: "대상 아님" } :
+      reference?.sendReadError
       ? { status: "error", label: "확인필요", reason: "웰컴 발송 원장을 읽지 못했습니다. 실제 발송 여부를 확인하세요." }
       : memberRegistrationWelcomeState(contract, candidate, send);
     const contractReview = [contract?.status, contract?.observationStatus]
       .some(value => ["review", "failed", "error"].includes(String(value || "").toLowerCase())) &&
       !memberRegistrationHistoricalContractReview(contract);
-    const welcomeReview = welcome.status === "error";
+    const welcomeReview = welcome.status === "error" || renewalWelcomeConflict;
     const reminder = contract?.signatureReminder;
     const reminderReview = ["review", "attempting"].includes(reminder?.status);
     const review = !identityConfirmed || (hintReview && !contractCreated) || contractReview || welcomeReview || reminderReview;
@@ -8484,7 +8513,8 @@ async function loadMemberRegistrationDashboard(runtime) {
             : reminderReview
               ? "서명 요청 문자의 발송 결과 확인이 필요합니다. 중복 발송하지 않습니다."
             : welcomeReview
-              ? welcome.reason || send?.lastError || candidate?.lastError || contract?.welcomeReason
+              ? renewalWelcomeConflict ? "재등록은 웰컴 대상이 아닙니다. 연결된 웰컴 기록을 확인하세요." :
+                welcome.reason || send?.lastError || candidate?.lastError || contract?.welcomeReason
               : contractReview
                 ? contract?.observationReason
                 : reviewHint?.reason || hint?.reason,
@@ -8496,7 +8526,8 @@ async function loadMemberRegistrationDashboard(runtime) {
           : welcome.status === "active"
             ? "웰컴 알림톡 발송을 준비하고 있습니다."
             : completed
-              ? welcome.status === "not_required" ? "기존 회원 · 대상 제외" : "회원등록 후속 절차가 완료됐습니다."
+              ? registrationType === "renewal" ? "재등록 서명이 완료됐습니다." :
+                welcome.status === "not_required" ? "기존 회원 · 대상 제외" : "회원등록 후속 절차가 완료됐습니다."
               : "서명 완료 후 웰컴 알림톡을 준비합니다.";
     const studioMateMemberHref = /^[1-9]\d{0,63}$/.test(studioMateMemberId)
       ? `https://arcpilates.studiomate.kr/users/detail?id=${encodeURIComponent(studioMateMemberId)}`
@@ -8508,6 +8539,7 @@ async function loadMemberRegistrationDashboard(runtime) {
       memberId,
       memberDetailHref: studioMateMemberHref,
       memberGrade,
+      registrationType,
       ticketName: String(contract?.binding?.ticketName || contract?.selection?.ticket?.title ||
         contract?.selection?.productName || (hasCanonicalRecords ? ticketHint?.productName : "") ||
         (hasCanonicalRecords ? "수강권 확인" : "수강권 원천 미확인")),
@@ -8549,17 +8581,27 @@ function memberRegistrationMatchesFilter(item) {
 function renderMemberRegistrationDashboard(data = state.memberRegistrationDashboard) {
   const container = qs("memberRegistrationList");
   if (!container) return;
+  const typeCountIds = ["memberRegistrationFirstCount", "memberRegistrationRenewalCount", "memberRegistrationUnclassifiedCount"];
   if (readUnavailable("memberRegistrationDashboard")) {
-    ["memberRegistrationRecentCount", "memberRegistrationActiveCount", "memberRegistrationReviewCount", "memberRegistrationCompletedCount", "memberRegistrationObservationCount"]
+    [...typeCountIds, "memberRegistrationRecentCount", "memberRegistrationActiveCount", "memberRegistrationReviewCount", "memberRegistrationCompletedCount", "memberRegistrationObservationCount"]
       .forEach((id) => setText(id, "확인 필요"));
     container.innerHTML = '<div class="empty-state danger">회원등록 원장을 읽지 못했습니다. 연결 상태를 확인하세요.</div>';
     return;
   }
   const items = Array.isArray(data?.items) ? data.items : [];
   const counts = data?.counts || {};
-  const hasObservations = items.some((item) => item.status === "observation");
-  setText("memberRegistrationRecentLabel", hasObservations ? "최근 기록" : "최근 등록");
-  setText("memberRegistrationHistoryTitle", hasObservations ? "최근 기록" : "최근 회원등록");
+  const typeOf = (item) => item.registrationType || "unclassified";
+  const scopedItems = memberRegistrationTypeFilter === "all" ? items :
+    items.filter((item) => typeOf(item) === memberRegistrationTypeFilter);
+  ["first", "renewal", "unclassified"].forEach((type, index) =>
+    setText(typeCountIds[index], `${items.filter((item) => typeOf(item) === type).length.toLocaleString("ko-KR")}명`));
+  document.querySelectorAll("[data-member-registration-type]").forEach((button) => {
+    const selected = button.dataset.memberRegistrationType === memberRegistrationTypeFilter;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  setText("memberRegistrationRecentLabel", "최근 기록");
+  setText("memberRegistrationHistoryTitle", "최근 기록");
   setText("memberRegistrationRecentCount", `${Number(counts.recent || 0).toLocaleString("ko-KR")}명`);
   setText("memberRegistrationActiveCount", `${Number(counts.active || 0).toLocaleString("ko-KR")}명`);
   setText("memberRegistrationReviewCount", `${Number(counts.review || 0).toLocaleString("ko-KR")}명`);
@@ -8570,9 +8612,9 @@ function renderMemberRegistrationDashboard(data = state.memberRegistrationDashbo
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
   });
-  const visibleItems = items.filter(memberRegistrationMatchesFilter);
+  const visibleItems = scopedItems.filter(memberRegistrationMatchesFilter);
   if (!visibleItems.length) {
-    container.innerHTML = '<div class="empty-state">이 상태의 최근 회원등록 내역이 없습니다.</div>';
+    container.innerHTML = '<div class="empty-state">선택한 구분과 상태에 해당하는 기록이 없습니다.</div>';
     return;
   }
   container.innerHTML = visibleItems.map((item) => {
@@ -8587,7 +8629,7 @@ function renderMemberRegistrationDashboard(data = state.memberRegistrationDashbo
           <div><strong>${name}</strong><span>010-****-${escapeHtml(item.phoneLast4 || "----")} · ${escapeHtml(formatDate(item.latestAt))}</span></div>
           <span class="pill ${tone}">${statusLabel}</span>
         </div>
-        <div class="instructor-registration-meta"><span>${escapeHtml(item.memberGrade)}</span><span>${escapeHtml(item.ticketName)}</span></div>
+        <div class="instructor-registration-meta"><span>${escapeHtml(MEMBER_REGISTRATION_TYPES[typeOf(item)])}</span><span>${escapeHtml(item.memberGrade)}</span><span>${escapeHtml(item.ticketName)}</span></div>
         <ol class="instructor-registration-progress member-registration-progress" aria-label="회원등록 진행 단계">
           ${item.steps.map((step, index) => `<li class="is-${escapeHtml(step.status)}"><span>${index + 1}</span><small>${escapeHtml(step.name)}</small><em>${escapeHtml(step.statusLabel)}</em></li>`).join("")}
         </ol>
@@ -9473,6 +9515,14 @@ qs("memberRegistrationFilters")?.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-member-registration-filter]");
   if (!button) return;
   memberRegistrationFilter = button.dataset.memberRegistrationFilter || "active";
+  renderMemberRegistrationDashboard();
+});
+qs("memberRegistrationTypeFilters")?.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-member-registration-type]");
+  const type = button?.dataset.memberRegistrationType;
+  if (!type || (type !== "all" && !Object.hasOwn(MEMBER_REGISTRATION_TYPES, type))) return;
+  memberRegistrationTypeFilter = type;
+  memberRegistrationFilter = "all";
   renderMemberRegistrationDashboard();
 });
 qs("instructorLessonScheduleList")?.addEventListener("click", (event) => {

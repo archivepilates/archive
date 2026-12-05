@@ -13,6 +13,7 @@ const names = [
   "memberRegistrationReason", "membershipPhoneFingerprint", "memberRegistrationItemTime", "memberRegistrationLatest",
   "memberRegistrationReviewClosed", "memberRegistrationOpenEntry",
   "memberRegistrationExcludedProductTitle", "memberRegistrationTicketHint", "memberRegistrationWelcomeState", "memberRegistrationProfilePreference",
+  "memberRegistrationType", "memberRegistrationRenewalWelcomeConflict",
   "verifiedLegacyMembershipWelcomeDisposition", "memberRegistrationHistoricalContractReview",
   "preferredMemberRegistrationProfile", "memberRegistrationWelcomeReference", "memberRegistrationWelcomeRecordMatches",
   "loadMemberRegistrationWelcomeReferences", "loadMemberRegistrationDashboard",
