@@ -8304,8 +8304,10 @@ function memberRegistrationType(contract) {
     if (proof && ["contractId", "studioId", "memberId", "userTicketId", "contractAction"]
       .some(key => proof[key] != null && proof[key] !== binding[key])) return "unclassified";
   }
-  return action === "first_purchase_contract" ? "first" :
-    action === "renewal_purchase_confirmation" ? "renewal" : "unclassified";
+  if (action === "first_purchase_contract") {
+    return verifiedLegacyMembershipWelcomeDisposition(contract) ? "unclassified" : "first";
+  }
+  return action === "renewal_purchase_confirmation" ? "renewal" : "unclassified";
 }
 
 function memberRegistrationRenewalWelcomeConflict(contract, reference) {

@@ -372,6 +372,17 @@ test("legacy exclusion never supplies a missing member signature", async () => {
   assert.equal(welcome(row).status, "not_required");
 });
 
+test("a first-purchase label cannot outvote verified prior regular issuance", async () => {
+  const original = legacyContract();
+  const source = { ...original, binding: { ...original.binding, verified: true, contractAction: "first_purchase_contract" },
+    selection: { action: "first_purchase_contract" } };
+  const h = harness({ contracts: [source] });
+  const row = (await h.load()).items[0];
+  assert.equal(row.registrationType, "unclassified");
+  assert.equal(row.status, "completed");
+  assert.equal(welcome(row).status, "not_required");
+});
+
 const invalidDispositions = [
   ["missing disposition", row => { delete row.welcomeDisposition; }],
   ["unverified disposition", row => { row.welcomeDisposition.verified = "true"; }],
