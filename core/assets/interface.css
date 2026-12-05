@@ -261,6 +261,10 @@ input::placeholder, textarea::placeholder { color: #7a8691; font-weight: 400; op
 .form-status:empty { min-height: 0; margin: 0; padding: 0; }
 .parking-dashboard { padding: 16px 0; }
 .instructor-registration-list, .member-registration-list { padding: 8px 0 20px; }
+.member-registration-types { margin-block: 0 8px; max-inline-size: 100%; }
+.member-registration-types button { min-block-size: 44px; white-space: normal; word-break: keep-all; }
+.member-registration-types strong { font-variant-numeric: tabular-nums; }
+.member-registration-types button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .instructor-registration-item { border-color: var(--line); border-radius: 6px; padding: 20px; background: #fff; }
 .instructor-registration-progress small, .instructor-registration-progress em { font-size: 0.75rem; font-weight: 500; }
 .instructor-registration-progress li > span { width: 26px; height: 26px; font-size: 0.6875rem; }

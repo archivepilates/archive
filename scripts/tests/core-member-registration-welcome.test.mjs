@@ -13,6 +13,7 @@ const names = [
   "memberRegistrationReason", "membershipPhoneFingerprint", "memberRegistrationItemTime", "memberRegistrationLatest",
   "memberRegistrationReviewClosed", "memberRegistrationOpenEntry",
   "memberRegistrationExcludedProductTitle", "memberRegistrationTicketHint", "memberRegistrationWelcomeState", "memberRegistrationProfilePreference",
+  "memberRegistrationType", "memberRegistrationRenewalWelcomeConflict",
   "verifiedLegacyMembershipWelcomeDisposition", "memberRegistrationHistoricalContractReview",
   "preferredMemberRegistrationProfile", "memberRegistrationWelcomeReference", "memberRegistrationWelcomeRecordMatches",
   "loadMemberRegistrationWelcomeReferences", "loadMemberRegistrationDashboard",
@@ -368,6 +369,17 @@ test("legacy exclusion never supplies a missing member signature", async () => {
   const row = (await h.load()).items[0];
   assert.equal(row.status, "active");
   assert.equal(row.steps.find(step => step.name === "서명").statusLabel, "대기");
+  assert.equal(welcome(row).status, "not_required");
+});
+
+test("a first-purchase label cannot outvote verified prior regular issuance", async () => {
+  const original = legacyContract();
+  const source = { ...original, binding: { ...original.binding, verified: true, contractAction: "first_purchase_contract" },
+    selection: { action: "first_purchase_contract" } };
+  const h = harness({ contracts: [source] });
+  const row = (await h.load()).items[0];
+  assert.equal(row.registrationType, "unclassified");
+  assert.equal(row.status, "completed");
   assert.equal(welcome(row).status, "not_required");
 });
 

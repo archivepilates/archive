@@ -22,7 +22,7 @@ const testSource = buildSync({
   external: ["https://*"],
 }).outputFiles[0].text;
 
-function app() {
+function app(now = null) {
   const elements = new Map();
   const document = {
     body: { dataset: {} },
@@ -30,7 +30,11 @@ function app() {
     querySelector: () => null,
     querySelectorAll: () => [],
   };
-  const context = { document, URL, console, Date, Intl, crypto: webcrypto, TextEncoder };
+  const clock = now === null ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now.valueOf()])); }
+    static now() { return now.valueOf(); }
+  };
+  const context = { document, URL, console, Date: clock, Intl, crypto: webcrypto, TextEncoder };
   vm.runInNewContext(`${testSource}\nglobalThis.api = {
     state, setReadState, renderReadHealth, renderHomeDecisions, renderRenewalPipeline,
     renewalCaseRows, activeRenewalMemberRows, groupRenewalRows, getCommunicationActions,
@@ -38,7 +42,8 @@ function app() {
     privateSessionAction, renderPrivateSessionCard, staffCompositeScore, scoreBand,
     formatMetricNumber, formatMetricRate, parkingJobNeedsAttention, parkingJobStatusLabel,
     renderPrivate, coreHref, commandPaletteEntries, loadMemberRegistrationDashboard, renderMemberRegistrationDashboard,
-    setMemberRegistrationFilter(value) { memberRegistrationFilter = value; }
+    setMemberRegistrationFilter(value) { memberRegistrationFilter = value; },
+    setMemberRegistrationTypeFilter(value) { memberRegistrationTypeFilter = value; }
   };`, context);
   const element = (id) => {
     const value = { textContent: "", innerHTML: "", className: "" };
@@ -155,13 +160,82 @@ test("registration observation filter and compact count do not claim active cont
   a.renderMemberRegistrationDashboard(dashboard);
   for (const row of dashboard.items) assert.ok(list.innerHTML.includes(row.memberName));
   a.renderMemberRegistrationDashboard({ items: dashboard.items.slice(0, 3), counts: { ...dashboard.counts, observation: 0 } });
-  assert.equal(recentLabel.textContent, "최근 등록");
-  assert.equal(historyTitle.textContent, "최근 회원등록");
+  assert.equal(recentLabel.textContent, "최근 기록");
+  assert.equal(historyTitle.textContent, "최근 기록");
   assert.equal(observationCount.textContent, "감지보류 0명");
   a.setReadState("memberRegistrationDashboard", "unavailable");
   a.renderMemberRegistrationDashboard(dashboard);
   assert.equal(observationCount.textContent, "확인 필요");
   assert.match(list.innerHTML, /원장을 읽지 못했습니다/);
+});
+
+test("registration types use verified contracts, exclude renewal welcome, and retain real review states", async () => {
+  const a = app();
+  const now = new Date().toISOString();
+  const first = "first_purchase_contract";
+  const renewal = "renewal_purchase_confirmation";
+  const contract = (index, action, status = "signed", welcomeStatus = "review") => {
+    const id = index.toString(16).padStart(64, "0");
+    const memberId = String(100 + index);
+    const memberPhone = `0101234000${index}`;
+    const binding = { verified: true, studioId: "5330", contractId: id, memberId, memberPhone,
+      userTicketId: String(200 + index), contractAction: action };
+    return { id, contractId: id, schemaVersion: 1, source: "studiomate_native_contract", studioId: "5330",
+      bindingVerified: true, binding, selection: { action }, status, observationStatus: status,
+      welcomeStatus, memberName: `Synthetic ${index}`, updatedAt: now };
+  };
+  const reviewedRenewal = { ...contract(3, renewal), observationStatus: "review",
+    observationReason: "native_identity_conflict" };
+  const ambiguous = { ...contract(4, renewal), selection: { action: first } };
+  const welcomeConflict = contract(5, renewal, "signed", "accepted");
+  const mismatchedSignature = { ...contract(6, renewal), signatureReceipt: { memberId: "999" } };
+  const unverified = { ...contract(7, renewal), bindingVerified: false };
+  const docs = [contract(0, first), contract(1, renewal), contract(2, renewal, "waiting", "blocked"),
+    reviewedRenewal, ambiguous, welcomeConflict, mismatchedSignature, unverified,
+    contract(8, first, "signed", "accepted")];
+  const hintPhone = "01012340009";
+  const hintFingerprint = Buffer.from(await webcrypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(JSON.stringify(hintPhone)))).toString("hex");
+  const rows = { studiomateMembershipContracts: docs,
+    "workLanes/studiomate-membership-contract-automation/purchaseHints": [
+      { id: "hint", phoneFingerprint: hintFingerprint, status: "observed", discoveredAt: now },
+    ],
+  };
+  const runtime = { db: {}, collection: (_db, path) => ({ path }), orderBy: () => ({}), where: () => ({}), limit: () => ({}),
+    query: collection => collection, getDocs: async query => ({ docs: (rows[query.path] || []).map(row => ({ id: row.id, data: () => row })) }) };
+  const dashboard = await a.loadMemberRegistrationDashboard(runtime);
+  const by = (i) => dashboard.items.find(item => item.memberName === `Synthetic ${i}`);
+  const welcome = (item) => item.steps.find(step => step.name === "웰컴").statusLabel;
+  assert.equal(by(0).registrationType, "first");
+  assert.equal(welcome(by(0)), "확인필요");
+  assert.equal(welcome(by(8)), "발송완료");
+  assert.equal(by(1).registrationType, "renewal");
+  assert.equal(by(1).status, "completed");
+  assert.equal(welcome(by(1)), "대상 아님");
+  assert.equal(welcome(by(2)), "대상 아님");
+  assert.equal(by(2).status, "active");
+  assert.equal(by(3).status, "review");
+  assert.equal(by(4).registrationType, "unclassified");
+  assert.equal(by(5).status, "review");
+  assert.match(by(5).reason, /연결된 웰컴 기록/);
+  assert.equal(by(6).registrationType, "unclassified");
+  assert.equal(by(7).registrationType, "unclassified");
+  assert.equal(dashboard.items.find(item => item.status === "observation").registrationType, "unclassified");
+  const list = a.element("memberRegistrationList");
+  const counts = ["First", "Renewal", "Unclassified"].map(key => a.element(`memberRegistration${key}Count`));
+  a.setMemberRegistrationTypeFilter("renewal");
+  a.setMemberRegistrationFilter("all");
+  a.renderMemberRegistrationDashboard(dashboard);
+  assert.deepEqual(counts.map(el => el.textContent), ["2명", "4명", "4명"]);
+  assert.match(list.innerHTML, /Synthetic 1/);
+  assert.doesNotMatch(list.innerHTML, /Synthetic [04678]|발송완료/);
+  a.setMemberRegistrationFilter("review");
+  a.renderMemberRegistrationDashboard(dashboard);
+  assert.match(list.innerHTML, /Synthetic 3|Synthetic 5/);
+  assert.doesNotMatch(list.innerHTML, /Synthetic [0124678]/);
+  a.setReadState("memberRegistrationDashboard", "unavailable");
+  a.renderMemberRegistrationDashboard(dashboard);
+  assert.ok(counts.every(el => el.textContent === "확인 필요"));
 });
 
 test("registration HTML retains four KPI cards and puts observation count in the history header", () => {
@@ -172,6 +246,9 @@ test("registration HTML retains four KPI cards and puts observation count in the
   assert.doesNotMatch(kpis, /memberRegistrationObservationCount/);
   assert.match(history, /<p>[^]*id="memberRegistrationObservationCount"[^]*<\/p>/);
   assert.match(history, /data-member-registration-filter="observation">감지보류<\/button>/);
+  for (const type of ["all", "first", "renewal", "unclassified"]) {
+    assert.match(history, new RegExp(`data-member-registration-type="${type}" aria-pressed="(?:true|false)" aria-controls="memberRegistrationList"`));
+  }
   for (const id of ["memberRegistrationRecentLabel", "memberRegistrationHistoryTitle", "memberRegistrationObservationCount"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) || []).length, 1);
   }
@@ -179,7 +256,7 @@ test("registration HTML retains four KPI cards and puts observation count in the
 const renewal = (id, extra = {}) => ({ id, memberId: "m1", memberName: "테스트", ticketIdentity: "user:old", ticketName: "그룹 30회", kind: "group", priority: "urgent", active: true, ...extra });
 
 test("fresh canonical tickets override an already-loaded member directory", () => {
-  const a = app();
+  const a = app(reference);
   a.state.members = [{ memberId: "m1", name: "테스트", currentTicketsSummary: [ticket("old")] }];
   a.state.renewalMembers = [{ id: "m1", name: "테스트", activeTickets: [ticket("new", 30)] }];
   a.state.renewalCases = [renewal("case1")];
