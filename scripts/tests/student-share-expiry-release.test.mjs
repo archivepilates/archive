@@ -24,8 +24,8 @@ test('prepare is read-only and does not install, create configuration or run a p
   const result=await installExpiryWorker(['--prepare'],{readLedgers:ledgers,execute:()=>{calls++;throw Error('unexpected');}});
   assert.equal(result.status,'prepared');assert.equal(calls,0);
 });
-test('expiry review may update only the existing note and its single Hosting asset', () => {
-  const target = 'studentShareExpiryReview';
+for (const target of ['studentShareExpiryReview', 'studentShareExpiryRateLimit']) {
+test(`${target} may update only the existing note and its single Hosting asset`, () => {
   const note = text => `  <div class="rule-note" id="student-share-expiry-worker"><strong>Expiry</strong><span>${text}</span></div>\n`;
   const base = `<main>\n${note('before')}<p>Unchanged</p>\n</main>`;
   const source = base.replace(note('before'), note('after'));
@@ -39,6 +39,7 @@ test('expiry review may update only the existing note and its single Hosting ass
   assert.equal(mealReleaseManifest(files, {'/rules/index.html':next}, target)['/assets/app.js'], prior);
   assert.throws(() => mealReleaseManifest(files, {'/rules/index.html':next,'/assets/app.js':next}, target));
 });
+}
 test('installer rejects unknown modes and dirty or wrong runtime before installation',async()=>{
   await assert.rejects(installExpiryWorker(['--apply']),/Use/);
   await assert.rejects(installExpiryWorker(['--install'],{root:'/tmp/not-runtime'}),/runtime/);

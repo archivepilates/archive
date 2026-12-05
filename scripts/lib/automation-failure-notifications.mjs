@@ -17,6 +17,9 @@ const EXPIRY_PHASE_NAMES = {
   expiry_ledger_read: '비공개 권한 원장 조회',
   expiry_source_validation: '권한 증거 검증',
   expiry_reconcile: '아임웹 권한 조회·회수 조건 확인',
+  expiry_member_list: '아임웹 회원 목록 조회',
+  expiry_member_detail: '아임웹 회원·그룹 조회',
+  expiry_purchase_scan: '아임웹 구매 권한 확인',
   expiry_result_validation: '회수 실행 결과 검증',
   expiry_unknown_outcome: '이전 회수 결과 미확인',
   expiry_write: '권한 회수 요청',
@@ -27,16 +30,20 @@ export function automationHealthEmailBody({ area, title, link }, event) {
   const recovered = event.type === 'recovery';
   const delayed = !recovered && event.errorCode === LOCK_WAIT_DELAYED_CODE;
   const expiry = area === '강사레슨영상';
+  const expiryRateLimit = expiry && event.errorCode === 'EXPIRY_PROVIDER_RATE_LIMIT';
   const details = sanitizeImwebFailureDetails(event.failureDetails);
   return formatOperationsReport({ area: '자동화', status: recovered ? '성공' : delayed ? '확인필요' : '실패', title,
     observedAt: event.observedAt, context: title,
     conclusion: recovered ? '알림을 보낸 오류 이후 전체 정기 실행이 정상 완료됐습니다.'
-      : delayed ? '아임웹 회원그룹 잠금으로 정기 실행이 30분 이상 지연됐습니다.' : `${event.consecutiveFailures}회 연속 실패했습니다.`,
+      : delayed ? '아임웹 회원그룹 잠금으로 정기 실행이 30분 이상 지연됐습니다.'
+      : expiryRateLimit ? `아임웹 조회 제한(429)이 ${event.consecutiveFailures}회 연속 발생해 만료 점검이 지연되고 있습니다.`
+      : `${event.consecutiveFailures}회 연속 실패했습니다.`,
     key: [`최초 발생: ${kstTimestamp(event.firstFailureAt)}`, `원인 코드: ${event.errorCode}`,
       ...Object.entries(details).map(([name, value]) => expiry && name === 'phase'
         ? `확인 단계: ${EXPIRY_PHASE_NAMES[value] ?? value}` : `${name}: ${value}`)],
     verification: [recovered ? '전체 조회와 해당 실행의 처리가 완료됐습니다.'
-      : delayed ? '잠금을 획득하지 못해 해당 실행의 원본 조회·권한 변경은 시작하지 않았습니다.' : '해당 실행이 완료되지 않았습니다.'],
+      : delayed ? '잠금을 획득하지 못해 해당 실행의 원본 조회·권한 변경은 시작하지 않았습니다.'
+      : expiryRateLimit ? '요청 제한이 걸린 조회 이후에는 새 권한 회수를 요청하지 않았습니다.' : '해당 실행이 완료되지 않았습니다.'],
     caution: [recovered ? '개별 적립·수강권 발급의 과거 누락 해소를 뜻하지 않습니다.'
       : delayed ? '회원 권한은 변경하지 않았으며 잠금 대기를 처리 완료로 판단하지 않습니다.'
       : expiry ? '이 메일은 전체 만료 회수 완료를 뜻하지 않습니다. 결과가 불명확한 권한 회수는 다시 요청하지 않습니다.'

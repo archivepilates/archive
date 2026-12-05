@@ -4,5 +4,5 @@ if (args.length !== 1 || !['--apply','--check'].includes(args[0])) throw Error('
 try {
   const result = await runExpiryWorker({ apply: args[0] === '--apply' });
   console.log(JSON.stringify(result));
-  if (!result.ok && result.status !== 'deferred_lock') process.exitCode = 1;
+  if (!result.ok && !['deferred_lock', 'deferred_rate_limit'].includes(result.status)) process.exitCode = 1;
 } catch { console.error(JSON.stringify({ ok: false, errorCode: 'EXPIRY_WORKER_FAILED' })); process.exitCode = 1; }

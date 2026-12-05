@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { readStudentShareLedgers, validatedShareEntries, STUDENT_SHARE_SOURCES } from './imweb-student-share-policy.mjs';
 import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
-import { runStudentShareAccess } from '../e261017-access.mjs';
+import { EXPIRY_RATE_LIMIT_CODE, runStudentShareAccess } from '../e261017-access.mjs';
 import { sendAutomationHealthEmail } from './automation-failure-notifications.mjs';
 import { sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
 
@@ -12,6 +12,16 @@ export const EXPIRY_WORKER_DIR = archiveAutomationPath('automation/student-share
 export const EXPIRY_WORKER_POLICY = 'student-share-expiry-worker-v1';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HOUR = 3600000;
+const RATE_LIMIT_ALERT_THRESHOLD = 3;
+const isLegacyRateLimit = state => state.lastErrorCode === 'EXPIRY_REVIEW_REQUIRED'
+  && state.lastFailureDetails?.phase === 'expiry_reconcile' && state.lastFailureDetails.statusCode === 429;
+
+function acknowledgeNotice(state) {
+  state.notifiedKey = state.pendingNoticeKey || state.lastErrorKey;
+  if (state.pendingNotice.errorCode === EXPIRY_RATE_LIMIT_CODE) state.rateLimit.notified = true;
+  delete state.pendingNotice;
+  delete state.pendingNoticeKey;
+}
 
 export function expiryPlan(ledgers, now, previous = {}) {
   if (!Number.isFinite(now) || !Array.isArray(ledgers) || ledgers.length !== STUDENT_SHARE_SOURCES.length
@@ -30,6 +40,9 @@ export function expiryPlan(ledgers, now, previous = {}) {
   if (unknown) return { ...base, status: 'blocked_unknown_result' };
   if (!active.length) return { ...base, status: 'complete' };
   if (!due.length) return { ...base, status: 'not_due' };
+  if ((previous.lastErrorCode === EXPIRY_RATE_LIMIT_CODE || isLegacyRateLimit(previous))
+      && Date.parse(previous.nextReviewAt) > now)
+    return { ...base, status: 'backoff', nextReviewAt: previous.nextReviewAt };
   // Successful cooldowns only cover grants due when the pass began. Older
   // checkpoints did not record that boundary; reassess them once.
   const reviewStarted = Date.parse(previous.reviewStartedAt);
@@ -84,12 +97,17 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
         let receipt = await notify({ ...state.pendingNotice, reconcileOnly: true });
         if (receipt?.notFound) receipt = await notify(state.pendingNotice);
         if (!receipt?.messageId) throw Error('EXPIRY_OPERATOR_NOTICE_UNVERIFIED');
-        state.notifiedKey = state.pendingNoticeKey || state.lastErrorKey;
-        delete state.pendingNotice; delete state.pendingNoticeKey;
+        acknowledgeNotice(state);
         savePrivateJson(file, state);
       } catch {
         return { ok: false, status: 'notification_pending', errorCode: 'EXPIRY_OPERATOR_NOTICE_UNVERIFIED', retryWrites: false };
       }
+    }
+    // Preserve an already acknowledged 429 email on rollout without changing any saved Gmail event.
+    if (apply && !state.rateLimit && isLegacyRateLimit(state) && Number.isFinite(Date.parse(state.firstFailureAt))) {
+      state.rateLimit = { firstFailureAt: state.firstFailureAt, lastFailureAt: state.firstFailureAt,
+        consecutiveFailures: 1, notified: Boolean(state.notifiedKey && state.notifiedKey === state.lastErrorKey) };
+      if (state.rateLimit.notified) delete state.notifiedKey;
     }
     const readPlan = previous => {
       phase = 'expiry_ledger_read';
@@ -108,6 +126,7 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
       if (['not_due','complete'].includes(plan.status)) {
         delete state.notifiedKey; delete state.firstFailureAt;
         delete state.lastErrorCode; delete state.lastErrorKey; delete state.lastFailureDetails;
+        delete state.rateLimit;
       }
       phase = 'expiry_checkpoint';
       savePrivateJson(file, state); return { ok: true, ...plan, remoteCalls: 0 };
@@ -136,29 +155,52 @@ export async function runExpiryWorker({ apply = false, directory = EXPIRY_WORKER
         Date.parse(plan.nextExpiryAt) || Infinity, Date.parse(after.nextExpiryAt) || Infinity)).toISOString() : null,
       lastErrorCode: null, lastErrorKey: null };
     delete state.notifiedKey; delete state.firstFailureAt; delete state.lastFailureDetails;
+    delete state.rateLimit;
     phase = 'expiry_checkpoint';
     savePrivateJson(file, state);
     return { ok: true, status: 'processed', active: after.active, due: after.due, removed, nextExpiryAt: after.nextExpiryAt };
   } catch (error) {
     if (!apply || !state || error.message === 'INVALID_EXPIRY_CHECKPOINT') throw error;
     const busy = error.code === 'STUDIOMATE_BROWSER_BUSY';
-    const code = busy ? 'EXPIRY_SHARED_LOCK_BUSY' : ['EXPIRY_UNKNOWN_RESULT', 'EXPIRY_PURCHASE_REVIEW_REQUIRED'].includes(error.code) ? error.code : 'EXPIRY_REVIEW_REQUIRED';
-    const key = hash([code, state.fingerprint || null]);
+    let code = busy ? 'EXPIRY_SHARED_LOCK_BUSY' : ['EXPIRY_UNKNOWN_RESULT', 'EXPIRY_PURCHASE_REVIEW_REQUIRED'].includes(error.code) ? error.code : 'EXPIRY_REVIEW_REQUIRED';
     const current = new Date(now()).toISOString();
     const failureDetails = { phase, ...sanitizeImwebFailureDetails(error.failureDetails) };
-    state = { ...state, status: busy ? 'deferred_lock' : 'review_required', lastErrorCode: code,
+    if (phase === 'expiry_reconcile' && [EXPIRY_RATE_LIMIT_CODE, 'EXPIRY_UNKNOWN_RESULT'].includes(error.code)) {
+      try {
+        // Earlier sources can have completed before the failed read. Never defer an unknown write.
+        const { status, ...snapshot } = expiryPlan(readLedgers(), now());
+        state = { ...state, ...snapshot };
+        if (status === 'blocked_unknown_result') code = 'EXPIRY_UNKNOWN_RESULT';
+        else if (error.code === EXPIRY_RATE_LIMIT_CODE) code = EXPIRY_RATE_LIMIT_CODE;
+      } catch { /* Unverified ledger evidence keeps the immediate review path. */ }
+    }
+    if (phase === 'expiry_reconcile' && code === 'EXPIRY_REVIEW_REQUIRED'
+        && [401, 403].includes(failureDetails.statusCode)) {
+      code = 'EXPIRY_IMWEB_AUTH_OR_PERMISSION';
+    }
+    const rateLimited = code === EXPIRY_RATE_LIMIT_CODE;
+    const key = hash(rateLimited ? [code] : [code, state.fingerprint || null]);
+    state = { ...state, status: busy ? 'deferred_lock' : rateLimited ? 'deferred_rate_limit' : 'review_required', lastErrorCode: code,
       lastFailureDetails: failureDetails,
       nextReviewAt: new Date(now() + (busy ? 60000 : 30 * 60000)).toISOString() };
-    const first = state.lastErrorKey === key ? state.firstFailureAt : current;
+    if (rateLimited) {
+      const episode = state.rateLimit;
+      state.rateLimit = { firstFailureAt: episode?.firstFailureAt ?? current, lastFailureAt: current,
+        consecutiveFailures: (episode?.consecutiveFailures ?? 0) + 1, notified: episode?.notified ?? false };
+    }
+    const first = rateLimited ? state.rateLimit.firstFailureAt : state.lastErrorKey === key ? state.firstFailureAt : current;
     state.firstFailureAt = first; state.lastErrorKey = key;
-    if ((!busy || now() - Date.parse(first) >= 30 * 60000) && state.notifiedKey !== key) {
+    const alert = rateLimited
+      ? !state.rateLimit.notified && state.rateLimit.consecutiveFailures >= RATE_LIMIT_ALERT_THRESHOLD
+      : (!busy || now() - Date.parse(first) >= 30 * 60000) && state.notifiedKey !== key;
+    if (alert) {
       state.pendingNotice = { type: 'failure', noticeVersion: 2, errorCode: code, firstFailureAt: first,
-        observedAt: current, consecutiveFailures: 1, failureDetails };
+        observedAt: current, consecutiveFailures: rateLimited ? state.rateLimit.consecutiveFailures : 1, failureDetails };
       state.pendingNoticeKey = key;
       savePrivateJson(file, state);
       const receipt = await notify(state.pendingNotice);
       if (!receipt?.messageId) throw Error('EXPIRY_OPERATOR_NOTICE_UNVERIFIED');
-      state.notifiedKey = key; delete state.pendingNotice; delete state.pendingNoticeKey;
+      acknowledgeNotice(state);
     }
     savePrivateJson(file, state);
     return { ok: false, status: state.status, errorCode: code, retryWrites: false,

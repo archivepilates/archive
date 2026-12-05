@@ -11,7 +11,7 @@ export const IMWEB_REFERRAL_SCOPE = Object.freeze({
   unitCode: 'u2026051698c99ea234719',
 });
 
-export function imwebJson(args, { execute = execFileSync,
+export function imwebJson(args, { execute = execFileSync, retryRateLimit = true,
   wait = milliseconds => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds) } = {}) {
   const readOnly = args[0] === 'member' && args[1] === 'list';
   const operation = readOnly ? 'member_list' : args[0] === 'config' && args[1] === 'context' ? 'config_context' : 'other_request';
@@ -35,7 +35,8 @@ export function imwebJson(args, { execute = execFileSync,
       failure.failureDetails = sanitizeImwebFailureDetails({ ...failure.failureDetails,
         ...(readOnly ? { readAttempts: attempt + 1 } : {}),
         failureKind: error instanceof SyntaxError ? 'invalid_json' : error.failureKind || failure.failureDetails.failureKind });
-      if (attempt === 0 && isTransientReadFailure(failure)) { wait(500); continue; }
+      if (attempt === 0 && isTransientReadFailure(failure)
+          && (retryRateLimit || failure.failureDetails.statusCode !== 429)) { wait(500); continue; }
       throw failure;
     }
   }

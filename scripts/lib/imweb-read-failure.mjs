@@ -67,7 +67,8 @@ export function sanitizeImwebFailureDetails(value = {}) {
   if (['member_list', 'order_list', 'order_get', 'config_context', 'other_request'].includes(value.operation)) details.operation = value.operation;
   if (['member_scan', 'order_scan', 'order_readback', 'point_prepare', 'point_send', 'point_verify', 'ledger_processing',
     'expiry_checkpoint', 'expiry_ledger_read', 'expiry_source_validation', 'expiry_reconcile',
-    'expiry_result_validation', 'expiry_unknown_outcome', 'expiry_write', 'expiry_readback'].includes(value.phase)) details.phase = value.phase;
+    'expiry_result_validation', 'expiry_unknown_outcome', 'expiry_write', 'expiry_readback',
+    'expiry_member_list', 'expiry_member_detail', 'expiry_purchase_scan'].includes(value.phase)) details.phase = value.phase;
   if (['invalid_json', 'invalid_envelope', 'source_validation', 'conflicting_status'].includes(value.failureKind)) details.failureKind = value.failureKind;
   if ([1, 2].includes(value.readAttempts)) details.readAttempts = value.readAttempts;
   if (['inviter', 'invitee'].includes(value.role)) details.role = value.role;

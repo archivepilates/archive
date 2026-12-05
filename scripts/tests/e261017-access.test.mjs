@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { GROUP, POLICY_ID, entitlementFromGrant, removalPlan, verifyRemoval, reconcile } from '../e261017-access.mjs';
+import { GROUP, POLICY_ID, EXPIRY_RATE_LIMIT_CODE, entitlementFromGrant, removalPlan, verifyRemoval, reconcile } from '../e261017-access.mjs';
 import { STAFF_GRADE, STAFF_GROUP } from '../lib/imweb-staff-video-policy.mjs';
 import { E261017_SHARE, A261024_SHARE, B261024_SHARE, C261025_SHARE, D261025_SHARE, STUDENT_SHARE_SOURCES } from '../lib/imweb-student-share-policy.mjs';
 
@@ -289,6 +289,50 @@ test('apply removes only target group, independently reads back and does not rep
   reconcile(f.s, { run: f.run, now: Date.parse(end) + 1, apply: true, save: f.save });
   assert.equal(f.writes, 1);
 });
+test('a source with no due grants performs zero remote lookups and no checkpoint write', () => {
+  for (const [time, status, expected] of [
+    [Date.parse(end) - 1, 'active', ['not_due']], [Date.parse(end), 'revoked', ['terminal']], [Date.parse(end), null, []],
+  ]) {
+    const f = fixture();
+    if (status) f.s.entitlements[code].status = status;
+    else f.s.entitlements = f.s.manualImmediateGrants = {};
+    const before = structuredClone(f.s);
+    const outcomes = reconcile(f.s, { apply: true, now: time,
+      run: () => assert.fail('No provider lookup needed'), save: () => assert.fail('No source checkpoint needed') });
+    assert.deepEqual(outcomes.map(x => x.action), expected);
+    assert.deepEqual(f.s, before);
+  }
+});
+
+function rateLimit() {
+  return Object.assign(Error('Imweb rejected a fixture request'), {
+    code: 'IMWEB_REQUEST_FAILED', failureDetails: { statusCode: 429, providerCode: '30086' },
+  });
+}
+
+for (const [command, phase] of [['list','expiry_member_list'], ['get','expiry_member_detail'], ['orders','expiry_purchase_scan']]) {
+  test(`a pre-write 429 in ${command} returns a classified read deferral with no write intent`, () => {
+    const f = fixture();
+    const run = args => {
+      if (args[0] === 'order' ? command === 'orders' : args[1] === command) throw rateLimit();
+      return f.run(args);
+    };
+    assert.throws(() => reconcile(f.s, { apply: true, now: Date.parse(end), run, save: f.save }),
+      { code: EXPIRY_RATE_LIMIT_CODE, failureDetails: { phase, statusCode: 429, providerCode: '30086' } });
+    assert.equal(f.s.entitlements[code].revocation, undefined);
+    assert.equal(f.writes, 0);
+    assert.equal(f.saves, 0);
+  });
+}
+
+test('a readback 429 after dispatch remains an unknown result, not a temporary read deferral', () => {
+  const f = fixture();
+  const run = args => { if (args[1] === 'get' && f.writes) throw rateLimit(); return f.run(args); };
+  assert.throws(() => reconcile(f.s, { apply: true, now: Date.parse(end), run, save: f.save }),
+    { code: 'EXPIRY_UNKNOWN_RESULT', failureDetails: { phase: 'expiry_readback', statusCode: 429, providerCode: '30086' } });
+  assert.equal(f.s.entitlements[code].revocation.status, 'result_unknown');
+  assert.equal(f.writes, 1);
+});
 test('staff expiry replay keeps the original active entitlement without a write', () => {
   const f = fixture(); const run = args => {
     const result = f.run(args);
@@ -391,13 +435,13 @@ test('missing entitlement collection is unchanged in read-only adoption', () => 
 test('a 501-member site completes pagination before processing recorded grants', () => {
   const f = fixture(); let pages = 0;
   const paginated = args => {
-    if (args[1] !== 'list') return f.run(args);
+    if (args[0] !== 'member' || args[1] !== 'list') return f.run(args);
     pages++;
     const rows = pages === 11 ? [member] : Array.from({ length: 50 }, (_, i) => ({ ...member,
       memberCode: `m${(pages * 50 + i).toString(16)}`, uid: `fixture-${pages}-${i}` }));
     return { data: { list: rows, hasNext: pages < 11, nextCursor: `cursor-${pages}` } };
   };
-  reconcile(f.s, { run: paginated, now: Date.parse(start) });
+  reconcile(f.s, { run: paginated, now: Date.parse(end) });
   assert.equal(pages, 11); assert.equal(f.writes, 0);
 });
 test('failed durable intent persistence prevents the provider write', () => {

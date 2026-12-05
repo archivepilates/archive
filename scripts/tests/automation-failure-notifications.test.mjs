@@ -37,6 +37,15 @@ test('student-share expiry mail distinguishes verification failure from an unatt
   assert.doesNotMatch(body, /적립·접수|private payload/);
 });
 
+test('expiry-only member listing leaves HTTP 429 backoff to the worker', () => {
+  let attempts = 0;
+  const execute = () => { attempts++; throw Object.assign(Error('fixture 429'), { statusCode: 429 }); };
+  const wait = () => assert.fail('Do not retry an expiry read immediately after HTTP 429');
+  assert.throws(() => imwebJson(['member', 'list'], { execute, wait, retryRateLimit: false }),
+    { code: TRANSIENT_READ_CODE, failureDetails: { operation: 'member_list', statusCode: 429, readAttempts: 1 } });
+  assert.equal(attempts, 1);
+});
+
 test('lock-delay mail uses attention subject/label while real failures and recovery keep their routing', () => {
   for (const [type, errorCode, status, label] of [
     ['failure', LOCK_WAIT_DELAYED_CODE, '확인필요', '자동화 확인필요'],

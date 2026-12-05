@@ -7,15 +7,30 @@ import { imwebJson, readReferralMembers, IMWEB_REFERRAL_SCOPE } from './lib/imwe
 import { STAFF_GRADE, protectedPurchaseGroups } from './lib/imweb-staff-video-policy.mjs';
 import { MEMBER_GROUP_LOCK, staffPages } from './lib/imweb-staff-video-sync.mjs';
 import { acquireStudioMateBrowserLock } from './lib/studiomate-browser-lock.mjs';
-import { sanitizeImwebFailureDetails } from './lib/imweb-read-failure.mjs';
+import { sanitizeImwebFailureDetails, TRANSIENT_READ_CODE } from './lib/imweb-read-failure.mjs';
 import { E261017_SHARE, STUDENT_SHARE_SOURCES, STUDENT_SHARE_DAYS, STUDENT_SHARE_WINDOW_MS, shareInstant,
   firstVerifiedShareWindow, assertSharePolicy, validatedShareEntries, studentShareSourceDirectory } from './lib/imweb-student-share-policy.mjs';
 
 export const GROUP = E261017_SHARE.groupCode;
 export const POLICY_ID = E261017_SHARE.policyId;
 export const DAYS = STUDENT_SHARE_DAYS;
+export const EXPIRY_RATE_LIMIT_CODE = 'EXPIRY_PROVIDER_RATE_LIMIT';
 const MEMBER_FIELDS = ['uid', 'memberCode', 'name', 'unitCode', 'siteCode', 'callnum', 'email', 'grade', 'point', 'coupon'];
 const memberHash = member => createHash('sha256').update(JSON.stringify(MEMBER_FIELDS.map(key => member[key]))).digest('hex');
+const expiryImwebJson = args => imwebJson(args, { retryRateLimit: false });
+const readExpiryMembers = run => readReferralMembers({ run, maxPages: 100 }).members;
+
+function expiryRead(phase, read) {
+  try { return read(); }
+  catch (error) {
+    const details = sanitizeImwebFailureDetails(error.failureDetails);
+    if (![TRANSIENT_READ_CODE, 'IMWEB_REQUEST_FAILED'].includes(error.code)
+        || details.statusCode !== 429 || details.failureKind) throw error;
+    throw Object.assign(Error('Imweb expiry read rate limited before any new write intent'), {
+      code: EXPIRY_RATE_LIMIT_CODE, failureDetails: { ...details, phase },
+    });
+  }
+}
 
 export function groupCodes(member) {
   if (!Array.isArray(member.group)) throw Error('Missing member groups');
@@ -75,19 +90,21 @@ export function verifyRemoval(before, after, expected) {
 }
 
 export function reconcile(state, { now = Date.now(), apply = false, adopt = false,
-  run = imwebJson, save = () => {}, source = E261017_SHARE } = {}) {
+  run = expiryImwebJson, readMembers = () => readExpiryMembers(run), save = () => {}, source = E261017_SHARE } = {}) {
   if (!STUDENT_SHARE_SOURCES.includes(source)) throw Error('Unregistered share source');
   const GROUP = source.groupCode;
   if (!apply) state = structuredClone(state);
   try { assertSharePolicy(state, source); } catch { throw Error('Approved access policy required'); }
   validatedShareEntries({ ...state, entitlements: state.entitlements === undefined ? {} : state.entitlements }, source, now);
-  const members = readReferralMembers({ run, maxPages: 100 }).members;
+  let members;
   state.entitlements ??= {};
   const outcomes = [];
-  const memberFor = code => {
+  const memberFor = (code, preWrite = false) => {
+    const read = (phase, load) => preWrite ? expiryRead(phase, load) : load();
+    members ??= read('expiry_member_list', readMembers);
     const matches = members.filter(member => member.memberCode === code);
     if (matches.length !== 1) throw Error('Recorded member not uniquely found');
-    const member = run(['member', 'get', matches[0].uid]).data;
+    const member = read('expiry_member_detail', () => run(['member', 'get', matches[0].uid]).data);
     if (member?.memberCode !== code || member.siteCode !== IMWEB_REFERRAL_SCOPE.siteCode
         || member.unitCode !== IMWEB_REFERRAL_SCOPE.unitCode) throw Error('Member detail scope mismatch');
     return member;
@@ -109,11 +126,17 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
   }
   for (const [code, entry] of Object.entries(state.entitlements)) {
     if (code !== entry.memberCode) throw Error('Entitlement key mismatch');
-    const before = memberFor(code);
+    const localAction = entry.status !== 'active' ? 'terminal' : instant(entry.expiresAt) > now ? 'not_due' : null;
+    if (localAction) {
+      outcomes.push({ memberCode: code, action: localAction, expiresAt: entry.expiresAt });
+      continue;
+    }
+    const unknown = ['intent', 'result_unknown'].includes(entry.revocation?.status);
+    const before = memberFor(code, !unknown);
     const plan = removalPlan(before, entry, now, source);
     outcomes.push({ memberCode: code, action: plan.action, expiresAt: entry.expiresAt });
     if (plan.action === 'review_unknown_result') throw Error('Prior removal result unresolved; do not repeat write');
-    if (['terminal', 'not_due', 'staff_access_preserved'].includes(plan.action)) continue;
+    if (plan.action === 'staff_access_preserved') continue;
     if (plan.action === 'reconcile_absent_unknown') {
       if (!apply) continue;
       const receipt = entry.revocation;
@@ -129,11 +152,12 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
     }
     if (plan.action === 'already_absent') {
       if (!apply) continue;
-      verifyGroupAbsence(code);
+      expiryRead('expiry_member_detail', () => verifyGroupAbsence(code));
       entry.status = 'removed_externally';
       entry.verifiedAt = new Date(now).toISOString(); save(state); continue;
     }
-    const orders = staffPages(run, ['order', 'list', '--unit-code', IMWEB_REFERRAL_SCOPE.unitCode]);
+    const orders = expiryRead('expiry_purchase_scan',
+      () => staffPages(run, ['order', 'list', '--unit-code', IMWEB_REFERRAL_SCOPE.unitCode]));
     try {
       if (protectedPurchaseGroups(orders, code, now, { onlyGroup: GROUP }).includes(GROUP)) {
         outcomes.at(-1).action = 'purchased_access_preserved'; continue;
@@ -150,7 +174,7 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
     })];
     const dry = run([...args, '--dry-run']);
     if (typeof dry.confirmation_token !== 'string' || !dry.confirmation_token) throw Error('Missing confirmation token');
-    const fresh = memberFor(code);
+    const fresh = memberFor(code, true);
     verifyRemoval(before, fresh, plan.beforeGroups);
     entry.revocation = { status: 'intent', attemptedAt: new Date(now).toISOString(),
       beforeGroups: plan.beforeGroups, afterGroups: plan.afterGroups, memberInvariantHash: memberHash(before) };
@@ -167,11 +191,12 @@ export function reconcile(state, { now = Date.now(), apply = false, adopt = fals
     } catch (error) {
       entry.revocation.status = 'result_unknown'; save(state);
       throw Object.assign(Error('Group removal or readback failed; reconcile live state before retry'), {
+        code: 'EXPIRY_UNKNOWN_RESULT',
         failureDetails: sanitizeImwebFailureDetails({ ...error.failureDetails, phase }),
       });
     }
   }
-  if (apply) {
+  if (apply && members) {
     state.accessPolicy.lastCheckedAt = new Date(now).toISOString();
     state.accessPolicy.lastRun = { adopted: outcomes.filter(x => x.action === 'adopt_verified_grant').length,
       due: outcomes.filter(x => x.action === 'remove_group_only').length,
@@ -187,6 +212,8 @@ export async function runStudentShareAccess({ args = [], onResult = () => {} } =
     owner: 'imweb-student-share-access', waitMs: 0, staleMs: 600000 });
   try {
     const results = [];
+    let members;
+    const readMembers = () => members ??= readExpiryMembers(expiryImwebJson);
     for (const source of STUDENT_SHARE_SOURCES) {
       const directory = studentShareSourceDirectory(source);
       const file = path.join(directory, 'state.json');
@@ -211,7 +238,8 @@ export async function runStudentShareAccess({ args = [], onResult = () => {} } =
           try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
         };
         const result = { ok: true, source: source.policyId, mode: args.includes('--apply') ? 'apply' : 'read_only',
-          outcomes: reconcile(state, { apply: args.includes('--apply'), adopt: args.includes('--adopt-verified-grants'), save, source }) };
+          outcomes: reconcile(state, { apply: args.includes('--apply'), adopt: args.includes('--adopt-verified-grants'),
+            readMembers, save, source }) };
         results.push(result);
         onResult(result);
       } finally {

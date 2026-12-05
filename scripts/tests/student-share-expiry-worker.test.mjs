@@ -6,6 +6,8 @@ import test from 'node:test';
 import { EXPIRY_WORKER_POLICY, expiryPlan, runExpiryWorker } from '../lib/student-share-expiry-worker.mjs';
 import { TEAM261120_SHARE, STUDENT_SHARE_SOURCES, STUDENT_SHARE_WINDOW_MS, validatedShareEntries } from '../lib/imweb-student-share-policy.mjs';
 import { SITE, UNIT } from '../lib/imweb-staff-video-policy.mjs';
+import { EXPIRY_RATE_LIMIT_CODE } from '../e261017-access.mjs';
+import { automationHealthEventId } from '../lib/automation-failure-notifications.mjs';
 
 const HOUR = 3600000;
 const START = '2026-10-25T01:16:33.501Z';
@@ -654,6 +656,138 @@ test('expiry diagnostics persist only allowlisted details in the result, checkpo
   assert.deepEqual(f.readState().lastFailureDetails, expected);
   assert.deepEqual(f.notices[0].failureDetails, expected);
   assert.equal(JSON.stringify([result, f.readState(), f.notices]).includes(privateText), false);
+});
+
+const halfHour = HOUR / 2;
+const throttle = () => Object.assign(Error('fixture Imweb request capped'), {
+  code: EXPIRY_RATE_LIMIT_CODE,
+  failureDetails: { phase: 'expiry_purchase_scan', operation: 'other_request', statusCode: 429, providerCode: '30086' },
+});
+
+test('verified partial progress and a restart do not cancel 429 backoff or duplicate its notice', async t => {
+  const f = fixture(t);
+  f.execute = () => {
+    f.rows[f.executions.length - 1].state.entitlements[MEMBER].status = 'revoked';
+    throw throttle();
+  };
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await f.run()).status, 'deferred_rate_limit');
+    assert.equal(f.readState().due, STUDENT_SHARE_SOURCES.length - i - 1);
+    assert.equal(f.readState().rateLimit.consecutiveFailures, i + 1);
+    assert.equal(f.notices.length, i >= 2 ? 1 : 0);
+    // Change another source without executing the provider during its cooldown.
+    f.rows.at(-1).state.entitlements[MEMBER].status = i % 2 ? 'active' : 'revoked';
+    f.clock += halfHour - 1;
+    assert.equal((await f.run()).status, 'backoff');
+    assert.equal(f.executions.length, i + 1);
+    f.rows.at(-1).state.entitlements[MEMBER].status = 'active';
+    f.clock++;
+  }
+  assert.equal(f.notices[0].consecutiveFailures, 3);
+  assert.equal(f.notices[0].firstFailureAt, END);
+  assert.equal(f.readState().rateLimit.notified, true);
+  f.execute = () => { f.rows = terminal(f.rows); return results(); };
+  assert.equal((await f.run()).status, 'processed');
+  assert.equal(f.readState().rateLimit, undefined);
+});
+
+test('legacy delivered rate-limit notice does not resend after migration or later partial progress', async t => {
+  const f = fixture(t);
+  f.writeState({ version: 1, status: 'review_required', lastErrorCode: 'EXPIRY_REVIEW_REQUIRED',
+    lastErrorKey: 'old-ledger-key', notifiedKey: 'old-ledger-key', firstFailureAt: END,
+    fingerprint: expiryPlan(f.rows, f.clock).fingerprint, nextReviewAt: iso(f.clock + halfHour),
+    lastFailureDetails: { phase: 'expiry_reconcile', statusCode: 429 } });
+  assert.equal((await f.run()).status, 'backoff');
+  assert.equal(f.readState().rateLimit.notified, true);
+  f.execute = () => { throw throttle(); };
+  for (let i = 0; i < 4; i++) {
+    f.clock += halfHour;
+    assert.equal((await f.run()).status, 'deferred_rate_limit');
+  }
+  assert.equal(f.notices.length, 0);
+  assert.equal(f.readState().rateLimit.consecutiveFailures, 5);
+});
+
+test('a 429 notice with ambiguous delivery is reconciled using its original event before execution', async t => {
+  const f = fixture(t);
+  f.execute = () => { throw throttle(); };
+  await f.run();
+  f.clock += halfHour; await f.run();
+  f.clock += halfHour;
+  f.notify = () => { throw Error('fixture mail response lost'); };
+  await assert.rejects(f.run(), /fixture mail response lost/);
+  const saved = f.readState().pendingNotice;
+  const eventId = automationHealthEventId('강사레슨영상', saved);
+  f.clock++;
+  f.notify = event => {
+    assert.deepEqual(event, { ...saved, reconcileOnly: true });
+    assert.equal(automationHealthEventId('강사레슨영상', event), eventId);
+    return { messageId: 'already sent' };
+  };
+  assert.equal((await f.run()).status, 'backoff');
+  assert.equal(f.readState().rateLimit.notified, true);
+  assert.equal(f.readState().pendingNotice, undefined);
+  assert.equal(f.executions.length, 3);
+});
+
+test('a 429 cannot defer an unresolved write discovered after processing began', async t => {
+  const f = fixture(t);
+  f.execute = () => {
+    f.rows[0].state.entitlements[MEMBER].revocation = { status: 'result_unknown' };
+    throw throttle();
+  };
+  assert.equal((await f.run()).errorCode, 'EXPIRY_UNKNOWN_RESULT');
+  assert.equal(f.notices.length, 1);
+  f.clock++;
+  assert.equal((await f.run()).errorCode, 'EXPIRY_UNKNOWN_RESULT');
+  assert.equal(f.executions.length, 1);
+  assert.equal(f.notices.length, 1);
+});
+
+test('a later auth failure is reported immediately despite a previous rate-limit alert', async t => {
+  const f = fixture(t);
+  f.execute = () => { throw throttle(); };
+  for (let i = 0; i < 3; i++) { await f.run(); f.clock += halfHour; }
+  f.execute = () => { throw Object.assign(Error('fixture auth response'), {
+    code: 'IMWEB_REQUEST_FAILED', failureDetails: { statusCode: 401 },
+  }); };
+  assert.equal((await f.run()).errorCode, 'EXPIRY_IMWEB_AUTH_OR_PERMISSION');
+  assert.equal(f.notices.length, 2);
+  assert.equal(f.notices[1].failureDetails.statusCode, 401);
+});
+
+test('auth on an unchanged ledger is not deduplicated against an acknowledged legacy 429', async t => {
+  const f = fixture(t);
+  f.execute = () => { throw Object.assign(Error('fixture legacy 429'), {
+    code: 'IMWEB_REQUEST_FAILED', failureDetails: { statusCode: 429 },
+  }); };
+  await f.run();
+  const legacy = f.readState();
+  assert.equal(legacy.lastErrorCode, 'EXPIRY_REVIEW_REQUIRED');
+  assert.equal(legacy.notifiedKey, legacy.lastErrorKey);
+
+  f.clock += halfHour;
+  f.execute = () => { throw Object.assign(Error('fixture permission error'), {
+    code: 'IMWEB_REQUEST_FAILED', failureDetails: { statusCode: 403 },
+  }); };
+  assert.equal((await f.run()).errorCode, 'EXPIRY_IMWEB_AUTH_OR_PERMISSION');
+  assert.equal(f.notices.length, 2);
+  assert.notEqual(f.readState().notifiedKey, legacy.lastErrorKey);
+  assert.equal(f.readState().rateLimit.notified, true);
+});
+
+test('an externally cleared expiry backlog closes the alert episode without a recovery email', async t => {
+  const f = fixture(t);
+  f.execute = () => { throw throttle(); };
+  for (let i = 0; i < 3; i++) { await f.run(); f.clock += halfHour; }
+  f.rows = terminal(f.rows);
+  assert.equal((await f.run()).status, 'complete');
+  assert.equal(f.readState().rateLimit, undefined);
+  assert.equal(f.notices.length, 1);
+  f.rows[0].state = ledger(f.rows[0].source, { start: f.clock - STUDENT_SHARE_WINDOW_MS });
+  for (let i = 0; i < 3; i++) { await f.run(); f.clock += halfHour; }
+  assert.equal(f.notices.length, 2);
+  assert.notEqual(f.notices[0].firstFailureAt, f.notices[1].firstFailureAt);
 });
 
 test('member-local purchase hold keeps verified progress and emits a distinct review once', async t => {
