@@ -761,6 +761,7 @@ test('unchanged age-qualified joint hold stays in history without counting as ex
   assert.deepEqual(observed.result.actionableIssues, {});
   assert.equal(observed.state.issues[ORDER_NO], INSTRUCTOR_ORDER_JOINT_HOLD_REASON);
   assert.ok(observed.statuses[0].lastResult.includes('과거 공동 보류 1건'));
+  assert.ok(observed.statuses[0].lastResult.includes('별도 회원 메모 확인필요 1건'));
   assert.equal(observed.statuses[0].status, 'warning');
   assert.deepEqual(observed.statuses[0].warnings, ['별도 회원 메모 확인필요 1건 (발급·안내 재처리 아님)']);
   assert.equal(observed.calls.filter(args => args[1] === 'get').length, 1);
@@ -778,6 +779,7 @@ test('fresh change after a historical hold is an actionable warning and must not
   assert.match(observed.result.actionableIssues[ORDER_NO], /원본이 변경/);
   assert.equal(observed.statuses[0].status, 'warning');
   assert.equal(observed.alerts.length, 1);
+  assert.ok(!observed.statuses[0].lastResult.includes('별도 회원 메모 확인필요'));
   assert.deepEqual(store.all(), before);
 });
 

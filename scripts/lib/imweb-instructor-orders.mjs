@@ -321,7 +321,8 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     if (historicalMemoReviewCount) warnings.push(`별도 회원 메모 확인필요 ${historicalMemoReviewCount}건 (발급·안내 재처리 아님)`);
     await recordStatus(db, { automationId: 'imweb-instructor-lesson-orders', title: '홈페이지 강사레슨 자동접수', ownerArea: 'instructor-lessons',
       status: warnings.length ? 'warning' : 'healthy',
-      lastResult: `최근 30일 주문 ${orders.length}건 확인 / 변경 처리 ${items.length}건 / 과거 공동 보류 ${historicalHoldCount}건`,
+      lastResult: `최근 30일 주문 ${orders.length}건 확인 / 변경 처리 ${items.length}건 / 과거 공동 보류 ${historicalHoldCount}건`
+        + (historicalMemoReviewCount ? ` / 별도 회원 메모 확인필요 ${historicalMemoReviewCount}건` : ''),
       warnings });
     if (!orderNo) await observeAutomationRun(stateDir, { ok: result.ok, blocked: !result.ok }, notify);
     if (!result.ok) await attention(stateDir, Object.entries(actionableIssues).map(([no, reason]) => `${no}: ${reason}`).join('\n'));
