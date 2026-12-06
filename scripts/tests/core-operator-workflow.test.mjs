@@ -36,7 +36,7 @@ function app(now = null) {
   };
   const context = { document, URL, console, Date: clock, Intl, crypto: webcrypto, TextEncoder };
   vm.runInNewContext(`${testSource}\nglobalThis.api = {
-    state, setReadState, renderReadHealth, renderHomeDecisions, renderRenewalPipeline,
+    state, setReadState, renderReadHealth, renderHomeDecisions, renderRenewalPipeline, homeDeskDate,
     renewalCaseRows, activeRenewalMemberRows, groupRenewalRows, getCommunicationActions,
     pendingAlimtalkCandidates, failedAlimtalkCandidates, failedAlimtalkSends, isCurrentCommunicationFailure, communicationProblemSummary, currentPrivateSessionRows,
     privateSessionAction, renderPrivateSessionCard, staffCompositeScore, scoreBand,
@@ -55,10 +55,15 @@ function app(now = null) {
 
 const reference = new Date("2026-09-05T12:00:00+09:00");
 
-test("home removes the duplicate total and visible empty title while keeping operational tools", () => {
+test("home mounts the v4.1 desk and preserves operational entry points", () => {
   const html = fs.readFileSync(new URL("../../core/index.html", import.meta.url), "utf8");
   assert.doesNotMatch(html, /오늘 할 일|오늘 우선순위|commandQueueStatus|commandQueueNote|command-context-card/);
-  assert.match(html, /<h1 class="home-title">홈<\/h1>/);
+  assert.match(html, /<h1 class="core-desk-title">운영 데스크/);
+  assert.match(html, /class="core-desk-inbox"/);
+  assert.match(html, /id="homeDeskDate"/);
+  assert.equal((html.match(/data-home-work-filter=/g) || []).length, 4);
+  assert.equal((html.match(/data-external-tool=/g) || []).length, 4);
+  assert.doesNotMatch(html, /17:30|실패 2건|미답변 3건|서명 대기 1건/);
   assert.match(html, /class="home-data-toolbar" aria-label="데이터 조회 상태"/);
   for (const id of ["homeDecisionList", "connectionLabel", "connectionDetail", "refreshButton", "renewalPipeline", "parkingRegistrationForm", "pricingInquiryForm", "recommendedMealProgramForm"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) || []).length, 1, id);
@@ -70,15 +75,55 @@ test("home removes the duplicate total and visible empty title while keeping ope
 test("home retains actionable links and source failure warnings without a summary total", () => {
   const a = app();
   const list = a.element("homeDecisionList");
+  const notices = a.element("homeOperationalNotices");
   a.state.communicationActions.alimtalkCandidates = [{ id: "canonical_failure", status: "failed" }];
   a.renderHomeDecisions();
   assert.match(list.innerHTML, /알림톡 실패/);
   assert.match(list.innerHTML, /href="\.\/messages\/"/);
+  assert.match(list.innerHTML, /확인 필요/);
+  assert.doesNotMatch(list.innerHTML, /미해결 \d건/);
   a.setReadState("actions:alimtalkCandidates", "unavailable");
   a.renderHomeDecisions();
-  assert.match(list.innerHTML, /일부 업무를 확인하지 못했습니다/);
-  assert.match(list.innerHTML, /href="#connectionDetail"/);
+  assert.match(notices.innerHTML, /일부 업무를 확인하지 못했습니다/);
+  assert.match(notices.innerHTML, /href="#connectionDetail"/);
   assert.doesNotMatch(list.innerHTML, /오늘 처리할 일이 없습니다/);
+});
+
+test("home shows deduplicated failure counts only after both status queries are complete", () => {
+  const a = app();
+  const list = a.element("homeDecisionList");
+  a.state.communicationActions.alimtalkCandidates = [{ id: "same", status: "failed" }];
+  a.state.communicationActions.alimtalkSends = [{ id: "attempt", candidateId: "same", status: "failed" }];
+  a.setReadState("actions:alimtalkCandidates", "success");
+  a.setReadState("actions:alimtalkSends", "success");
+  a.renderHomeDecisions();
+  assert.match(list.innerHTML, /미해결 1건/);
+  assert.match(list.innerHTML, /후보 실패 0건 · 발송 기록 실패 1건/);
+  assert.doesNotMatch(list.innerHTML, /오늘 실패|미답변 \d+건|서명 대기 \d+건/);
+  a.state.readTruncated["actions:alimtalkSends"] = true;
+  a.renderHomeDecisions();
+  assert.match(list.innerHTML, /확인 필요/);
+  assert.doesNotMatch(list.innerHTML, /미해결 \d+건/);
+  a.state.readTruncated["actions:alimtalkSends"] = false;
+  for (const kind of ["alimtalkCandidates", "alimtalkSends"]) {
+    a.state.communicationActions[kind] = [];
+    a.setReadState(`actions:${kind}`, "empty");
+  }
+  a.renderHomeDecisions();
+  assert.match(list.innerHTML, /미해결 0건/);
+  a.renderHomeDecisions({ readFailed: true });
+  assert.match(list.innerHTML, /확인 필요/);
+  assert.doesNotMatch(list.innerHTML, /미해결 0건/);
+});
+
+test("desk date uses Korea time across midnight independently of browser time", () => {
+  const a = app();
+  const date = a.element("homeDeskDate");
+  a.homeDeskDate(new Date("2026-12-06T14:59:59Z"));
+  assert.equal(date.dateTime, "2026-12-06");
+  a.homeDeskDate(new Date("2026-12-06T15:00:00Z"));
+  assert.equal(date.dateTime, "2026-12-07");
+  assert.match(date.textContent, /월/);
 });
 
 test("late native signature is complete in registration UI without claiming welcome delivery", async () => {
@@ -309,11 +354,13 @@ test("past next-booking dates are not rendered as future appointments", () => {
 test("failed reads never render an all-clear or zero renewal count", () => {
   const a = app();
   const list = a.element("homeDecisionList");
+  const notices = a.element("homeOperationalNotices");
   const renewals = a.element("renewalPipelineList");
   const count = a.element("renewalPipelineCount");
   a.setReadState("renewalCases", "unavailable");
   a.renderRenewalPipeline(); a.renderHomeDecisions();
-  assert.match(list.innerHTML, /확인하지 못/);
+  assert.match(list.innerHTML, /확인 필요/);
+  assert.match(notices.innerHTML, /확인하지 못/);
   assert.match(renewals.innerHTML, /불러오지 못/);
   assert.equal(count.textContent, "확인 필요");
 });

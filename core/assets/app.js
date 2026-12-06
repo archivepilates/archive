@@ -151,6 +151,7 @@ let memberRegistrationFilter = "active";
 let memberRegistrationTypeFilter = "all";
 let renewalView = "today";
 let renewalVisibleLimit = 20;
+let homeWorkFilter = "all";
 let privateScope = "today";
 let selectedInstructorLessonDate = "";
 let instructorLessonCancellationTarget = null;
@@ -5821,81 +5822,63 @@ function communicationProblemSummary() {
   return { failedCandidates, failedSends, flowProblems, pendingCandidates };
 }
 
-function renderHomeDecisions() {
+function homeDeskDate(reference = new Date()) {
+  const date = qs("homeDeskDate");
+  if (!date) return;
+  const options = { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" };
+  date.dateTime = new Intl.DateTimeFormat("sv-SE", options).format(reference);
+  date.textContent = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: options.timeZone, month: "2-digit", day: "2-digit", weekday: "short",
+  }).format(reference);
+}
+
+function setHomeWorkFilter(value) {
+  if (!["all", "messages", "inquiries", "contracts"].includes(value)) return;
+  homeWorkFilter = value;
+  for (const button of qs("homeDeskFilters").querySelectorAll("[data-home-work-filter]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.homeWorkFilter === value));
+  }
+  for (const row of qs("homeDecisionList").querySelectorAll("[data-home-work]")) {
+    row.hidden = value !== "all" && row.dataset.homeWork !== value;
+  }
+}
+
+function renderHomeDecisions({ readFailed = false } = {}) {
   const list = qs("homeDecisionList");
   if (!list) return;
-  const failedAutomation = failedAutomationItems();
+  homeDeskDate();
   const { failedCandidates, failedSends, flowProblems, pendingCandidates } = communicationProblemSummary();
-  const renewalRows = activeRenewalMemberRows();
-  const renewalUrgent = renewalRows.filter((row) => row.view === "today").length;
-  const sendFailures = failedCandidates.length + failedSends.length;
-  const rows = [];
+  const verified = !readFailed && ["actions:alimtalkCandidates", "actions:alimtalkSends"].every(label =>
+    ["success", "empty"].includes(readState(label).status) && !state.readTruncated[label]);
+  const failures = verified ? failedCandidates.length + failedSends.length : null;
+  const rows = [
+    { key: "messages", title: "알림톡 실패 점검", href: "./messages/",
+      detail: failures === null ? "실패 원장 조회 범위 확인" : `후보 실패 ${failedCandidates.length}건 · 발송 기록 실패 ${failedSends.length}건`,
+      badge: failures === null ? "확인 필요" : `미해결 ${failures}건`,
+      tone: failures === null ? "warning" : failures ? "danger" : "neutral" },
+    { key: "inquiries", title: "회원 문의함", href: "./inquiries/", detail: "미답변 문의와 처리 상태 확인" },
+    { key: "contracts", title: "전자계약 상태", href: "./member-registration/", detail: "서명 대기와 완료 상태 확인" },
+  ];
+  list.innerHTML = rows.map((row, index) => `
+    <li data-home-work="${row.key}"${homeWorkFilter === "all" || homeWorkFilter === row.key ? "" : " hidden"}>
+      <a class="core-desk-row" href="${row.href}">
+        <span class="core-desk-row-index" aria-hidden="true">0${index + 1}</span>
+        <span class="core-desk-row-title"><strong>${escapeHtml(row.title)}</strong><small>${escapeHtml(row.detail)}</small></span>
+        ${row.badge ? `<span class="core-desk-badge" data-tone="${row.tone}">${escapeHtml(row.badge)}</span>` : ""}
+        <span class="core-desk-arrow" aria-hidden="true">→</span>
+      </a>
+    </li>`).join("");
 
-  if (homeActionReadsIncomplete()) {
-    rows.push({ title: "일부 업무를 확인하지 못했습니다", detail: "조회 상태 확인이 필요합니다. 목록은 확인된 내역만 표시합니다.", status: "warning", href: "#connectionDetail" });
-  }
-
-  if (renewalUrgent) {
-    rows.push({
-      title: "재등록 관리",
-      detail: `오늘 확인 ${renewalUrgent}명 · 전체 후보 ${renewalRows.length}명`,
-      status: renewalUrgent ? "critical" : "warning",
-      href: "#renewalPipeline",
-    });
-  }
-  if (flowProblems.length) {
-    rows.push({
-      title: "회원 응대 후속 처리",
-      detail: `가입서·회원 안내 후속 처리 ${flowProblems.length}건`,
-      status: "failed",
-      href: "./messages/",
-    });
-  }
-  if (sendFailures) {
-    rows.push({
-      title: "알림톡 실패",
-      detail: `후보 실패 ${failedCandidates.length}건 · 발송 실패 ${failedSends.length}건`,
-      status: "failed",
-      href: "./messages/",
-    });
-  }
-  if (pendingCandidates.length) {
-    rows.push({
-      title: "알림톡 승인/대기",
-      detail: `대기·검토·처리 중 ${pendingCandidates.length}건`,
-      status: "warning",
-      href: "./messages/",
-    });
-  }
-  if (failedAutomation.length) {
-    rows.push({
-      title: "자동화 실패/중단",
-      detail: `실패·중단 ${failedAutomation.length}건`,
-      status: "failed",
-      href: "./automation/",
-    });
-  }
-  if (!rows.length) {
-    list.innerHTML = `
-      <div class="status-row">
-        <div>
-          <strong>오늘 처리할 일이 없습니다.</strong>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  list.innerHTML = rows
-    .map(
-      (row) => `
-        <a class="status-row status-link home-action-card" href="${row.href}">
-          <div><strong>${escapeHtml(row.title)}</strong><p>${escapeHtml(row.detail)}</p></div>
-          ${pill(row.status)}
-        </a>
-      `,
-    )
-    .join("");
+  const notices = qs("homeOperationalNotices");
+  if (!notices) return;
+  const links = [];
+  if (readFailed || homeActionReadsIncomplete()) links.push(["일부 업무를 확인하지 못했습니다", "#connectionDetail"]);
+  if (!readFailed && flowProblems.length) links.push(["회원 응대 후속 처리", "./messages/"]);
+  if (!readFailed && pendingCandidates.length) links.push(["알림톡 승인·대기", "./messages/"]);
+  if (!readFailed && failedAutomationItems().length) links.push(["자동화 실패·중단", "./automation/"]);
+  notices.hidden = !links.length;
+  notices.innerHTML = links.map(([title, href]) =>
+    `<a href="${href}">${escapeHtml(title)} <span aria-hidden="true">→</span></a>`).join("");
 }
 
 function renderRenewalPipeline(rows = renewalCandidateRows()) {
@@ -8926,7 +8909,7 @@ function renderFallback(error, options = {}) {
   renderStaffHr();
   renderLessons([], [], []);
   renderRenewalPipeline();
-  renderHomeDecisions();
+  renderHomeDecisions({ readFailed: true });
   renderParkingDashboard();
   renderInstagramContentDashboard(null);
   renderVideoWatchDashboard(null);
@@ -9348,6 +9331,13 @@ enhanceRuleSections();
 revealHashTarget();
 window.addEventListener("hashchange", revealHashTarget);
 qs("refreshButton")?.addEventListener("click", refresh);
+qs("homeDeskFilters")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-home-work-filter]");
+  if (button) setHomeWorkFilter(button.dataset.homeWorkFilter);
+});
+if (qs("homeDeskDate")) document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) homeDeskDate();
+});
 qs("pricingInquiryForm")?.addEventListener("submit", handlePricingInquiryAlimtalkSubmit);
 qs("pricingInquiryHistoryToggle")?.addEventListener("click", togglePricingInquiryHistory);
 qs("recommendedMealProgramForm")?.addEventListener("submit", handleRecommendedMealProgramSubmit);

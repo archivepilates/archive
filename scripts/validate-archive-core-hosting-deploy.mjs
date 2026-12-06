@@ -38,7 +38,10 @@ const required = [
     file: "core/index.html",
     label: "ARCHIVE CORE home latest action dashboard",
     markers: [
-      "오늘 처리할 일",
+      "운영 데스크",
+      "지금 할 일",
+      "homeDeskFilters",
+      "core-desk-home.css",
       "homeDecisionList",
       "재등록 관리",
       "renewalPipelineList",
@@ -707,6 +710,9 @@ for (const file of collectHtmlFiles(path.join(repoRoot, "core"))) {
     if (!content.includes(marker)) {
       failures.push({ file: relative, label: "ARCHIVE CORE app icon links", missing: marker });
     }
+  }
+  if (!content.includes("data-core-desk-theme") || !/core-desk-theme\.css[^>]+media="screen"/.test(content)) {
+    failures.push({ file: relative, label: "ARCHIVE CORE screen theme", missing: "screen-only CORE desk theme" });
   }
   for (const marker of ['data-section="members"', 'data-section="lessons"', 'data-section="content"']) {
     if (content.includes(marker)) {

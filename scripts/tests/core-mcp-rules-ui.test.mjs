@@ -67,7 +67,7 @@ test('fixed callable exports are covered without inventing endpoints or exposing
 test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440', { timeout: 90000 }, async t => {
   const html = await read('core/rules/index.html');
   const assets = new Map();
-  const sheets = ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css'];
+  const sheets = ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css', 'core-desk-theme.css?v=20261207-a41'];
   for (const href of sheets) {
     assets.set(`${origin}/core/assets/${href}`, { contentType: 'text/css', body: await read(`core/assets/${href.split('?')[0]}`) });
   }
@@ -116,7 +116,8 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
           assert.equal(await page.locator('script').count(), 0);
           assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.href)),
             sheets.map(href => `${origin}/core/assets/${href}`));
-          assert.equal(await page.evaluate(() => document.styleSheets.length), 3);
+          assert.equal(await page.evaluate(() => document.styleSheets.length), sheets.length);
+          assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--core-accent-fill').trim()), '#ef4b23');
           const section = page.locator('#core-ops-mcp');
           assert.equal(await section.count(), 1);
           assert.equal(await section.isVisible(), true);

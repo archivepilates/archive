@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-core-desk-theme>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f6f8" />
+    <meta name="theme-color" content="#f6f2e9" />
     <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64 128x128 256x256" href="./favicon.ico?v=20261011" />
     <link rel="icon" type="image/png" sizes="16x16" href="./icons/favicon-16.png?v=20261011" />
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png?v=20261011" />
@@ -16,6 +16,8 @@
     <link rel="stylesheet" href="./assets/interface.css" />
     <script src="./firebase-config.js"></script>
     <script type="module" src="./assets/app.js"></script>
+    <link rel="stylesheet" href="./assets/core-desk-theme.css?v=20261207-a41" media="screen" />
+    <link rel="stylesheet" href="./assets/core-desk-home.css?v=20261207-a41" media="screen" />
   </head>
   <body class="home-page" data-firestore-dashboard>
     <div id="coreAccessLoading" class="core-access-loading" role="status"><p>연결 중</p><a href="">다시 연결</a></div>
@@ -39,40 +41,16 @@
         </nav>
       </aside>
 
-      <main class="main">
-        <header class="command-hero">
-          <div class="command-copy">
-            <h1 class="home-title">홈</h1>
-            <button class="command-search-button" id="commandPaletteOpen" type="button" aria-haspopup="dialog" aria-controls="commandPalette">
-              <span>회원 또는 업무 검색</span>
-              <kbd>⌘K</kbd>
-            </button>
-          </div>
+      <main class="main core-desk-home">
+        <header class="core-desk-toolbar">
+          <span>명지점 · 관리자</span>
+          <button class="command-search-button" id="commandPaletteOpen" type="button" aria-haspopup="dialog" aria-controls="commandPalette">
+            회원 또는 업무 검색
+          </button>
         </header>
 
-        <section class="panel home-action-panel" aria-labelledby="coreTodayTitle">
-            <div class="panel-header"><h2 id="coreTodayTitle">오늘 처리할 일</h2></div>
-            <div class="list" id="homeDecisionList">
-              <div class="empty-state">확인 중</div>
-            </div>
-            <div class="home-data-toolbar" aria-label="데이터 조회 상태">
-              <div class="connection-card" aria-live="polite">
-                <span id="connectionLabel">로딩</span>
-                <strong id="connectionDetail">데이터 연결 준비 중</strong>
-              </div>
-              <button class="refresh-button" id="refreshButton" type="button">새로고침</button>
-            </div>
-        </section>
-
-        <section class="core-home-shortcuts" aria-label="빠른 실행과 운영 도구">
-            <div class="quick-action-row" aria-label="빠른 실행">
-              <a class="quick-action" href="#pricingInquiry">수강료 안내</a>
-              <a class="quick-action" href="./member-registration/">회원등록</a>
-              <a class="quick-action" href="#parkingTools">주차등록</a>
-              <a class="quick-action" href="./instructor-lessons/">강사레슨</a>
-            </div>
-            <details class="external-tool-shortcuts compact-disclosure" data-core-external-shortcuts>
-              <summary>외부 운영 도구</summary>
+        <section class="external-tool-shortcuts core-desk-tools" data-core-external-shortcuts aria-labelledby="deskToolsTitle">
+              <h2 id="deskToolsTitle">외부 도구</h2>
               <nav class="external-tool-grid" aria-label="외부 운영 도구">
                 <a
                   class="external-tool-link"
@@ -143,7 +121,66 @@
                   </svg>
                 </a>
               </nav>
-            </details>
+        </section>
+
+        <div class="core-desk-grid">
+          <header class="core-desk-poster">
+            <p class="core-desk-kicker">01 / OPERATIONS DESK</p>
+            <h1 class="core-desk-title">운영 데스크<span aria-hidden="true">.</span></h1>
+            <time id="homeDeskDate"></time>
+            <div class="core-desk-art" aria-hidden="true"><i></i><i></i></div>
+          </header>
+          <section class="core-desk-inbox" aria-labelledby="coreTodayTitle">
+            <p class="core-desk-kicker" lang="en">INBOX</p>
+            <h2 id="coreTodayTitle">지금 할 일</h2>
+            <div id="homeDeskFilters" class="core-desk-filters" role="group" aria-label="업무 유형">
+              <button type="button" data-home-work-filter="all" aria-pressed="true" aria-controls="homeDecisionList">전체</button>
+              <button type="button" data-home-work-filter="messages" aria-pressed="false" aria-controls="homeDecisionList">알림톡</button>
+              <button type="button" data-home-work-filter="inquiries" aria-pressed="false" aria-controls="homeDecisionList">문의</button>
+              <button type="button" data-home-work-filter="contracts" aria-pressed="false" aria-controls="homeDecisionList">계약</button>
+            </div>
+            <ol class="core-desk-queue" id="homeDecisionList">
+              <li><p role="status">확인 중</p></li>
+            </ol>
+          </section>
+        </div>
+
+        <nav class="core-desk-signals" aria-label="센터 현황">
+          <a href="./lessons/">오늘 수업 <span aria-hidden="true">→</span></a>
+          <a href="./center-management/">청소 체크리스트 <span aria-hidden="true">→</span></a>
+          <a href="./automation/">시스템 상태 <span aria-hidden="true">→</span></a>
+        </nav>
+
+        <div class="core-desk-followup">
+          <section aria-labelledby="deskShortcutsTitle">
+            <h2 id="deskShortcutsTitle">코어 바로가기</h2>
+            <nav class="core-desk-shortcuts" aria-label="코어 내부 메뉴">
+              <a href="./members/">회원 관리 <span aria-hidden="true">→</span></a>
+              <a href="./instructor-lessons/">수업·레슨 <span aria-hidden="true">→</span></a>
+              <a href="./center-management/">센터 관리 <span aria-hidden="true">→</span></a>
+              <a href="./settings/">운영 관리 <span aria-hidden="true">→</span></a>
+            </nav>
+          </section>
+          <section aria-labelledby="deskActionsTitle">
+            <h2 id="deskActionsTitle">빠른 실행</h2>
+            <nav class="quick-action-row" aria-label="빠른 실행">
+              <a class="quick-action" href="#pricingInquiry">수강료 안내</a>
+              <a class="quick-action" href="./member-registration/">회원등록</a>
+              <a class="quick-action" href="#parkingTools">주차등록</a>
+              <a class="quick-action" href="./instructor-lessons/">강사레슨</a>
+            </nav>
+          </section>
+        </div>
+
+        <section class="core-desk-checks" aria-label="운영 점검과 조회 상태">
+          <div id="homeOperationalNotices" class="core-desk-notices" hidden></div>
+          <div class="home-data-toolbar" aria-label="데이터 조회 상태">
+            <div class="connection-card" aria-live="polite">
+              <span id="connectionLabel">로딩</span>
+              <strong id="connectionDetail">데이터 연결 준비 중</strong>
+            </div>
+            <button class="refresh-button" id="refreshButton" type="button">새로고침</button>
+          </div>
         </section>
 
         <details class="panel action-disclosure" id="renewalPipeline">
