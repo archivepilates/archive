@@ -515,13 +515,13 @@ const guardGroups = [
   {
     id: "archive-core-home-actions",
     reason:
-      "ARCHIVE CORE 오늘 업무 큐와 재등록·주차·수강료 발송 UI가 예전 번들로 되돌아가는 것을 막습니다.",
+      "ARCHIVE CORE 운영 데스크 업무함과 재등록·주차·수강료 발송 UI가 예전 번들로 되돌아가는 것을 막습니다.",
     files: [
       {
         file: "core/index.html",
         markers: [
-          "오늘 처리할 일",
-          "homeDecisionList",
+          'id="homeDeskFilters"',
+          'id="homeDecisionList"',
           "재등록 관리",
           "renewalPipelineList",
           "parkingRegistrationForm",

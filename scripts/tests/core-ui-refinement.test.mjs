@@ -97,9 +97,13 @@ for (const file of htmlFiles) {
 
 test("UI feature changes do not include Firebase, permissions, packages or deployment config", () => {
   const changed = [...git("diff", "--name-only", "origin/main", "--").split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
-  const allowed = /^(?:DESIGN\.md|core\/(?:.+\.(?:html|css)|assets\/(?:app|ui-icons)\.js|assets\/alimtalk-catalog\.json)|scripts\/(?:tests\/(?:core-ui-refinement|core-operator-workflow|core-crm-motion|core-mcp-rules-ui)\.test\.mjs|verify-core-(?:ui-refinement|crm-motion|desk-a41-ui)\.mjs|verify-archive-core-responsive\.mjs|preview-core-ui\.mjs|validate-archive-core-hosting-deploy\.mjs)|docs\/(?:tasks|reports)\/[^/]+\.(?:md|html)|artifacts\/qa\/.*)$/;
+  const allowed = /^(?:DESIGN\.md|core\/(?:.+\.(?:html|css)|assets\/(?:app|ui-icons)\.js|assets\/alimtalk-catalog\.json)|scripts\/(?:tests\/(?:core-ui-refinement|core-operator-workflow|core-crm-motion|core-mcp-rules-ui|solapi-sms-rules-ui)\.test\.mjs|verify-core-(?:ui-refinement|crm-motion|desk-a41-ui)\.mjs|verify-archive-core-responsive\.mjs|preview-core-ui\.mjs|validate-archive-core-hosting-deploy\.mjs)|docs\/(?:tasks|reports)\/[^/]+\.(?:md|html)|artifacts\/qa\/.*)$/;
   const navigationFiles = new Set(["core/assets/core-navigation.js", "core/assets/core-instructor-access.js", "scripts/verify-core-instructor-access-ui.mjs", "scripts/tests/core-navigation.test.mjs"]);
-  assert.deepEqual(changed.filter((file) => !allowed.test(file) && !navigationFiles.has(file)), [], "non-UI change requires separate review");
+  const rollbackGuard = "scripts/validate-live-release-rollback-guards.mjs";
+  assert.deepEqual(changed.filter((file) => !allowed.test(file) && !navigationFiles.has(file) && file !== rollbackGuard), [], "non-UI change requires separate review");
+  assert.equal(current(rollbackGuard), baseline(rollbackGuard)
+    .replace("ARCHIVE CORE 오늘 업무 큐와 재등록·주차·수강료 발송 UI", "ARCHIVE CORE 운영 데스크 업무함과 재등록·주차·수강료 발송 UI")
+    .replace('          "오늘 처리할 일",\n          "homeDecisionList",', '          \'id="homeDeskFilters"\',\n          \'id="homeDecisionList"\','), "only the home UI rollback markers may change");
 });
 
 test("generated catalog changes only app fingerprint and app source line metadata", () => {

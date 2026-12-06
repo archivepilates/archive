@@ -12,7 +12,7 @@ const sectionId = 'member-sms-solapi-20261031';
 test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and local CSS', { timeout: 90000 }, async t => {
   const html = await readFile(new URL('core/rules/index.html', root), 'utf8');
   const assets = new Map();
-  for (const href of ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css']) assets.set(`${origin}/core/assets/${href}`,
+  for (const href of ['styles.css', 'design-tokens.css?v=20261201-core', 'interface.css', 'core-desk-theme.css?v=20261207-a41']) assets.set(`${origin}/core/assets/${href}`,
     { contentType: 'text/css', body: await readFile(new URL(`core/assets/${href.split("?")[0]}`, root), 'utf8') });
   await mkdir(output, { recursive: true });
   const reports = [], requests = [], errors = [];
@@ -102,8 +102,9 @@ test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and loca
         assert.match(report.heading, /SOLAPI/);
         assert.equal(report.date, '2026.10.31');
         assert.equal(report.items, 5);
-        assert.equal(report.stylesheetRules.length, 3);
-        assert.ok(report.stylesheetRules[0] > 100 && report.stylesheetRules[1] >= 1 && report.stylesheetRules[2] > 100, 'all three real stylesheets must be parsed');
+        assert.equal(report.stylesheetRules.length, 4);
+        assert.ok(report.stylesheetRules[0] > 100 && report.stylesheetRules[1] >= 1 && report.stylesheetRules[2] > 100 && report.stylesheetRules[3] >= 1,
+          'all four real stylesheets must be parsed');
         assert.ok(report.height > 100 && report.textLines >= 7, 'section text must render');
         assert.ok(report.left >= -1 && report.right <= width + 1, 'section fits viewport');
         assert.ok(report.scroll <= report.client + 1, 'section has no horizontal overflow');
