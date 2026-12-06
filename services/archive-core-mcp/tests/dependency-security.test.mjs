@@ -10,10 +10,10 @@ test('reviewed transitive security patches stay pinned without changing direct S
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url)));
   assert.deepEqual(pkg.dependencies, { '@modelcontextprotocol/sdk': '1.32.1', 'firebase-admin': '14.5.0', ajv: '8.20.0' });
   assert.deepEqual(pkg.overrides, {
-    glob: '14.0.6', minimatch: '11.0.8', 'faye-websocket': { 'websocket-driver': '0.8.3' },
+    glob: '14.0.6', minimatch: '11.0.10', 'faye-websocket': { 'websocket-driver': '0.8.3' },
   });
   const reviewed = {
-    glob: '14.0.6', minimatch: '11.0.8', 'websocket-driver': '0.8.3', 'cross-spawn': '7.1.0',
+    glob: '14.0.6', minimatch: '11.0.10', 'websocket-driver': '0.8.3', 'cross-spawn': '7.1.1',
   };
   for (const [name, expected] of Object.entries(reviewed)) {
     const rows = Object.entries(lock.packages).filter(([file]) => file.endsWith('node_modules/' + name));
