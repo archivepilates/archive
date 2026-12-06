@@ -1154,6 +1154,8 @@ async function navigationCase(page, base, manager, name) {
   if (manager) {
     await (await navigationLink(page, true, "홈")).click();
     const homeFrame = await destinationFrame(page, initial, documentId, true);
+    const pipeline = homeFrame.locator("#renewalPipeline");
+    await pipeline.waitFor({ state: "hidden" });
     await armNavigationAccess(page);
     await (await navigationLink(page, true, "프라이빗")).click();
     await pendingNavigation(page, { before: initial, after: privatePath }, documentId);
@@ -1165,11 +1167,25 @@ async function navigationCase(page, base, manager, name) {
     const frames = page.getByTestId("qa-navigation-frame");
     assert.equal(await frames.count(), 1, "Renewal cancels the pending destination");
     assert.equal(await frames.getAttribute("src"), `${origin}${initial}`);
-    assert.equal(await homeFrame.locator("#renewalPipeline").getAttribute("open"), "");
+    assert.equal(await pipeline.getAttribute("open"), "");
     assert.equal(await renewal.getAttribute("aria-current"), "page");
+    for (const label of ["예정", "복귀 대기", "처리 이력", "오늘 연락"]) {
+      const tab = pipeline.getByRole("tab", { name: label, exact: true });
+      await tab.click();
+      assert.equal(await tab.getAttribute("aria-selected"), "true");
+    }
     if (page.viewportSize().width <= 1040) {
       assert.equal(await page.getByRole("button", { name: "메뉴", exact: true }).getAttribute("aria-expanded"), "false");
     }
+    await page.goBack();
+    await page.waitForURL(`${origin}${initial}`);
+    await pipeline.waitFor({ state: "hidden" });
+    assert.equal(await pipeline.getAttribute("open"), null, "Back hides and closes the renewal panel");
+    await page.goForward();
+    await page.waitForURL(`${origin}${initial}#renewalPipeline`);
+    await pipeline.waitFor();
+    assert.equal(await pipeline.getAttribute("open"), "", "Forward restores the renewal view");
+    assert.equal(await frames.getAttribute("src"), `${origin}${initial}`, "Hash navigation retains the verified home frame");
   }
   return { ...await telemetry(page), navigation: evidence };
 }

@@ -846,6 +846,8 @@ function enhanceRuleSections() {
 
 function revealHashTarget() {
   const id = window.location.hash.replace(/^#/, "");
+  if (qs("renewalPipeline") && !document.querySelector("[data-core-navigation-frame]:not([hidden])")) activateNav();
+  if (id === "renewalPipeline") return;
   if (!id) return;
   const target = document.getElementById(id);
   if (target?.classList?.contains("rule-section")) setRuleSectionOpen(target, true);

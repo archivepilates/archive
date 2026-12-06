@@ -369,12 +369,20 @@ async function matrixCheck(page, result, label) {
     }));
     assert.deepEqual(arrows, [true, true, true, true], "Each external shortcut has a rendered arrow");
   }
+  if (["/", "/core/"].includes(route)) {
+    const renewal = page.locator("#renewalPipeline");
+    if (role === "manager" && entry.endsWith("#renewalPipeline")) {
+      await renewal.waitFor();
+      assert.equal(await renewal.getAttribute("open"), "", "Legacy renewal deep link opens the section");
+      assert.deepEqual(await renewal.getByRole("tab").allTextContents(), ["오늘 연락", "예정", "복귀 대기", "처리 이력"]);
+      await renewal.locator("summary").scrollIntoViewIfNeeded();
+    } else {
+      await renewal.waitFor({ state: "hidden" });
+      assert.equal(await page.getByText("재등록 관리", { exact: true }).isVisible(), false);
+    }
+  }
   if (role === "manager" || (width === 390 && (role === "signed-out" || instructorRoutes.has(route)))) {
     result.screenshot = await snapshot(page, label);
-  }
-  if (role === "manager" && entry.endsWith("#renewalPipeline")) {
-    await page.locator("#renewalPipeline").waitFor();
-    assert.equal(await page.locator("#renewalPipeline").evaluate(node => node.tagName !== "DETAILS" || node.open), true, "Legacy renewal deep link opens the section");
   }
 }
 
@@ -522,6 +530,26 @@ async function managerSmoke(page, result, label) {
     const home = nav.locator('[data-section="home"]');
     assert.equal(await home.getAttribute("aria-current"), "page");
     assert.equal(await home.evaluate(node => new URL(node.href).pathname), base);
+  });
+  await step(result, "Renewal stays off the default home and returns through browser history", async () => {
+    const group = page.locator(".core-nav-group").filter({ has: page.locator('[data-section="renewal"]') });
+    if (!await group.evaluate(node => node.open)) await group.locator("summary").click();
+    const link = group.locator('[data-section="renewal"]');
+    const renewal = page.locator("#renewalPipeline");
+    await renewal.waitFor({ state: "hidden" });
+    await link.click();
+    await page.waitForURL(origin + base + "#renewalPipeline");
+    await renewal.waitFor();
+    assert.equal(await renewal.getAttribute("open"), "");
+    assert.equal(await link.getAttribute("aria-current"), "page");
+    await page.goBack();
+    await page.waitForURL(origin + base);
+    await renewal.waitFor({ state: "hidden" });
+    assert.equal(await renewal.getAttribute("open"), null);
+    await page.goForward();
+    await page.waitForURL(origin + base + "#renewalPipeline");
+    await renewal.waitFor();
+    assert.equal(await renewal.getAttribute("open"), "");
   });
   await step(result, "Parking and pricing panels without submitting", async () => {
     await openEntry(page, "manager", base);

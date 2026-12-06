@@ -2,14 +2,15 @@ const BASE = new URL("../", import.meta.url);
 const NAV_SELECTOR = ".nav a, .cia-nav a, .cia-brand, [data-core-center-nav] a";
 const visibleNavSelector = ".nav a, .cia-nav a, [data-core-center-nav] a";
 export const sameCorePath = (a, b) => a.replace(/\/+$|\/index\.html$/g, "") === b.replace(/\/+$|\/index\.html$/g, "");
-export function updateCoreNavigationSelection(doc, url, { focusRenewal = false } = {}) {
+const RENEWAL_HASH = "#renewalPipeline";
+export function updateCoreNavigationSelection(doc, url, { focusRenewal = false, syncRenewal = true } = {}) {
   for (const link of doc.querySelectorAll(visibleNavSelector)) {
     const target = new URL(link.href);
     const isCenter = link.hasAttribute("data-core-center-entry");
     const climate = isCenter && sameCorePath(url.pathname, new URL("../climate/", target).pathname);
     const parentPage = (link.dataset.section === "members" && sameCorePath(new URL("./detail/", target).pathname, url.pathname)) ||
       (link.dataset.section === "staff" && sameCorePath(new URL("./evaluation/", target).pathname, url.pathname));
-    const active = climate || parentPage || (sameCorePath(target.pathname, url.pathname) && (target.hash ? target.hash === url.hash : url.hash !== "#renewalPipeline" || link.dataset.section !== "home"));
+    const active = climate || parentPage || (sameCorePath(target.pathname, url.pathname) && (target.hash ? target.hash === url.hash : url.hash !== RENEWAL_HASH || link.dataset.section !== "home"));
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -19,15 +20,17 @@ export function updateCoreNavigationSelection(doc, url, { focusRenewal = false }
     group.classList.toggle("contains-current", active);
     if (active) group.open = true;
   }
-  const renewal = url.hash === "#renewalPipeline" ? doc.getElementById("renewalPipeline") : null;
-  if (renewal) {
-    renewal.open = true;
-    doc.defaultView.requestAnimationFrame(() => {
-      if (!renewal.isConnected || renewal.closest("[hidden],[inert]")) return;
-      if (focusRenewal) renewal.querySelector("summary")?.focus({ preventScroll: true });
-      renewal.scrollIntoView({ block: "start" });
-    });
-  }
+  const renewal = syncRenewal ? doc.getElementById("renewalPipeline") : null;
+  if (!renewal) return;
+  const show = doc.documentElement.dataset.coreAccess === "manager" && url.hash === RENEWAL_HASH;
+  renewal.hidden = !show;
+  renewal.open = show;
+  if (!show) return;
+  doc.defaultView.requestAnimationFrame(() => {
+    if (!renewal.isConnected || renewal.closest("[hidden],[inert]")) return;
+    if (focusRenewal) renewal.querySelector("summary")?.focus({ preventScroll: true });
+    renewal.scrollIntoView({ block: "start" });
+  });
 }
 
 let embedded = false;
@@ -102,6 +105,7 @@ export async function finishCoreNavigation(runtime, session, error = null) {
   const allowed = new Set([...navLinks.keys()].map(link => new URL(link.href).pathname));
   // Relative menu URLs must stay anchored to the original document after pushState.
   for (const link of navLinks.keys()) link.href = new URL(link.href).href;
+  updateCoreNavigationSelection(document, new URL(initialUrl));
   const status = document.createElement("div");
   status.className = "core-navigation-status";
   status.setAttribute("role", "status");
@@ -118,7 +122,7 @@ export async function finishCoreNavigation(runtime, session, error = null) {
   const showStatus = text => { status.textContent = text; status.hidden = !text; };
   const activate = url => {
     const shown = currentFrame?.contentDocument;
-    updateCoreNavigationSelection(document, url, { focusRenewal: !shown });
+    updateCoreNavigationSelection(document, url, { focusRenewal: !shown, syncRenewal: !shown });
     if (shown) updateCoreNavigationSelection(shown, url, { focusRenewal: true });
     document.querySelector(".sidebar")?.classList.remove("is-open");
     document.querySelector(".mobile-nav-toggle")?.setAttribute("aria-expanded", "false");
@@ -153,7 +157,8 @@ export async function finishCoreNavigation(runtime, session, error = null) {
     const url = validTarget(raw);
     if (!url || disposed) return;
     if (url.href === currentUrl && historyMode !== "pop") return;
-    if (url.hash === "#renewalPipeline" && sameCorePath(url.pathname, new URL(currentUrl).pathname)) {
+    const current = new URL(currentUrl);
+    if ((url.hash === RENEWAL_HASH || current.hash === RENEWAL_HASH) && sameCorePath(url.pathname, current.pathname)) {
       generation++;
       clearTimeout(timer);
       pendingFrame?.remove();
