@@ -1,6 +1,6 @@
 import { uiIcon } from "./ui-icons.js";
 import { prepareCoreAccess, renderInstructorCore } from "./core-instructor-access.js";
-import { finishCoreNavigation, sharedNavigationRuntime, initCoreNavigationDocument, updateCoreNavigationSelection } from "./core-navigation.js";
+import { finishCoreNavigation, sharedNavigationRuntime, initCoreNavigationDocument, sameCorePath, updateCoreNavigationSelection } from "./core-navigation.js";
 import { createRealmSafeWhere } from "./firestore-query.js";
 import { operationalReadPlan } from "./core-read-plan.js";
 
@@ -946,7 +946,7 @@ function buildCoreNavigation(nav) {
     return detail;
   }));
   const center = CORE_NAV_GROUPS[2][3];
-  const active = center.find(([, path]) => new URL(path, base).pathname === location.pathname);
+  const active = center.find(([, path]) => sameCorePath(new URL(path, base).pathname, location.pathname));
   if (active) {
     const subnav = document.createElement("nav");
     subnav.className = "core-center-nav";

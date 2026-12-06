@@ -33,10 +33,10 @@ test("navigation and command search replace video entry without removing video s
   const commandSource = appSource.slice(appSource.indexOf("const COMMAND_ITEMS ="), appSource.indexOf("const COMMAND_ITEMS =") + 7500);
   assert.match(commandSource, /href: "\.\/climate\/"/);
   assert.doesNotMatch(commandSource, /href: "\.\/video-analytics\/"/);
-  assert.match(appSource, /const hiddenSections = new Set\(\[[^\]]*"video-analytics"/);
   assert.match(appSource, /climate: "air-vent"/);
-  const navLabels = appSource.slice(appSource.indexOf("const NAV_LABELS ="), appSource.indexOf("function setAdminNavOpen"));
-  assert.doesNotMatch(navLabels, /video-analytics|영상 시청/);
+  const navConfig = appSource.slice(appSource.indexOf("const NAV_LABELS ="), appSource.indexOf("function buildCoreNavigation"));
+  assert.match(navConfig, /\["climate", "climate\/"\]/);
+  assert.doesNotMatch(navConfig, /video-analytics|영상 시청/);
   const videoPage = await read("core/video-analytics/index.html");
   assert.doesNotMatch(videoPage, /data-section="video-analytics"/);
   assert.match(videoPage, /href="\.\.\/climate\/" data-section="climate"/);

@@ -623,6 +623,7 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
   }
   .core-grouped-nav .core-nav-group > summary { cursor: pointer; list-style: none; font-weight: 650; }
   .core-grouped-nav .core-nav-group > summary::-webkit-details-marker { display: none; }
+  .core-grouped-nav summary:focus-visible { outline: 3px solid var(--core-focus); outline-offset: -3px; }
   .core-grouped-nav .core-nav-group > summary:hover, .core-nav-group.contains-current > summary { background: var(--core-selected); }
   .core-grouped-nav .core-nav-chevron { margin-inline-start: auto; width: 14px; height: 14px; }
   .core-nav-group:not([open]) > .core-nav-children { display: none; }
@@ -638,10 +639,10 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
   .core-center-nav a[aria-current="page"] { background: var(--core-selected); color: var(--core-brand-deep); border-color: var(--core-brand); }
   .core-home-shortcuts { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--core-space-2); }
   .home-action-panel #coreTodayTitle { margin: 0; font-size: 1.125rem; }
-  .core-instructor-access .cia-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  html .core-instructor-access .cia-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media screen and (max-width: 380px) {
-  .core-instructor-access .cia-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html .core-instructor-access .cia-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media screen and (min-width: 760px) {

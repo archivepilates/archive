@@ -621,6 +621,8 @@ async function instructorNav(page, base) {
   const nav = page.getByRole("navigation", { name: "강사 메뉴" });
   await nav.waitFor({ state: "visible" });
   assert.equal(await nav.getByRole("link").count(), 4);
+  const columns = await nav.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(/\s+/).length);
+  assert.equal(columns, page.viewportSize().width <= 380 ? 2 : 4, "Instructor menu has no stranded item");
   assert.equal(await nav.getByRole("link", { name: "홈", exact: true }).count(), 0);
   for (const [name, suffix] of [["프라이빗", "private/"], ["회원 문의", "inquiries/"], ["시퀀스 노트", "sequence/"], ["센터관리", "center-management/"]]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).evaluate(node => node.href), `${origin}${base}${suffix}`);
@@ -1147,6 +1149,26 @@ async function navigationCase(page, base, manager, name) {
   assert.equal((await telemetry(page)).callables.filter(call => call.name === "getCoreAccessSession").length - before, 6,
     "Each click/back/forward destination independently revalidates access");
   await layout(page, `${name}-continuity`, !manager);
+  if (manager) {
+    await (await navigationLink(page, true, "홈")).click();
+    const homeFrame = await destinationFrame(page, initial, documentId, true);
+    await armNavigationAccess(page);
+    await (await navigationLink(page, true, "프라이빗")).click();
+    await pendingNavigation(page, { before: initial, after: privatePath }, documentId);
+    const renewal = await navigationLink(page, true, "재등록");
+    await renewal.press("Enter");
+    await page.waitForURL(`${origin}${initial}#renewalPipeline`);
+    await homeFrame.waitForFunction(() => document.activeElement === document.querySelector("#renewalPipeline > summary"));
+    await page.evaluate(() => window.__coreNavigationGate.release());
+    const frames = page.getByTestId("qa-navigation-frame");
+    assert.equal(await frames.count(), 1, "Renewal cancels the pending destination");
+    assert.equal(await frames.getAttribute("src"), `${origin}${initial}`);
+    assert.equal(await homeFrame.locator("#renewalPipeline").getAttribute("open"), "");
+    assert.equal(await renewal.getAttribute("aria-current"), "page");
+    if (page.viewportSize().width <= 1040) {
+      assert.equal(await page.getByRole("button", { name: "메뉴", exact: true }).getAttribute("aria-expanded"), "false");
+    }
+  }
   return { ...await telemetry(page), navigation: evidence };
 }
 
