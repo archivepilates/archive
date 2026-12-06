@@ -21,3 +21,6 @@
 기능 단위로 검토한다. 공통 메뉴·헤더·버튼, 운영 카드와 작성 화면, 목록·검색 화면을 구분해 확인한다. PDF·인쇄 서식, 저장 자료 형식·상태, 접근권한과 발송 로직은 디자인 변경만으로 건드리지 않는다. 휴대폰·태블릿·PC에서 줄바꿈과 키보드 조작을 확인한 뒤 운영 반영한다.
 
 참고: [MUJI의 절제된 여백](https://github.com/kzhrknt/awesome-design-md-jp/blob/main/design-md/muji/DESIGN.md), [SmartHR의 업무 화면 밀도](https://github.com/kzhrknt/awesome-design-md-jp/blob/main/design-md/smarthr/DESIGN.md), [freee의 명확한 업무 UI](https://github.com/kzhrknt/awesome-design-md-jp/blob/main/design-md/freee/DESIGN.md). 외부 파일·색상·로고·서체를 그대로 가져오지 않고 화면 원칙만 참고한다.
+
+## 운영 업무 메뉴
+관리자 기본 메뉴는 홈, 회원, 수업·레슨, 센터관리, 운영관리로 구성한다. 관련 메뉴만 펼친다. 현재 업무의 그룹과 링크를 표시하고 각 화면 주소는 유지한다. 강사 메뉴는 프라이빗, 회원 문의, 시퀀스 노트, 센터관리이며 센터관리에서는 청소와 에어컨을 구분해 표시한다. 화면 분류는 접근 권한을 변경하지 않는다. 홈에서는 검색 아래 오늘 처리할 일을 빠른 도구보다 먼저 보여준다. 문의 상세는 진행 상태와 다음 단계로 이동하는 조작을 먼저 제시하되, 승인·작업 확인·수동 연락 기록의 의미는 구분한다. 청소 완료 이력은 접어두고 미완료·확인 필요 구역을 먼저 보여준다.

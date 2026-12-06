@@ -280,11 +280,15 @@ function renderShell(runtime, session, route) {
       <div class="cia-account" aria-label="로그인 사용자"><span data-core-login-name>${escapeHtml(session.staffName || "강사")}</span>
         <button class="cia-button" type="button" aria-label="로그아웃" title="로그아웃" data-core-instructor-logout>${uiIcon("log-out", "cia-icon")}<span>로그아웃</span></button>
       </div>
-      <nav class="cia-nav" aria-label="강사 메뉴">${ROUTES.map(([key, href, label, icon]) => `
-        <a href="${href}"${key === route ? ' aria-current="page"' : ""}>${uiIcon(icon, "cia-icon")}<span>${label}</span></a>
+      <nav class="cia-nav" aria-label="강사 메뉴">${ROUTES.filter(([key]) => key !== "climate").map(([key, href, label, icon]) => `
+        <a href="${href}"${key === "cleaning" ? " data-core-center-entry" : ""}${key === route || key === "cleaning" && route === "climate" ? ' aria-current="page"' : ""}>${uiIcon(icon, "cia-icon")}<span>${label}</span></a>
       `).join("")}</nav>
     </header>
     <${route === "climate" ? "div" : "main"} class="cia-main" aria-label="강사 업무">
+      ${["cleaning", "climate"].includes(route) ? `<nav class="core-center-nav" data-core-center-nav aria-label="센터관리 업무">
+        ${ROUTES.filter(([key]) => ["cleaning", "climate"].includes(key)).map(([key, href, label, icon]) => `
+          <a href="${href}"${route === key ? ' aria-current="page"' : ""}>${uiIcon(icon, "cia-icon")}<span>${key === "cleaning" ? "청소 체크리스트" : label}</span></a>`).join("")}
+      </nav>` : `<div data-core-center-nav hidden><a href="${CORE_BASE}climate/" tabindex="-1">에어컨</a></div>`}
       <p class="cia-status" role="status" data-core-instructor-status></p>
       <div data-core-instructor-content></div>
     </${route === "climate" ? "div" : "main"}>`;

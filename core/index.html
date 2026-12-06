@@ -47,6 +47,24 @@
               <span>회원 또는 업무 검색</span>
               <kbd>⌘K</kbd>
             </button>
+          </div>
+        </header>
+
+        <section class="panel home-action-panel" aria-labelledby="coreTodayTitle">
+            <div class="panel-header"><h2 id="coreTodayTitle">오늘 처리할 일</h2></div>
+            <div class="list" id="homeDecisionList">
+              <div class="empty-state">확인 중</div>
+            </div>
+            <div class="home-data-toolbar" aria-label="데이터 조회 상태">
+              <div class="connection-card" aria-live="polite">
+                <span id="connectionLabel">로딩</span>
+                <strong id="connectionDetail">데이터 연결 준비 중</strong>
+              </div>
+              <button class="refresh-button" id="refreshButton" type="button">새로고침</button>
+            </div>
+        </section>
+
+        <section class="core-home-shortcuts" aria-label="빠른 실행과 운영 도구">
             <div class="quick-action-row" aria-label="빠른 실행">
               <a class="quick-action" href="#pricingInquiry">수강료 안내</a>
               <a class="quick-action" href="./member-registration/">회원등록</a>
@@ -126,20 +144,6 @@
                 </a>
               </nav>
             </details>
-          </div>
-        </header>
-
-        <section class="panel home-action-panel" aria-label="오늘 처리할 일">
-            <div class="list" id="homeDecisionList">
-              <div class="empty-state">확인 중</div>
-            </div>
-            <div class="home-data-toolbar" aria-label="데이터 조회 상태">
-              <div class="connection-card" aria-live="polite">
-                <span id="connectionLabel">로딩</span>
-                <strong id="connectionDetail">데이터 연결 준비 중</strong>
-              </div>
-              <button class="refresh-button" id="refreshButton" type="button">새로고침</button>
-            </div>
         </section>
 
         <details class="panel action-disclosure" id="renewalPipeline">

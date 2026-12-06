@@ -610,3 +610,40 @@ body:has(> .login-gate.on) > :is(.shell, .command-palette) { visibility: hidden;
     min-height: var(--core-target);
   }
 }
+
+/* Grouped navigation and center work switcher use the existing CORE tokens. */
+@media screen {
+  .core-grouped-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--core-space-1); }
+  .core-grouped-nav > a, .core-grouped-nav .core-nav-group > summary,
+  .core-grouped-nav .core-nav-children a {
+    display: flex; width: 100%; min-height: var(--core-target); align-items: center;
+    justify-content: flex-start; gap: var(--core-space-2); padding: 0 var(--core-space-2);
+    border-radius: var(--core-control-radius); color: var(--core-ink); box-sizing: border-box;
+    text-align: left; overflow: visible;
+  }
+  .core-grouped-nav .core-nav-group > summary { cursor: pointer; list-style: none; font-weight: 650; }
+  .core-grouped-nav .core-nav-group > summary::-webkit-details-marker { display: none; }
+  .core-grouped-nav .core-nav-group > summary:hover, .core-nav-group.contains-current > summary { background: var(--core-selected); }
+  .core-grouped-nav .core-nav-chevron { margin-inline-start: auto; width: 14px; height: 14px; }
+  .core-nav-group:not([open]) > .core-nav-children { display: none; }
+  .core-nav-group[open] > summary .core-nav-chevron { transform: rotate(180deg); }
+  .core-grouped-nav .core-nav-children { margin-left: 10px; padding-left: 4px; border-left: 1px solid var(--core-line); }
+  .core-grouped-nav a .nav-label { position: static; display: inline; opacity: 1; visibility: visible; transform: none; min-width: 0; white-space: normal; box-shadow: none; padding: 0; color: inherit; background: none; }
+  .core-center-nav { display: flex; flex-wrap: wrap; gap: var(--core-space-2); margin-block: 0 var(--core-space-3); }
+  .core-center-nav a {
+    display: inline-flex; min-height: var(--core-target); align-items: center; gap: var(--core-space-2);
+    border: 1px solid var(--core-line); border-radius: var(--core-control-radius);
+    padding-inline: var(--core-space-3); background: var(--core-surface); color: var(--core-ink); text-decoration: none;
+  }
+  .core-center-nav a[aria-current="page"] { background: var(--core-selected); color: var(--core-brand-deep); border-color: var(--core-brand); }
+  .core-home-shortcuts { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--core-space-2); }
+  .home-action-panel #coreTodayTitle { margin: 0; font-size: 1.125rem; }
+  .core-instructor-access .cia-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media screen and (max-width: 380px) {
+  .core-instructor-access .cia-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media screen and (min-width: 760px) {
+  .core-home-shortcuts .quick-action-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

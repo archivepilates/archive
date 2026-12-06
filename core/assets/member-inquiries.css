@@ -32,3 +32,9 @@
   #reject { color: var(--warning); }
   :focus-visible { outline-color: var(--core-focus); }
 }
+
+.inquiry-next { display: grid; justify-items: start; gap: 8px; padding: 12px; margin-block: 12px; border: 1px solid var(--core-line); border-radius: var(--core-card-radius); background: var(--core-subtle); }
+.inquiry-next p { margin: 0; }
+.inquiry-next button:not([hidden]) { min-height: var(--core-target); }
+#inquiry-history summary { cursor: pointer; font-weight: 650; min-height: var(--core-target); align-content: center; }
+#request-detail :is(input, select, textarea, details, section) { scroll-margin-top: 16px; }

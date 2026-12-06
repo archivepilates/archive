@@ -1,5 +1,31 @@
 const BASE = new URL("../", import.meta.url);
-const NAV_SELECTOR = ".nav a, .cia-nav a, .cia-brand";
+const NAV_SELECTOR = ".nav a, .cia-nav a, .cia-brand, [data-core-center-nav] a";
+const visibleNavSelector = ".nav a, .cia-nav a, [data-core-center-nav] a";
+const samePath = (a, b) => a.replace(/\/+$|\/index\.html$/g, "") === b.replace(/\/+$|\/index\.html$/g, "");
+export function updateCoreNavigationSelection(doc, url) {
+  for (const link of doc.querySelectorAll(visibleNavSelector)) {
+    const target = new URL(link.href);
+    const isCenter = link.hasAttribute("data-core-center-entry");
+    const climate = isCenter && samePath(url.pathname, new URL("../climate/", target).pathname);
+    const parentPage = (link.dataset.section === "members" && samePath(new URL("./detail/", target).pathname, url.pathname)) ||
+      (link.dataset.section === "staff" && samePath(new URL("./evaluation/", target).pathname, url.pathname));
+    const active = climate || parentPage || (samePath(target.pathname, url.pathname) && (target.hash ? target.hash === url.hash : url.hash !== "#renewalPipeline" || link.dataset.section !== "home"));
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const group of doc.querySelectorAll("[data-core-nav-group]")) {
+    const active = Boolean(group.querySelector('[aria-current="page"]'));
+    group.classList.toggle("contains-current", active);
+    if (active) group.open = true;
+  }
+  const renewal = url.hash === "#renewalPipeline" ? doc.getElementById("renewalPipeline") : null;
+  if (renewal) {
+    renewal.open = true;
+    doc.defaultView.requestAnimationFrame(() => renewal.scrollIntoView({ block: "start" }));
+  }
+}
+
 let embedded = false;
 let stylesReady;
 
@@ -87,12 +113,9 @@ export async function finishCoreNavigation(runtime, session, error = null) {
   };
   const showStatus = text => { status.textContent = text; status.hidden = !text; };
   const activate = url => {
-    for (const link of document.querySelectorAll(NAV_SELECTOR)) {
-      const selected = new URL(link.href).pathname === url.pathname;
-      link.classList.toggle("active", selected);
-      if (selected) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-    }
+    updateCoreNavigationSelection(document, url);
+    const shown = currentFrame?.contentDocument;
+    if (shown) updateCoreNavigationSelection(shown, url);
     document.querySelector(".sidebar")?.classList.remove("is-open");
     document.querySelector(".mobile-nav-toggle")?.setAttribute("aria-expanded", "false");
   };
@@ -126,6 +149,12 @@ export async function finishCoreNavigation(runtime, session, error = null) {
     const url = validTarget(raw);
     if (!url || disposed) return;
     if (url.href === currentUrl && historyMode !== "pop") return;
+    if (url.hash === "#renewalPipeline" && samePath(url.pathname, new URL(currentUrl).pathname)) {
+      if (historyMode !== "pop") history.pushState(null, "", url.href);
+      currentUrl = url.href;
+      activate(url);
+      return;
+    }
     const ticket = ++generation;
     clearTimeout(timer);
     pendingFrame?.remove();
