@@ -801,6 +801,27 @@ test("only a verified receipt in the latest run can resolve a Help finding", asy
   assert.equal(resolves(prior, recovered), true);
 });
 
+test("a verified Help publish with isolated product holds is a separate review, not a worker failure", async () => {
+  const observation=helpPublished("2026-09-05T01:58:00Z");
+  const receipt=(unreviewedProducts,heldProductMembers)=>({...observation,stdout:{
+    ...observation.stdout,unreviewedProducts,heldProductMembers}});
+  const audit=(latest)=>helpRosterAudit([entry("2026-09-05T02",report({
+    finishedAt:now.toISOString(),steps:[...report().steps,latest],
+  }))]);
+  const review=await audit(receipt(2,3));
+  const [finding]=review.findings;
+  assert.equal(finding.checkKey,"sync:studiomate-excel-sync:help-member-products");
+  assert.equal(finding.severity,"warning");
+  assert.equal(finding.autoRepairable,false);
+  assert.match(finding.impact,/3명/);
+  assert.equal(review.checked[0].syncEvidence.consecutiveFailures,0);
+  assert.equal(review.checked[0].syncEvidence.helpRoster.state,"verified");
+  assert.equal(resolves(finding,await audit(observation)),false);
+  assert.equal(resolves(finding,await audit(receipt(0,1))),false);
+  assert.equal(resolves(finding,await audit(helpFailure())),false);
+  assert.equal(resolves(finding,await audit(receipt(0,0))),true);
+});
+
 test("run-evidence write failure prevents any queue resolution", async () => {
   let queueWrites = 0;
   const error = new Error("injected run write failure");
