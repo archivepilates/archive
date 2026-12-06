@@ -1,4 +1,4 @@
-import { IMWEB_LESSON_POLICY as policy, createInstructorOrderAttendeeResolution,
+import { IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_JOINT_HOLD_REASON, createInstructorOrderAttendeeResolution,
   validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint } from './imweb-instructor-order-policy.mjs';
 import { registrationDocument, activeIdentities } from './imweb-instructor-orders.mjs';
 import { memberDispatchWindow } from './member-dispatch-window.mjs';
@@ -117,7 +117,7 @@ export async function reconcileInstructorOrderAttendees(db, order, { apply = fal
       if (error.code === 'INSTRUCTOR_ORDER_FAMILY_PROGRESS_BLOCKED') {
         return { status: 'unchanged', orderNo: resolution.orderNo, attendeeResolutionVerified: true, operationalWait: true };
       }
-      reason = '다인 주문 변경·환불·취소 또는 수강자 연결 불일치: 공동 처리 보류';
+      reason = INSTRUCTOR_ORDER_JOINT_HOLD_REASON;
     }
     if (!reason) return { status: 'unchanged', orderNo: resolution.orderNo, attendeeResolutionVerified: true };
     if (apply) {

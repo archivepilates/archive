@@ -129,6 +129,7 @@ test('single-order source recheck preserves sanitized provider failure and readb
 });
 
 test('partial scan makes no registration writes and preserves failure details in alert and status', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const stateDir = await mkdtemp(path.join(os.tmpdir(), 'imweb-order-read-test-'));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const baseline = { fingerprints: { retained: 'fingerprint' }, watch: {}, issues: {} };

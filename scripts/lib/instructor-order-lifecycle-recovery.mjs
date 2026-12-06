@@ -1,9 +1,8 @@
-import { assertInstructorOrderAttendeeFamily, assertSamePaidOrder,
+import { assertInstructorOrderAttendeeFamily, assertSamePaidOrder, INSTRUCTOR_ORDER_JOINT_HOLD_REASON as HOLD_REASON,
   validateInstructorOrderAttendeeResolution } from './imweb-instructor-order-policy.mjs';
 import { deriveInstructorLessonRegistrationState,
   normalizeInstructorLessonPhone } from './instructor-lesson-registration-contract.mjs';
 
-const HOLD_REASON = '다인 주문 변경·환불·취소 또는 수강자 연결 불일치: 공동 처리 보류';
 const RESTORED_REASON = '실제 수강자 공동 승인·개인별 결제 연결 완료';
 const REQUIRED_STEPS = ['member', 'ticket', 'eformsign', 'memo', 'confirmation'];
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;

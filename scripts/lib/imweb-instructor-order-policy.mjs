@@ -105,6 +105,7 @@ export function assertSamePaidOrder(job, order, { attendeeResolution, now = new 
 }
 
 export const INSTRUCTOR_ORDER_ATTENDEE_POLICY = 'imweb_instructor_attendees_v1';
+export const INSTRUCTOR_ORDER_JOINT_HOLD_REASON = '다인 주문 변경·환불·취소 또는 수강자 연결 불일치: 공동 처리 보류';
 const resolutionBinding = value => ({
   policy: value.policy, version: value.version, studioId: value.studioId,
   orderNo: value.orderNo, itemNo: value.itemNo, lessonDate: value.lessonDate,
