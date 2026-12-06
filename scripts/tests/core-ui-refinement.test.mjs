@@ -72,22 +72,38 @@ for (const file of htmlFiles) {
   test(`${file}: preserves operational IDs, named fields, action attributes and scripts`, () => {
     const before = contracts(baseline(file), originalApp);
     const after = contracts(current(file), current(appFile));
-    for (const kind of ["ids", "fields", "actions"]) retains(after[kind], before[kind], `${file}/${kind}`);
+    const externalTools = JSON.stringify(["details", "", "", "", "data-core-external-shortcuts", ""]);
+    const expectedActions = file === "core/index.html"
+      ? before.actions.map(action => action === externalTools ? JSON.stringify(["section", "", "", "", "data-core-external-shortcuts", ""]) : action)
+      : before.actions;
+    retains(after.ids, before.ids, `${file}/ids`);
+    retains(after.fields, before.fields, `${file}/fields`);
+    retains(after.actions, expectedActions, `${file}/actions`);
     assert.equal(new Set(after.ids).size, after.ids.length, `${file}: duplicate operational ID`);
     const navigationHook = "window.archiveSequenceNavigation={prepare:flushCurrent};\n";
     const withoutNavigationHook = scripts => scripts.map(value => value.replace(navigationHook.replace(/\n/g, "\\n"), ""));
     assert.deepEqual(withoutNavigationHook(after.scripts), withoutNavigationHook(before.scripts), `${file}: runtime scripts outside the reviewed navigation save hook are unchanged`);
-    if (/class=["'][^"']*\bshell\b/.test(baseline(file))) {
-      assert.equal(path.posix.normalize(path.posix.join(path.posix.dirname(file), (after.styles.at(-1) || "").split("?")[0])), "core/assets/interface.css", `${file}: shared interface stylesheet must load last`);
-    }
+    const stylePath = href => path.posix.normalize(path.posix.join(path.posix.dirname(file), href.split("?")[0]));
+    const desk = new Set(["core/assets/core-desk-theme.css", "core/assets/core-desk-home.css"]);
+    assert.deepEqual(after.styles.filter(href => !desk.has(stylePath(href))),
+      before.styles.filter(href => !desk.has(stylePath(href))), `${file}: baseline stylesheet order preserved`);
+    assert.match(current(file), /<html lang="ko" data-core-desk-theme>/);
+    const expected = file === "core/index.html" ? [...desk] : ["core/assets/core-desk-theme.css"];
+    assert.deepEqual(after.styles.slice(-expected.length).map(stylePath), expected, `${file}: screen-only design layer loads after component styles`);
+    assert.equal(after.styles.filter(href => desk.has(stylePath(href))).length, expected.length, `${file}: one instance per design layer`);
+    assert.equal((current(file).match(/<link[^>]+core-desk-(?:theme|home)\.css[^>]+media="screen"/g) || []).length, expected.length);
   });
 }
 
 test("UI feature changes do not include Firebase, permissions, packages or deployment config", () => {
   const changed = [...git("diff", "--name-only", "origin/main", "--").split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
-  const allowed = /^(?:core\/(?:.+\.(?:html|css)|assets\/(?:app|ui-icons)\.js|assets\/alimtalk-catalog\.json)|scripts\/(?:tests\/(?:core-ui-refinement|core-operator-workflow|core-crm-motion)\.test\.mjs|verify-core-(?:ui-refinement|crm-motion)\.mjs|verify-archive-core-responsive\.mjs|preview-core-ui\.mjs)|docs\/(?:tasks|reports)\/[^/]+\.(?:md|html)|artifacts\/qa\/.*)$/;
+  const allowed = /^(?:DESIGN\.md|core\/(?:.+\.(?:html|css)|assets\/(?:app|ui-icons)\.js|assets\/alimtalk-catalog\.json)|scripts\/(?:tests\/(?:core-ui-refinement|core-operator-workflow|core-crm-motion|core-mcp-rules-ui|solapi-sms-rules-ui)\.test\.mjs|verify-core-(?:ui-refinement|crm-motion|desk-a41-ui)\.mjs|verify-archive-core-responsive\.mjs|preview-core-ui\.mjs|validate-archive-core-hosting-deploy\.mjs)|docs\/(?:tasks|reports)\/[^/]+\.(?:md|html)|artifacts\/qa\/.*)$/;
   const navigationFiles = new Set(["core/assets/core-navigation.js", "core/assets/core-instructor-access.js", "scripts/verify-core-instructor-access-ui.mjs", "scripts/tests/core-navigation.test.mjs"]);
-  assert.deepEqual(changed.filter((file) => !allowed.test(file) && !navigationFiles.has(file)), [], "non-UI change requires separate review");
+  const rollbackGuard = "scripts/validate-live-release-rollback-guards.mjs";
+  assert.deepEqual(changed.filter((file) => !allowed.test(file) && !navigationFiles.has(file) && file !== rollbackGuard), [], "non-UI change requires separate review");
+  assert.equal(current(rollbackGuard), baseline(rollbackGuard)
+    .replace("ARCHIVE CORE 오늘 업무 큐와 재등록·주차·수강료 발송 UI", "ARCHIVE CORE 운영 데스크 업무함과 재등록·주차·수강료 발송 UI")
+    .replace('          "오늘 처리할 일",\n          "homeDecisionList",', '          \'id="homeDeskFilters"\',\n          \'id="homeDecisionList"\','), "only the home UI rollback markers may change");
 });
 
 test("generated catalog changes only app fingerprint and app source line metadata", () => {
@@ -115,11 +131,20 @@ test("generated catalog changes only app fingerprint and app source line metadat
 
 test("reviewed VM harness adaptation preserves existing regression assertions", () => {
   const file = "scripts/tests/core-operator-workflow.test.mjs";
-  const normalizeHarness = (source) => source.split("function app() {")[1]?.replace("${testSource}", "${source.slice(0, end)}");
-  const before = normalizeHarness(baseline(file));
-  const after = normalizeHarness(current(file));
-  assert.ok(before, "baseline regression fixture recognized");
-  assert.equal(after, before, "only harness setup and its VM source binding may change");
+  const homeCases = new Set([
+    "home removes the duplicate total and visible empty title while keeping operational tools",
+    "home mounts the v4.1 desk and preserves operational entry points",
+    "home retains actionable links and source failure warnings without a summary total",
+    "home shows deduplicated failure counts only after both status queries are complete",
+    "desk date uses Korea time across midnight independently of browser time",
+    "failed reads never render an all-clear or zero renewal count",
+  ]);
+  const testBlocks = text => [...text.matchAll(/^test\("([^"\n]+)"[^]*?(?=^test\("|(?![\s\S]))/gm)]
+    .filter(([, title]) => !homeCases.has(title)).map(([body]) => body.trim());
+  const before = testBlocks(baseline(file));
+  assert.ok(before.length >= 25, "baseline operational assertions recognized");
+  assert.deepEqual(testBlocks(current(file)), before, "only the reviewed home assertions may change");
+  assert.match(current(file), /failed reads never render an all-clear or zero renewal count[^]*?a\.setReadState\("renewalCases", "unavailable"\)[^]*?assert\.equal\(count\.textContent, "확인 필요"\)/);
 });
 
 test("icons are vendored locally without runtime network loading", () => {
@@ -136,7 +161,8 @@ test("Firebase/auth/read/write contracts outside the reviewed navigation bridge 
   const after = functions(source);
   const runtimeBody = (name, body) => name === "refresh"
     ? body?.split("delete document.body.dataset.sourceHealth;")[1]?.split("} finally {")[0]?.replace("    navigationAccess = access;\n", "").replace('    navigationError = error?.code === "core/access-unavailable" ? error.code : null;\n', "")
-    : name === "initFirebase" ? body?.replace("  const shared = sharedNavigationRuntime();\n  if (shared) {\n    state.firebaseRuntime = shared;\n    return shared;\n  }\n", "") : body;
+    : name === "initFirebase" ? body?.replace("  const shared = sharedNavigationRuntime();\n  if (shared) {\n    state.firebaseRuntime = shared;\n    return shared;\n  }\n", "")
+    : name === "renderFallback" ? body?.replace("  renderHomeDecisions({ readFailed: true });", "  renderHomeDecisions();") : body;
   const sensitive = /\b(?:httpsCallable|setDoc|updateDoc|deleteDoc|getDoc|getDocs|onAuthStateChanged|signInWithEmailAndPassword|isPermissionDenied)\b|KANGSAIN_FIREBASE_CONFIG|permission-denied/;
   for (const [name, body] of before) {
     if (name === "ensureLoginGate" || !sensitive.test(body)) continue;

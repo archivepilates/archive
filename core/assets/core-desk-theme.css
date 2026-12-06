@@ -1,0 +1,136 @@
+/* A v4.1 palette over the existing screen tokens. Each CORE document opts in. */
+@media screen {
+  html[data-core-desk-theme] {
+    --core-brand: #95331b;
+    --core-accent-fill: #ef4b23;
+    --core-accent-hover: #f36543;
+    --core-accent-ink: #201e19;
+    --core-brand-deep: #201e19;
+    --core-selected: #fbe9e0;
+    --core-canvas: #f6f2e9;
+    --core-surface: #fff;
+    --core-subtle: #faf8f3;
+    --core-line: #d7cfc2;
+    --core-line-soft: #ebe5db;
+    --core-ink: #201e19;
+    --core-muted: #5e564b;
+    --core-focus: #2b62aa;
+    --core-control-line: #756b5f;
+    --core-control-radius: 4px;
+    --core-card-radius: 6px;
+    --core-font: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  }
+
+  html[data-core-desk-theme] .sidebar {
+    box-shadow: none;
+  }
+
+  html[data-core-desk-theme] .nav a[aria-current="page"]::before {
+    border-radius: 0;
+    background: var(--core-accent-fill);
+  }
+
+  html[data-core-desk-theme] :is(
+    .nav a[aria-current="page"],
+    .core-center-nav a[aria-current="page"],
+    .core-grouped-nav .core-nav-group.contains-current > summary
+  ) {
+    font-weight: 700;
+  }
+
+  html[data-core-desk-theme] :is(.search-field, .command-palette-search, .login-card)
+    input:not([aria-invalid="true"]) {
+    border-color: var(--core-control-line);
+  }
+
+  html[data-core-desk-theme] .segmented-control {
+    border-radius: var(--core-control-radius);
+  }
+
+  html[data-core-desk-theme] .segmented-control button.active {
+    background: var(--core-selected);
+    box-shadow: inset 0 -2px 0 var(--core-brand);
+  }
+
+  html[data-core-desk-theme] .main .table-wrap th {
+    border-block-end-color: var(--core-line);
+    color: var(--core-ink);
+  }
+
+  html[data-core-desk-theme] :is(.command-palette-card, .instructor-lesson-cancellation-dialog, .social-preview-dialog) {
+    border-radius: var(--core-card-radius);
+  }
+
+  /* Standalone instructor chrome also works when interface.css is not loaded. */
+  html[data-core-desk-theme] .core-instructor-access {
+    --cia-paper: var(--core-canvas);
+    --cia-surface: var(--core-surface);
+    --cia-text: var(--core-ink);
+    --cia-muted: var(--core-muted);
+    --cia-line: var(--core-line);
+    font-family: var(--core-font);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access :is(.cia-header, .cia-button:not(.cia-button--primary)) {
+    border-color: var(--core-line);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access :is(.cia-nav a, .cia-button, .cia-private-period input, .cia-password-form input) {
+    border-radius: var(--core-control-radius);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access :is(
+    .cia-private-period input:not([aria-invalid="true"]),
+    .cia-password-form input:not([aria-invalid="true"])
+  ) {
+    border-color: var(--core-control-line);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access .cia-nav a[aria-current="page"] {
+    background: var(--core-selected);
+    color: var(--core-ink);
+    border-color: var(--core-line);
+    box-shadow: inset 0 -3px 0 var(--core-accent-fill);
+    font-weight: 700;
+  }
+
+  html[data-core-desk-theme] .core-instructor-access .cia-button--primary {
+    background: var(--core-accent-fill);
+    color: var(--core-accent-ink);
+    border-color: var(--core-brand);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access .cia-button--primary:hover:not(:disabled) {
+    background: var(--core-accent-hover);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access .cia-password-panel {
+    border-radius: var(--core-card-radius);
+  }
+
+  html[data-core-desk-theme] .core-instructor-access :focus-visible {
+    outline-color: var(--core-focus);
+  }
+
+  /* The sequence editor keeps its own toolbar, status colors and document layout. */
+  html[data-core-desk-theme] .top:has(> .top-right > .status) {
+    background: var(--core-canvas);
+    color: var(--core-ink);
+  }
+
+  html[data-core-desk-theme] .top .tool-options,
+  html[data-core-desk-theme] dialog.sequence-readonly {
+    border-radius: var(--core-card-radius);
+  }
+
+  @media (forced-colors: active) {
+    html[data-core-desk-theme] :is(.core-instructor-access .cia-nav a[aria-current="page"], .segmented-control button.active) {
+      outline: 2px solid LinkText;
+      outline-offset: -2px;
+    }
+
+    html[data-core-desk-theme] :is(.core-instructor-access :focus-visible, .segmented-control button:focus-visible) {
+      outline-color: Highlight;
+    }
+  }
+}

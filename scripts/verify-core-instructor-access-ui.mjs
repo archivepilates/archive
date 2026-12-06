@@ -920,7 +920,7 @@ async function managerSequenceCase(page, base, name) {
 }
 
 async function navigationSetup(page, manager) {
-  await page.getByRole("heading", { name: manager ? "홈" : "프라이빗 기록·리포트", exact: true }).waitFor({ state: "attached" });
+  await page.getByRole("heading", { name: manager ? "운영 데스크" : "프라이빗 기록·리포트", exact: true }).waitFor({ state: "attached" });
   await page.waitForFunction(() => Boolean(window.archiveCoreNavigation));
   await loginName(page, manager);
   await page.evaluate(() => {
@@ -1125,12 +1125,14 @@ async function navigationCase(page, base, manager, name) {
   const restored = await destinationFrame(page, initial, documentId, manager);
   if (manager) {
     const home = await restored.evaluate(() => ({
-      actions: document.getElementById("homeDecisionList")?.textContent,
+      failures: document.querySelector('#homeDecisionList [data-home-work="messages"] .core-desk-badge')?.textContent,
+      workLinks: document.querySelectorAll("#homeDecisionList .core-desk-row").length,
       summaryPresent: Boolean(document.getElementById("commandQueueStatus")),
       sourceHealth: document.body.dataset.sourceHealth,
       connection: document.getElementById("connectionDetail")?.textContent,
     }));
-    assert.match(home.actions, /오늘 처리할 일이 없습니다/, "Verified empty fixture stays clear after returning to the child home");
+    assert.equal(home.failures, "미해결 0건", "Verified empty failure ledger stays clear after returning to the child home");
+    assert.equal(home.workLinks, 3, "Work links remain usable with an empty failure ledger");
     assert.equal(home.summaryPresent, false, "Removed priority summary is not recreated on menu navigation");
     assert.notEqual(home.sourceHealth, "unavailable");
     assert.doesNotMatch(home.connection, /조회 실패/);
@@ -1152,6 +1154,8 @@ async function navigationCase(page, base, manager, name) {
   if (manager) {
     await (await navigationLink(page, true, "홈")).click();
     const homeFrame = await destinationFrame(page, initial, documentId, true);
+    const pipeline = homeFrame.locator("#renewalPipeline");
+    await pipeline.waitFor({ state: "hidden" });
     await armNavigationAccess(page);
     await (await navigationLink(page, true, "프라이빗")).click();
     await pendingNavigation(page, { before: initial, after: privatePath }, documentId);
@@ -1163,11 +1167,25 @@ async function navigationCase(page, base, manager, name) {
     const frames = page.getByTestId("qa-navigation-frame");
     assert.equal(await frames.count(), 1, "Renewal cancels the pending destination");
     assert.equal(await frames.getAttribute("src"), `${origin}${initial}`);
-    assert.equal(await homeFrame.locator("#renewalPipeline").getAttribute("open"), "");
+    assert.equal(await pipeline.getAttribute("open"), "");
     assert.equal(await renewal.getAttribute("aria-current"), "page");
+    for (const label of ["예정", "복귀 대기", "처리 이력", "오늘 연락"]) {
+      const tab = pipeline.getByRole("tab", { name: label, exact: true });
+      await tab.click();
+      assert.equal(await tab.getAttribute("aria-selected"), "true");
+    }
     if (page.viewportSize().width <= 1040) {
       assert.equal(await page.getByRole("button", { name: "메뉴", exact: true }).getAttribute("aria-expanded"), "false");
     }
+    await page.goBack();
+    await page.waitForURL(`${origin}${initial}`);
+    await pipeline.waitFor({ state: "hidden" });
+    assert.equal(await pipeline.getAttribute("open"), null, "Back hides and closes the renewal panel");
+    await page.goForward();
+    await page.waitForURL(`${origin}${initial}#renewalPipeline`);
+    await pipeline.waitFor();
+    assert.equal(await pipeline.getAttribute("open"), "", "Forward restores the renewal view");
+    assert.equal(await frames.getAttribute("src"), `${origin}${initial}`, "Hash navigation retains the verified home frame");
   }
   return { ...await telemetry(page), navigation: evidence };
 }
@@ -1814,7 +1832,7 @@ async function runCase(page, base, kind, name) {
   }
   if (["home", "private"].includes(kind)) return workspaceCase(page, base, kind);
   if (["manager", "owner"].includes(kind)) {
-    await page.getByRole("heading", { name: "홈", exact: true }).waitFor({ state: "attached" });
+    await page.getByRole("heading", { name: "운영 데스크", exact: true }).waitFor({ state: "attached" });
     await settled(page);
     assert.equal(await page.getByTestId("qa-operator-shell").isVisible(), true);
     assert.equal(await page.getByTestId("qa-instructor").count(), 0);
