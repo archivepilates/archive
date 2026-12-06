@@ -972,7 +972,8 @@ async function persistSummary() {
     ownerArea: "instructor-lessons",
     status: summary.ok ? "healthy" : summary.reviewRequired ? "warning" : "failed",
     lastRunAt: summary.finishedAt || new Date().toISOString(),
-    lastResult: `처리 ${summary.processed}건 · 완료 ${summary.completed}건 · 대기 ${summary.waiting}건`,
+    lastResult: `처리 ${summary.processed}건 · 완료 ${summary.completed}건 · 대기 ${summary.waiting}건`
+      + (summary.websiteOrders?.historicalHoldCount ? ` · 과거 공동 보류 ${summary.websiteOrders.historicalHoldCount}건` : ""),
     warnings: [...summary.jobs, ...(summary.cancellations?.results || [])].filter((job) => job.error || job.status === "review_required")
       .map((job) => `${job.jobId}: ${job.error || "취소 원본 확인 필요"}`),
   }).catch(() => {});

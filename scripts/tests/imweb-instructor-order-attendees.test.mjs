@@ -6,7 +6,7 @@ import path from 'node:path';
 import { admitInstructorOrderAttendees, reconcileInstructorOrderAttendees } from '../lib/imweb-instructor-order-attendees.mjs';
 import { verifyInstructorPaidOrder } from '../lib/imweb-instructor-order-source.mjs';
 import {
-  IMWEB_LESSON_POLICY as policy, assessInstructorOrder, createInstructorOrderAttendeeResolution,
+  IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_JOINT_HOLD_REASON, assessInstructorOrder, createInstructorOrderAttendeeResolution,
   validateInstructorOrderAttendeeResolution, orderLedgerId, orderFingerprint, matchesApprovedInstructorOrderSource,
 } from '../lib/imweb-instructor-order-policy.mjs';
 import { importInstructorOrder, syncImwebInstructorOrders } from '../lib/imweb-instructor-orders.mjs';
@@ -700,14 +700,16 @@ for (const [name, change] of [
   });
 }
 
-async function watcher(t, store, order, { fresh = order, listed = true, issue = true } = {}) {
+async function watcher(t, store, order, { fresh = order, listed = true, issue = true,
+  issueReason = '복수 상품·인원 또는 선물 주문은 실제 수강자 확인필요',
+  watched = true, readError = null } = {}) {
   const stateDir = await mkdtemp(path.join(os.tmpdir(), 'imweb-attendee-test-'));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const stateFile = path.join(stateDir, 'state.json');
   await writeFile(stateFile, JSON.stringify({
     fingerprints: { [ORDER_NO]: orderFingerprint(order) },
-    watch: { [ORDER_NO]: Date.parse('2026-11-30T00:00:00Z') },
-    issues: issue ? { [ORDER_NO]: '복수 상품·인원 또는 선물 주문은 실제 수강자 확인필요' } : {},
+    watch: watched ? { [ORDER_NO]: Date.parse('2026-11-30T00:00:00Z') } : {},
+    issues: issue ? { [ORDER_NO]: issueReason } : {},
   }));
   const calls = [], alerts = [], statuses = [];
   const read = args => {
@@ -715,6 +717,7 @@ async function watcher(t, store, order, { fresh = order, listed = true, issue = 
     if (args[0] === 'config') return { resolved_profile: { site_code: policy.siteCode, unit_code: policy.unitCode } };
     if (args[1] === 'list') return { data: { currentPage: 1, totalPage: 1, list: listed ? [clone(order)] : [] } };
     assert.deepEqual(args, ['order', 'get', ORDER_NO]);
+    if (readError) throw readError;
     return { data: clone(fresh) };
   };
   const result = await syncImwebInstructorOrders(store.db, { apply: true, force: true, stateDir, read,
@@ -723,6 +726,83 @@ async function watcher(t, store, order, { fresh = order, listed = true, issue = 
   await assert.rejects(access(path.join(stateDir, 'scan.lock')), { code: 'ENOENT' });
   return { result, state: JSON.parse(await readFile(stateFile, 'utf8')), calls, alerts, statuses };
 }
+
+async function historicalHold(t) {
+  const { store, order, keys } = await admitted();
+  const heldAt = new Date('2026-11-29T02:00:00Z');
+  const observedAt = new Date('2026-12-06T01:00:00Z');
+  t.mock.timers.setTime(observedAt.getTime());
+  const reason = INSTRUCTOR_ORDER_JOINT_HOLD_REASON;
+  const original = store.get(keys.ledger);
+  store.seed(keys.ledger, { ...original, status: 'review_required', reason, updatedAt: heldAt,
+    lastObservedFingerprint: orderFingerprint(order), attendeeResolution: { ...original.attendeeResolution, status: 'blocked' } });
+  for (const [i, row] of keys.rows.entries()) {
+    const documentId = 'historical-synthetic-form-' + i;
+    store.seed(row.registration, patch(store.get(row.registration), { status: 'action_required',
+      externalOrderReviewRequired: true, lastError: reason, 'operatorChecks.paymentConfirmed': false,
+      'steps.member.status': 'verified', 'steps.ticket.status': 'verified', 'steps.confirmation.status': 'verified',
+      'steps.eformsign.status': i ? 'verified' : 'not_required', 'steps.memo.status': i ? 'review_required' : 'not_required',
+      ...(i ? { 'evidence.eformsignDocumentId': documentId } : {}) }));
+    store.seed(row.job, { ...store.get(row.job), status: 'done', currentStep: 'complete' });
+    if (i) store.seed(row.form, { registrationId: row.registrationId, studioId: policy.studioId, lessonDate: LESSON_DATE,
+      documentId, status: 'done', sendClickedAt: heldAt, externalEffectStarted: false });
+  }
+  return { store, order, keys, options: { listed: false, watched: false, issueReason: reason } };
+}
+
+test('unchanged age-qualified joint hold stays in history without counting as execution failure or replaying work', async t => {
+  const { store, order, options } = await historicalHold(t), before = store.all();
+  const observed = await watcher(t, store, order, options);
+  assert.equal(observed.result.ok, true);
+  assert.equal(observed.result.historicalHoldCount, 1);
+  assert.deepEqual(observed.result.historicalHolds[ORDER_NO],
+    { type: 'verified_historical_joint_hold', attendeeCount: 2, memoReviews: 1 });
+  assert.deepEqual(observed.result.actionableIssues, {});
+  assert.equal(observed.state.issues[ORDER_NO], INSTRUCTOR_ORDER_JOINT_HOLD_REASON);
+  assert.ok(observed.statuses[0].lastResult.includes('과거 공동 보류 1건'));
+  assert.equal(observed.calls.filter(args => args[1] === 'get').length, 1);
+  assert.equal(observed.alerts.length, 0);
+  assert.deepEqual(store.all(), before);
+});
+
+test('fresh change after a historical hold is an actionable warning and must not mutate the family', async t => {
+  const { store, order, options } = await historicalHold(t), before = store.all();
+  const fresh = clone(order);
+  fresh.totalRefundedPrice = 70000;
+  const observed = await watcher(t, store, order, { ...options, fresh });
+  assert.equal(observed.result.ok, false);
+  assert.equal(observed.result.historicalHoldCount, 0);
+  assert.match(observed.result.actionableIssues[ORDER_NO], /원본이 변경/);
+  assert.equal(observed.statuses[0].status, 'warning');
+  assert.equal(observed.alerts.length, 1);
+  assert.deepEqual(store.all(), before);
+});
+
+for (const [name, change] of [
+  ['failed ticket job', (store, keys) => store.seed(keys.rows[0].job, { ...store.get(keys.rows[0].job), status: 'failed' })],
+  ['uncertain write', (store, keys) => store.seed(keys.rows[0].job, { ...store.get(keys.rows[0].job), externalEffectStarted: true })],
+  ['missing sibling', (store, keys) => store.seed(keys.rows[0].registration, { status: 'action_required' })],
+  ['mismatched form receipt', (store, keys) => store.seed(keys.rows[1].form, { ...store.get(keys.rows[1].form), documentId: 'unrelated-form' })],
+  ['different historical order fingerprint', (store, keys) => store.seed(keys.ledger, { ...store.get(keys.ledger), lastObservedFingerprint: 'f'.repeat(64) })],
+]) {
+  test(`joint hold remains actionable when evidence shows ${name}`, async t => {
+    const { store, order, keys, options } = await historicalHold(t);
+    change(store, keys);
+    const before = store.all(), observed = await watcher(t, store, order, options);
+    assert.equal(observed.result.ok, false);
+    assert.equal(observed.result.historicalHoldCount, 0);
+    assert.equal(observed.result.actionableIssues[ORDER_NO], INSTRUCTOR_ORDER_JOINT_HOLD_REASON);
+    assert.equal(observed.calls.filter(args => args[1] === 'get').length, 0);
+    assert.deepEqual(store.all(), before);
+  });
+}
+
+test('an exact source exception is still an execution failure, not a verified hold', async t => {
+  const { store, order, options } = await historicalHold(t), before = store.all();
+  await assert.rejects(watcher(t, store, order, { ...options, readError: new Error('synthetic source unavailable') }),
+    /synthetic source unavailable/);
+  assert.deepEqual(store.all(), before);
+});
 
 test('scheduled watcher rechecks an unchanged raw fingerprint to clear a resolved multi-attendee issue', async t => {
   const { store, order } = await admitted(), before = store.all();

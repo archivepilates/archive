@@ -10,6 +10,7 @@ import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
 import { imwebRequestFailure, isTransientReadFailure, sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
 import { observeAutomationRun, sendAutomationHealthEmail } from './automation-failure-notifications.mjs';
 import { formatOperationsReport } from './operations-email-format.mjs';
+import { classifyInstructorOrderHealthHolds } from './instructor-order-health-holds.mjs';
 
 const emailContext = { area: '강사레슨', title: '홈페이지 자동접수', link: 'https://core.archivepilates.com/instructor-lessons/' };
 
@@ -305,13 +306,21 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
       const assessment = assessInstructorOrder(fresh);
       if (assessment.lessonDate) watch[order.orderNo] = Date.parse(`${assessment.lessonDate}T23:59:59+09:00`) + 86400000;
     }
-    const result = { ok: Object.keys(issues).length === 0, mode: 'apply', scanned: orders.length, items, issues, finishedAt: new Date().toISOString() };
+    const { actionableIssues, historicalHolds } = orderNo
+      ? { actionableIssues: issues, historicalHolds: {} }
+      : await classifyInstructorOrderHealthHolds(db, { issues, fingerprints, watch,
+        scannedOrderNos: new Set(orders.map(order => String(order.orderNo))), readOrder: no => readImwebOrder(no, read) });
+    const historicalHoldCount = Object.keys(historicalHolds).length;
+    const result = { ok: Object.keys(actionableIssues).length === 0, mode: 'apply', scanned: orders.length, items,
+      issues, actionableIssues, historicalHolds, historicalHoldCount, finishedAt: new Date().toISOString() };
     const next = { attemptedAt: Date.now(), fingerprints, watch, issues, result };
     await writeFile(`${file}.tmp`, JSON.stringify(next), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
-    await recordStatus(db, { automationId: 'imweb-instructor-lesson-orders', title: '홈페이지 강사레슨 자동접수', ownerArea: 'instructor-lessons', status: result.ok ? 'healthy' : 'warning', lastResult: `최근 30일 주문 ${orders.length}건 확인 / 변경 처리 ${items.length}건`, warnings: Object.entries(issues).map(([no, reason]) => `${no}: ${reason}`) });
+    await recordStatus(db, { automationId: 'imweb-instructor-lesson-orders', title: '홈페이지 강사레슨 자동접수', ownerArea: 'instructor-lessons', status: result.ok ? 'healthy' : 'warning',
+      lastResult: `최근 30일 주문 ${orders.length}건 확인 / 변경 처리 ${items.length}건 / 과거 공동 보류 ${historicalHoldCount}건`,
+      warnings: Object.entries(actionableIssues).map(([no, reason]) => `${no}: ${reason}`) });
     if (!orderNo) await observeAutomationRun(stateDir, { ok: result.ok, blocked: !result.ok }, notify);
-    if (!result.ok) await attention(stateDir, Object.entries(issues).map(([no, reason]) => `${no}: ${reason}`).join('\n'));
+    if (!result.ok) await attention(stateDir, Object.entries(actionableIssues).map(([no, reason]) => `${no}: ${reason}`).join('\n'));
     return result;
   } catch (error) {
     let alert;
