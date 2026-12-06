@@ -755,11 +755,14 @@ test('unchanged age-qualified joint hold stays in history without counting as ex
   const observed = await watcher(t, store, order, options);
   assert.equal(observed.result.ok, true);
   assert.equal(observed.result.historicalHoldCount, 1);
+  assert.equal(observed.result.historicalMemoReviewCount, 1);
   assert.deepEqual(observed.result.historicalHolds[ORDER_NO],
     { type: 'verified_historical_joint_hold', attendeeCount: 2, memoReviews: 1 });
   assert.deepEqual(observed.result.actionableIssues, {});
   assert.equal(observed.state.issues[ORDER_NO], INSTRUCTOR_ORDER_JOINT_HOLD_REASON);
   assert.ok(observed.statuses[0].lastResult.includes('과거 공동 보류 1건'));
+  assert.equal(observed.statuses[0].status, 'warning');
+  assert.deepEqual(observed.statuses[0].warnings, ['별도 회원 메모 확인필요 1건 (발급·안내 재처리 아님)']);
   assert.equal(observed.calls.filter(args => args[1] === 'get').length, 1);
   assert.equal(observed.alerts.length, 0);
   assert.deepEqual(store.all(), before);
