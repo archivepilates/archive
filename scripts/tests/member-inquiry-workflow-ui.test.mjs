@@ -26,6 +26,10 @@ test('operator queue, stored context, draft application and separate completion 
           window.synthetic={show:patch=>showRow({...base,...patch},[]),calls,contacted:()=>{rows[0].contactRecorded=true;renderList();},readonly:()=>{access={...access,manager:false,staffId:'other'};showRow(base,[]);},noThreshold:()=>{access.responseDelayHours=null;renderList();}};
           $('workspace').hidden=false;showRow(base,[]);
         `);
+        assert.equal(await page.locator('#inquiry-next-button').textContent(),'처리안 작성으로 이동');
+        await page.locator('#inquiry-next-button').click();
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'policy-fit');
+        assert.equal(await page.locator('#inquiry-history').evaluate(el=>el.open),false);
         await page.locator('#work-filter').selectOption('reassignment');assert.equal(await page.locator('#request-list button').count(),1);
         await page.locator('#work-filter').selectOption('unassigned');assert.equal(await page.locator('#request-list button').count(),1);
         await page.locator('#work-filter').selectOption('delayed');assert.equal(await page.locator('#request-list button').count(),2);
@@ -37,10 +41,12 @@ test('operator queue, stored context, draft application and separate completion 
         await page.locator('#plan').fill('직원이 작성한 내용');page.once('dialog',dialog=>dialog.dismiss());await page.locator('#apply-guidance').click();assert.equal(await page.locator('#plan').inputValue(),'직원이 작성한 내용');
         await page.evaluate(()=>window.synthetic.show({status:'approved',reviewHash:'h',review:{plan:'승인 처리안',memberReply:'승인 답변',policyFit:'within_policy',resolutionKind:'guidance'}}));
         assert(await page.locator('#complete').isDisabled());
+        assert.equal(await page.locator('#inquiry-next-button').getAttribute('data-target'),'execution-note');
         await page.evaluate(()=>window.synthetic.show({status:'approved',reviewHash:'h',execution:{reviewHash:'h',note:'확인'},notification:{reviewHash:'old'},review:{plan:'승인 처리안',memberReply:'승인 답변',policyFit:'within_policy',resolutionKind:'guidance'}}));
         assert(await page.locator('#complete').isDisabled());
         await page.evaluate(()=>window.synthetic.show({status:'approved',reviewHash:'h',execution:{reviewHash:'h',note:'확인'},notification:{reviewHash:'h',outcome:'not_required',channel:'none'},review:{plan:'승인 처리안',memberReply:'승인 답변',policyFit:'within_policy',resolutionKind:'guidance'}}));
         assert(await page.locator('#complete').isEnabled());
+        assert.equal(await page.locator('#inquiry-next-button').getAttribute('data-target'),'completion-note');
         await page.evaluate(()=>window.synthetic.readonly());assert(await page.locator('#submit-review').isDisabled());
         await page.locator('#stored-context-panel summary').click();
         await page.locator('#load-context').click();await page.getByText('저장자료 1건 일치 · 본인 확인 전',{exact:true}).waitFor();

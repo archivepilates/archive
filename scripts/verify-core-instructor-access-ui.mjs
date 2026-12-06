@@ -620,9 +620,11 @@ async function layout(page, name, instructor = true) {
 async function instructorNav(page, base) {
   const nav = page.getByRole("navigation", { name: "강사 메뉴" });
   await nav.waitFor({ state: "visible" });
-  assert.equal(await nav.getByRole("link").count(), 5);
+  assert.equal(await nav.getByRole("link").count(), 4);
+  const columns = await nav.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(/\s+/).length);
+  assert.equal(columns, page.viewportSize().width <= 380 ? 2 : 4, "Instructor menu has no stranded item");
   assert.equal(await nav.getByRole("link", { name: "홈", exact: true }).count(), 0);
-  for (const [name, suffix] of [["프라이빗", "private/"], ["회원 문의", "inquiries/"], ["시퀀스 노트", "sequence/"], ["센터관리", "center-management/"], ["에어컨", "climate/"]]) {
+  for (const [name, suffix] of [["프라이빗", "private/"], ["회원 문의", "inquiries/"], ["시퀀스 노트", "sequence/"], ["센터관리", "center-management/"]]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).evaluate(node => node.href), `${origin}${base}${suffix}`);
   }
   assert.equal(await page.getByRole("link", { name: "ARCHIVE CORE", exact: true }).evaluate(node => node.href), `${origin}${base}private/`);
@@ -855,7 +857,10 @@ async function managerSequenceCase(page, base, name) {
   const sequenceLayout = { chrome: await sequenceChromeLayout(page, frame, name, true), initial: await managerSequenceGeometry(page, frame) };
   const menu = page.getByRole("button", { name: "메뉴", exact: true });
   const nav = page.getByTestId("qa-operator-nav");
-  assert.ok(await nav.getByRole("link", { includeHidden: true }).count() > 3);
+  assert.equal(await nav.locator(":scope > a, :scope > details").count(), 5);
+  assert.deepEqual(await nav.locator(":scope > details > summary").allTextContents().then(xs => xs.map(x => x.trim())), ["회원", "수업·레슨", "센터관리", "운영관리"]);
+  assert.equal(await nav.getByRole("link", { name: "회원 찾기", exact: true, includeHidden: true }).count(), 1);
+  assert.equal(await nav.getByRole("link", { name: "재등록", exact: true, includeHidden: true }).count(), 1);
   if (page.viewportSize().width <= 1040) {
     await menu.waitFor({ state: "visible" });
     const menuBox = await menu.boundingBox();
@@ -942,7 +947,26 @@ async function navigationLink(page, manager, label) {
     if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
   }
   const nav = manager ? page.getByTestId("qa-operator-nav") : page.getByRole("navigation", { name: "강사 메뉴", exact: true });
-  return nav.getByRole("link", { name: label, exact: true });
+  if (!manager && label === "에어컨") {
+    const selector = '[data-core-navigation-frame]:not([hidden])';
+    if (await page.locator(selector).count()) {
+      const frame = page.frameLocator(selector);
+      if (await frame.getByRole("navigation", { name: "센터관리 업무" }).count()) {
+        return frame.getByRole("navigation", { name: "센터관리 업무" }).getByRole("link", { name: label, exact: true });
+      }
+    }
+    if (await page.getByRole("navigation", { name: "센터관리 업무" }).isVisible()) {
+      return page.getByRole("navigation", { name: "센터관리 업무" }).getByRole("link", { name: label, exact: true });
+    }
+    await nav.getByRole("link", { name: "센터관리", exact: true }).click();
+    return page.frameLocator(selector).getByRole("navigation", { name: "센터관리 업무" }).getByRole("link", { name: label, exact: true });
+  }
+  const link = nav.getByRole("link", { name: label, exact: true, includeHidden: true });
+  if (manager) {
+    const closedGroup = link.locator("xpath=ancestor::details[not(@open)]");
+    if (await closedGroup.count()) await closedGroup.locator("summary").click();
+  }
+  return link;
 }
 
 async function armNavigationAccess(page, errorCode = null) {
@@ -1125,6 +1149,26 @@ async function navigationCase(page, base, manager, name) {
   assert.equal((await telemetry(page)).callables.filter(call => call.name === "getCoreAccessSession").length - before, 6,
     "Each click/back/forward destination independently revalidates access");
   await layout(page, `${name}-continuity`, !manager);
+  if (manager) {
+    await (await navigationLink(page, true, "홈")).click();
+    const homeFrame = await destinationFrame(page, initial, documentId, true);
+    await armNavigationAccess(page);
+    await (await navigationLink(page, true, "프라이빗")).click();
+    await pendingNavigation(page, { before: initial, after: privatePath }, documentId);
+    const renewal = await navigationLink(page, true, "재등록");
+    await renewal.press("Enter");
+    await page.waitForURL(`${origin}${initial}#renewalPipeline`);
+    await homeFrame.waitForFunction(() => document.activeElement === document.querySelector("#renewalPipeline > summary"));
+    await page.evaluate(() => window.__coreNavigationGate.release());
+    const frames = page.getByTestId("qa-navigation-frame");
+    assert.equal(await frames.count(), 1, "Renewal cancels the pending destination");
+    assert.equal(await frames.getAttribute("src"), `${origin}${initial}`);
+    assert.equal(await homeFrame.locator("#renewalPipeline").getAttribute("open"), "");
+    assert.equal(await renewal.getAttribute("aria-current"), "page");
+    if (page.viewportSize().width <= 1040) {
+      assert.equal(await page.getByRole("button", { name: "메뉴", exact: true }).getAttribute("aria-expanded"), "false");
+    }
+  }
   return { ...await telemetry(page), navigation: evidence };
 }
 
@@ -1666,7 +1710,8 @@ async function runCase(page, base, kind, name) {
     assert.deepEqual(initial.writes, []);
     const dashboard = page.getByRole("main");
     assert.equal(await dashboard.count(), 1);
-    assert.equal(await dashboard.getByRole("link").count(), 0);
+    assert.equal(await dashboard.locator("a:not([data-core-center-nav] a)").count(), 0);
+    assert.equal(await dashboard.getByRole("navigation", { name: "센터관리 업무" }).getByRole("link").count(), 2);
     const heights = await dashboard.getByRole("article").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
     assert.equal(heights.length, 8);
     assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, "Eight collapsed on/off cards retain equal heights");
@@ -1701,7 +1746,7 @@ async function runCase(page, base, kind, name) {
     const state = await telemetry(page);
     assert.deepEqual(state.writes, []);
     assert.ok(state.reads.every(read => read.allowed && ["facilityClimateSignals", "sequenceNotes"].includes(read.path)));
-    assert.ok(state.callables.every(call => ["getCoreAccessSession", "getCoreInstructorWorkspace", "getCoreAirConditioners"].includes(call.name)));
+    assert.ok(state.callables.every(call => ["getCoreAccessSession", "getCoreInstructorWorkspace", "getCoreAirConditioners", "coreCleaningChecklist"].includes(call.name)));
     assert.equal(await page.evaluate(() => document.documentElement.dataset.coreAccess), "instructor");
     return state;
   }

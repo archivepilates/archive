@@ -26,7 +26,10 @@
         <section class="detail-panel" aria-labelledby="detail-title">
           <h2 id="detail-title" tabindex="-1">문의를 선택해 주세요</h2>
           <div id="request-detail" hidden>
-            <p id="detail-status" class="badge"></p><p class="notice">회원이 기입한 정보이며 본인 확인 전입니다. 승인만으로 예약·수강권 변경 또는 회원 발송이 실행되지 않습니다.</p>
+            <div class="inquiry-next" aria-label="진행 단계와 다음 작업">
+              <p id="detail-status" class="badge"></p><p id="inquiry-next-description"></p>
+              <button id="inquiry-next-button" type="button" hidden></button>
+            </div><p class="notice">회원이 기입한 정보이며 본인 확인 전입니다. 승인만으로 예약·수강권 변경 또는 회원 발송이 실행되지 않습니다.</p>
             <dl id="member-request"></dl>
             <section class="detail-section" aria-labelledby="context-title">
               <h3 id="context-title">회원 정보 확인</h3>
@@ -92,7 +95,7 @@
               <label for="completion-evidence">확인한 원본 기록 번호 또는 증빙 위치</label><input id="completion-evidence" maxlength="500">
               <button id="complete" type="button">확인한 처리 결과 기록</button>
             </section>
-            <section class="detail-section"><h3>처리 이력</h3><ol id="event-list"></ol></section>
+            <details class="detail-section" id="inquiry-history"><summary>처리 이력</summary><ol id="event-list"></ol></details>
             <p id="action-message" role="status"></p>
           </div>
         </section>

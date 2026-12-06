@@ -163,9 +163,48 @@ async function loadContext() {
   catch (error) { if (ticket === generation && request === contextRequest) $("member-context").replaceChildren(node("p", error.message || "저장자료를 조회하지 못했습니다.")); }
   finally { if (request === contextRequest) { contextLoading = false; applyEditScope(); } }
 }
+function nextInquiryStep(row) {
+  if (row.status === "completed") return ["처리 결과를 기록했습니다. 아래에서 처리 이력을 볼 수 있어요.", "처리 이력 보기", "inquiry-history"];
+  if (!row.assignedStaffId || row.assignmentIssue) {
+    if (access.manager) return ["담당자를 확인한 뒤 문의를 검토하세요.", "담당자 확인", "assignee"];
+    if (!row.assignedStaffId) return ["아직 담당자가 없어요.", "담당 접수로 이동", "claim"];
+    return ["관리자가 담당자를 다시 확인할 때까지 기다려 주세요."];
+  }
+  if (row.status === "awaiting_approval") {
+    return access.manager
+      ? ["직원이 작성한 처리안과 답변안을 확인하세요.", "승인 검토로 이동", "decision-panel"]
+      : ["관리자가 처리안을 검토 중이에요. 예약·수강권은 아직 변경되지 않았어요."];
+  }
+  if (row.status === "approved") {
+    if (!approvedScope()) return ["처리안 승인 상태예요. 실제 처리와 회원 연락은 담당자가 확인해요."];
+    if (!matchingRecord(row.execution)) return ["처리안은 승인됐지만 실제 작업을 확인한 기록이 아직 없어요.", "작업 기록으로 이동", "execution-note"];
+    if (!matchingRecord(row.notification)) return ["작업 기록을 확인했어요. 회원 연락 결과를 기록해 주세요.", "연락 기록으로 이동", "notification-outcome"];
+    return ["현재 승인에 해당하는 작업·연락 기록이 있어요. 확인한 결과를 남겨 주세요.", "완료 기록으로 이동", "completion-note"];
+  }
+  return canEdit()
+    ? ["문의와 규정을 확인하고 관리자에게 처리안을 올려 주세요.", "처리안 작성으로 이동", "policy-fit"]
+    : ["담당자 또는 관리자가 이 문의를 검토할 수 있어요."];
+}
+const nextInquiryButton = $("inquiry-next-button");
+nextInquiryButton.addEventListener("click", () => {
+  const target = $(nextInquiryButton.dataset.target);
+  if (!target) return;
+  if (target instanceof HTMLDetailsElement) target.open = true;
+  const control = target.querySelector("summary,textarea,select,button,input") || target;
+  target.scrollIntoView({ block: "start" });
+  control.focus({ preventScroll: true });
+});
+function renderNextInquiryStep() {
+  const [text, label, target] = nextInquiryStep(current);
+  $("inquiry-next-description").textContent = text;
+  nextInquiryButton.hidden = !target;
+  nextInquiryButton.disabled = pending;
+  nextInquiryButton.dataset.target = target || "";
+  nextInquiryButton.textContent = label || "";
+}
 function showRow(row, events) {
   current = row; contextRequest++; contextLoading = false; $("member-context").replaceChildren();
-  $("stored-context-panel").open = false; renderMemberLink(row.memberLink);
+  $("stored-context-panel").open = $("inquiry-history").open = false; renderMemberLink(row.memberLink);
   const index = rows.findIndex(item => item.id === row.id);
   if (index >= 0) rows[index] = { ...rows[index], ...row };
   $("request-detail").hidden = false; $("detail-title").textContent = schema.categories[row.category]?.title || "회원 문의";
@@ -216,6 +255,7 @@ function renderWorkRecords(row) {
 }
 function applyEditScope() {
   if (!current || !access) return;
+  renderNextInquiryStep();
   const editable = canEdit(), approved = approvedScope();
   $("claim").hidden = Boolean(current.assignedStaffId) || current.status === "completed";
   $("edit-scope").textContent = editable ? "담당 문의를 검토하고 관리자에게 처리안 승인을 요청할 수 있습니다." : current.status === "completed" ? "완료 기록은 열람만 가능합니다." : current.assignedStaffId ? "전체 스태프가 열람할 수 있으며, 검토·처리는 담당자와 관리자가 진행합니다." : "미배정 문의입니다. 내 담당으로 접수한 뒤 검토해 주세요.";

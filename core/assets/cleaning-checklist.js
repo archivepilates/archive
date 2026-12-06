@@ -178,11 +178,9 @@ export function mountCleaningChecklist(host, runtime, access) {
     const done = items.filter(({ history }) => history[0]?.status === "done").length;
     const needs = items.filter(({ history }) => history[0]?.status === "needs-attention").length;
     summary.textContent = `오늘 완료 ${done}/${items.length} · 기록 없음 ${items.length - done - needs} · 확인 필요 ${needs} · 한국시간`;
-    if (manager) {
-      const rank = record => record?.status === "needs-attention" ? 0 : !record ? 1 : 2;
-      items.sort((a, b) => rank(a.history[0]) - rank(b.history[0]));
-      paintCatalog(active);
-    }
+    const rank = record => record?.status === "needs-attention" ? 0 : record?.status === "done" ? 2 : 1;
+    items.sort((a, b) => rank(a.history[0]) - rank(b.history[0]));
+    if (manager) paintCatalog(active);
     list.replaceChildren(...items.map(({ item: { id, label, help }, history, prior }) => {
       const card = make("article", null, "cleaning-card");
       const row = make("div", null, "cleaning-row");

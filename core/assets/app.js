@@ -1,6 +1,6 @@
 import { uiIcon } from "./ui-icons.js";
 import { prepareCoreAccess, renderInstructorCore } from "./core-instructor-access.js";
-import { finishCoreNavigation, sharedNavigationRuntime, initCoreNavigationDocument } from "./core-navigation.js";
+import { finishCoreNavigation, sharedNavigationRuntime, initCoreNavigationDocument, sameCorePath, updateCoreNavigationSelection } from "./core-navigation.js";
 import { createRealmSafeWhere } from "./firestore-query.js";
 import { operationalReadPlan } from "./core-read-plan.js";
 
@@ -879,11 +879,10 @@ function navIcon(section) {
   return uiIcon(NAV_ICONS[section] || NAV_ICONS.home, "nav-icon");
 }
 
-const SECONDARY_NAV_SECTIONS = new Set(["automation", "business", "imports", "rules", "settings"]);
 const NAV_LABELS = {
   home: "홈",
   sequence: "시퀀스 노트",
-  members: "회원",
+  members: "회원 찾기",
   lessons: "수업",
   "studiomate-member-registration": "회원등록",
   "instructor-lessons": "강사레슨",
@@ -900,16 +899,66 @@ const NAV_LABELS = {
   rules: "운영규칙",
   settings: "설정",
   climate: "에어컨",
-  cleaning: "센터관리",
+  cleaning: "청소 체크리스트",
 };
 
-function setAdminNavOpen(open) {
-  document.body.classList.toggle("admin-nav-open", open);
-  const button = document.querySelector(".nav-more-button");
-  if (!button) return;
-  button.setAttribute("aria-expanded", String(open));
-  const label = button.querySelector(".nav-label span");
-  if (label) label.textContent = open ? "관리 메뉴 닫기" : "관리 메뉴";
+const CORE_NAV_GROUPS = [
+  ["members", "회원", "members", [
+    ["members", "members/"], ["studiomate-member-registration", "member-registration/"],
+    ["inquiries", "inquiries/"], ["refunds", "refunds/"], ["renewal", "#renewalPipeline", "재등록"],
+  ]],
+  ["lessons", "수업·레슨", "instructor-lessons", [
+    ["private", "private/"], ["sequence", "sequence/"], ["instructor-lessons", "instructor-lessons/"],
+  ]],
+  ["center", "센터관리", "cleaning", [
+    ["cleaning", "center-management/"], ["climate", "climate/"],
+  ]],
+  ["operations", "운영관리", "settings", [
+    ["automation", "automation/", "시스템 상태"], ["imports", "imports/", "가져온 원본"],
+    ["messages", "messages/"], ["business", "business/"], ["staff", "staff/", "강사 관리"],
+    ["rules", "rules/"], ["settings", "settings/"], ["recommended-meals", "recommended-meals/"],
+  ]],
+];
+
+function buildCoreNavigation(nav) {
+  const home = nav.querySelector('[data-section="home"]');
+  const base = new URL(home?.getAttribute("href") || "./", location.href);
+  const linkFor = (section, path, label = NAV_LABELS[section]) => {
+    const link = document.createElement("a");
+    link.href = new URL(path, base).href;
+    link.dataset.section = section;
+    link.dataset.enhanced = "true";
+    link.innerHTML = `${navIcon(section)}<span class="nav-label"><span>${escapeHtml(label)}</span></span>`;
+    return link;
+  };
+  nav.classList.add("core-grouped-nav");
+  nav.setAttribute("aria-label", "운영 메뉴");
+  nav.replaceChildren(linkFor("home", "./"), ...CORE_NAV_GROUPS.map(([key, label, icon, children]) => {
+    const detail = document.createElement("details");
+    detail.className = "core-nav-group";
+    detail.dataset.coreNavGroup = key;
+    const summary = document.createElement("summary");
+    summary.innerHTML = `${navIcon(icon)}<span>${escapeHtml(label)}</span>${uiIcon("chevron-down", "core-nav-chevron")}`;
+    const links = document.createElement("div");
+    links.className = "core-nav-children";
+    links.append(...children.map(args => linkFor(...args)));
+    detail.append(summary, links);
+    return detail;
+  }));
+  const center = CORE_NAV_GROUPS[2][3];
+  const active = center.find(([, path]) => sameCorePath(new URL(path, base).pathname, location.pathname));
+  if (active) {
+    const subnav = document.createElement("nav");
+    subnav.className = "core-center-nav";
+    subnav.dataset.coreCenterNav = "";
+    subnav.setAttribute("aria-label", "센터관리 업무");
+    for (const args of center) {
+      const link = linkFor(...args);
+      if (args[0] === active[0]) link.setAttribute("aria-current", "page");
+      subnav.append(link);
+    }
+    document.querySelector(".shell > .main")?.prepend(subnav);
+  }
 }
 
 function enhanceNav() {
@@ -962,131 +1011,11 @@ function enhanceNav() {
     if (!icon || link.querySelector(".ui-icon")) return;
     link.insertAdjacentHTML("afterbegin", uiIcon(icon));
   });
-  const hiddenSections = new Set(["members", "lessons", "content", "video-analytics"]);
-  nav.querySelectorAll("a[data-section]").forEach((link) => {
-    if (hiddenSections.has(link.dataset.section)) link.remove();
-  });
-  const homeLink = nav.querySelector('[data-section="home"]');
-  const homeHref = homeLink?.getAttribute("href") || "./";
-  const coreRootHref = homeHref.replace(/\/?$/, "/");
-  nav.querySelectorAll('[data-section="onsite-welcome"], a[href*="/onsiteWelcome/"]').forEach((link) => link.remove());
-  let registrationLink = nav.querySelector('[data-section="studiomate-member-registration"]');
-  if (!registrationLink) {
-    registrationLink = document.createElement("a");
-    registrationLink.dataset.section = "studiomate-member-registration";
-    registrationLink.textContent = NAV_LABELS["studiomate-member-registration"];
-    if (homeLink) homeLink.insertAdjacentElement("afterend", registrationLink);
-    else nav.prepend(registrationLink);
-  }
-  registrationLink.href = `${coreRootHref}member-registration/`;
-  registrationLink.removeAttribute("target");
-  registrationLink.removeAttribute("rel");
-  if (!nav.querySelector('[data-section="inquiries"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}inquiries/`;
-    link.dataset.section = "inquiries";
-    link.textContent = NAV_LABELS.inquiries;
-    nav.insertBefore(link, nav.querySelector('[data-section="messages"]'));
-  }
-  if (!nav.querySelector('[data-section="sequence"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}sequence/`;
-    link.dataset.section = "sequence";
-    link.textContent = NAV_LABELS.sequence;
-    const before = nav.querySelector('[data-section="staff"]');
-    nav.insertBefore(link, before || null);
-  }
-  if (!nav.querySelector('[data-section="instructor-lessons"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}instructor-lessons/`;
-    link.dataset.section = "instructor-lessons";
-    link.innerHTML = "Instructor <small>강사레슨</small>";
-    registrationLink.insertAdjacentElement("afterend", link);
-  }
-  if (!nav.querySelector('[data-section="recommended-meals"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}recommended-meals/`;
-    link.dataset.section = "recommended-meals";
-    link.innerHTML = "Meals <small>추천식단</small>";
-    const before = nav.querySelector('[data-section="messages"]');
-    nav.insertBefore(link, before || null);
-  }
-  if (!nav.querySelector('[data-section="refunds"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}refunds/`;
-    link.dataset.section = "refunds";
-    link.innerHTML = "Refund <small>환불</small>";
-    const before = nav.querySelector('[data-section="messages"]');
-    nav.insertBefore(link, before || null);
-  }
-  if (!nav.querySelector('[data-section="climate"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}climate/`;
-    link.dataset.section = "climate";
-    link.textContent = NAV_LABELS.climate;
-    nav.insertBefore(link, nav.querySelector('[data-section="automation"]'));
-  }
-  if (!nav.querySelector('[data-section="cleaning"]')) {
-    const link = document.createElement("a");
-    link.href = `${coreRootHref}center-management/`;
-    link.dataset.section = "cleaning";
-    link.textContent = "센터관리";
-    nav.insertBefore(link, nav.querySelector('[data-section="automation"]'));
-  }
-  const links = [...nav.querySelectorAll("a")];
-  links.forEach((link) => {
-    if (link.dataset.enhanced === "true") return;
-    const section = link.dataset.section || "home";
-    const small = link.querySelector("small")?.textContent?.trim() || "";
-    const label = [...link.childNodes]
-      .filter((node) => node.nodeType === Node.TEXT_NODE)
-      .map((node) => node.textContent)
-      .join("")
-      .trim();
-    const title = NAV_LABELS[section] || small || label || section;
-    link.setAttribute("aria-label", title);
-    link.setAttribute("title", title);
-    link.innerHTML = `
-      ${navIcon(section)}
-      <span class="nav-label">
-        <span>${escapeHtml(title)}</span>
-      </span>
-    `;
-    if (SECONDARY_NAV_SECTIONS.has(section)) link.classList.add("nav-secondary");
-    link.dataset.enhanced = "true";
-  });
-
-  if (!nav.querySelector(".nav-more-button")) {
-    const firstSecondary = nav.querySelector(".nav-secondary");
-    const button = document.createElement("button");
-    button.className = "nav-more-button";
-    button.type = "button";
-    button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-label", "관리 메뉴");
-    button.innerHTML = `
-      ${navIcon("settings")}
-      <span class="nav-label"><span>관리 메뉴</span></span>
-    `;
-    button.addEventListener("click", () => setAdminNavOpen(!document.body.classList.contains("admin-nav-open")));
-    nav.insertBefore(button, firstSecondary);
-  }
+  buildCoreNavigation(nav);
 }
 
 function activateNav() {
-  const path = window.location.pathname.replace(/\/+$/, "");
-  let secondaryPage = false;
-  document.querySelectorAll(".nav a").forEach((link) => {
-    const href = new URL(link.getAttribute("href"), window.location.href);
-    const hrefPath = href.pathname.replace(/\/+$/, "");
-    const isRoot = link.dataset.section === "home" && (path.endsWith("/core") || path === "");
-    const isActive = isRoot || (link.dataset.section && hrefPath && path.endsWith(hrefPath));
-    if (isActive) {
-      link.setAttribute("aria-current", "page");
-      secondaryPage ||= SECONDARY_NAV_SECTIONS.has(link.dataset.section);
-    }
-    else link.removeAttribute("aria-current");
-  });
-  setAdminNavOpen(secondaryPage);
+  updateCoreNavigationSelection(document, new URL(location.href));
 }
 
 async function initFirebase() {
