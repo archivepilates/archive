@@ -23,7 +23,7 @@ function fixture(patch = {}) {
   const item = { registrationId: "synthetic-team", memberName: "Synthetic Instructor", phoneLast4: "0000",
     courseKind: "team", intakeOnly: true, teamFulfillmentStarted: true,
     ticketName: "Team 강사레슨", paymentAmount: 80000, paymentMethod: "wiretransfer",
-    lessonDate: "2026-11-20", lessonTime: "14:00", lessonTopic: "ARCHIVE METHOD #1 직장인 증후군",
+    lessonDate: "2027-01-09", lessonTime: "14:00", lessonTopic: "ARCHIVE METHOD #1 직장인 증후군",
     status: "action_required", nextAction: "가입서 작성 확인", lastError: "",
     steps: { member: { status: "verified" }, ticket: { status: "verified" },
       eformsign: { status: "sent" }, memo: { status: "waiting_external" }, confirmation: { status: "failed" } },
@@ -39,7 +39,7 @@ function fixture(patch = {}) {
 function bootstrap(data) {
   return `
     const state = { instructorLessonRegistrationDashboard: ${JSON.stringify(data)} };
-    let instructorLessonRegistrationFilter = "all", selectedInstructorLessonDate = "2026-11-20";
+    let instructorLessonRegistrationFilter = "all", selectedInstructorLessonDate = "2027-01-09";
     let instructorLessonCancellationBusy = false;
     const instructorLessonCancellationReceipts = new Map();
     const readUnavailable = () => false, coreHref = path => "/core/" + path;
@@ -182,7 +182,7 @@ test("CORE registration screen keeps the address review and reverts display on p
     historicalHoldDisplay: { count: 3, validUntil: new Date(now.getTime() + 60_000).toISOString() },
     items: ["합성 완료 A", "합성 완료 B", "합성 완료 C", "합성 주소 검토"].map((memberName, index) => ({
       registrationId: String(index), memberName, phoneLast4: "0000", status: "action_required", mode: "new_member",
-      lessonDate: "2026-11-29", displayStatus: index < 3 ? "historical_hold_completed" : undefined,
+      lessonDate: "2027-01-09", displayStatus: index < 3 ? "historical_hold_completed" : undefined,
       steps: { member: { status: "verified" }, ticket: { status: "verified" }, eformsign: { status: "verified" },
         memo: { status: index < 3 ? "verified" : "review_required" }, confirmation: { status: "verified" } },
       lastError: index < 3 ? "과거 주문 공동 보류" : "우편번호 확인 필요",

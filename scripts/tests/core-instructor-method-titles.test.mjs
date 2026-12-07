@@ -173,26 +173,35 @@ test("each selected roster retains date, member links, cancellation IDs and butt
   assert.equal(a.element("instructorLessonScheduleDetail").innerHTML, "");
 });
 
-test("recent registrations retain counters, registration IDs and filter behavior with method titles", () => {
-  const a = app();
-  a.api.renderInstructorLessonRegistrationDashboard();
-  const html = a.element("instructorLessonRegistrationList").innerHTML;
-  const cards = [...html.matchAll(/<article class="instructor-registration-item">([\s\S]*?)<\/article>/g)].map(m => m[1]);
-  assert.equal(cards.length, 4);
-  cards.forEach((card, index) => {
-    const item = a.data.items[index];
-    assert.ok(card.includes(item.lessonDate));
-    assert.ok(card.includes(item.memberName));
-    assert.ok(card.includes(`data-confirm-instructor-lesson="${item.registrationId}"`));
-    if (titles.has(item.lessonDate)) assert.ok(card.includes(`<span class="instructor-registration-method">${titles.get(item.lessonDate)}</span>`));
-    else assert.doesNotMatch(card, /instructor-registration-method|ARCHIVE METHOD/);
-  });
+test("recent registration hides 2026 lesson dates in every filter, preserving the roster and rollup", () => {
+  const data = fixture();
+  data.items[0].updatedAt = "2027-01-02T03:00:00Z";
+  data.items[1].status = "waitlisted";
+  data.items[2].status = "action_required";
+  data.items[3].status = "completed";
+  for (const [index, status] of ["confirmation_pending", "waitlisted", "action_required", "completed"].entries()) {
+    data.items.push({ ...data.items[index], lessonDate: "2027-01-09", memberName: `신규 테스트 ${index}`,
+      registrationId: `synthetic-new-${index}`, status });
+  }
+  data.items.push({ ...data.items[4], lessonDate: "", memberName: "수강일 미상" });
+  const a = app(data, { selectedDate: "2026-11-21" });
+  const before = JSON.stringify(a.data);
+  for (const [filter, expected] of [["active", [0]], ["waitlisted", [1]], ["review", [2]], ["completed", [3]], ["all", [0, 1, 2, 3]]]) {
+    a.api.filter(filter);
+    a.api.renderInstructorLessonRegistrationDashboard();
+    const html = a.element("instructorLessonRegistrationList").innerHTML;
+    assert.doesNotMatch(html, /합성 테스트 강사|2026-11-(?:21|28|29)|2026-12-06/);
+    for (let i = 0; i < 4; i += 1) assert.equal(html.includes(`신규 테스트 ${i}`), expected.includes(i), filter);
+    if (["active", "all"].includes(filter)) {
+      assert.match(html, /수강일 미상/);
+      assert.match(html, /data-confirm-instructor-lesson="synthetic-new-0"/);
+    }
+  }
+  assert.match(a.element("instructorLessonScheduleDetail").innerHTML, /합성 테스트 강사 1/);
   for (const [id, expected] of [["Active", "4건"], ["Signature", "1건"], ["Review", "2건"], ["Completed", "5건"]]) {
     assert.equal(a.element(`instructorLesson${id}Count`).textContent, expected);
   }
-  a.api.filter("completed");
-  a.api.renderInstructorLessonRegistrationDashboard();
-  assert.doesNotMatch(a.element("instructorLessonRegistrationList").innerHTML, /instructor-registration-method/);
+  assert.equal(JSON.stringify(a.data), before);
 });
 
 test("missing source and hostile synthetic text cannot fabricate method readiness or executable markup", () => {
@@ -232,7 +241,9 @@ test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 withou
   const css = await fs.readFile(new URL("core/assets/styles.css", root), "utf8")
     + "\n" + await fs.readFile(new URL("core/assets/design-tokens.css", root), "utf8")
     + "\n" + await fs.readFile(new URL("core/assets/interface.css", root), "utf8");
-  const a = app();
+  const data = fixture();
+  data.items.push({ ...data.items[0], lessonDate: "2027-01-09", memberName: "신규 등록 테스트" });
+  const a = app(data);
   a.api.renderInstructorLessonRegistrationDashboard();
   await fs.mkdir(output, { recursive: true });
   const attempts = [];
@@ -254,7 +265,9 @@ test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 withou
           assert.equal(await page.locator("script").count(), 0, "no Firebase, auth or production app bootstrap");
           assert.equal(await page.locator(".instructor-seat-method").count(), 3);
           assert.equal(await page.locator(".instructor-seat-item-head + p.instructor-seat-method").count(), 3);
-          assert.equal(await page.locator(".instructor-registration-method").count(), 3);
+          assert.equal(await page.locator(".instructor-registration-method").count(), 0);
+          assert.equal(await page.locator("#instructorLessonRegistrationList article").count(), 1);
+          assert.match(await page.locator("#instructorLessonRegistrationList").innerText(), /신규 등록 테스트/);
           assert.equal(await page.locator(".instructor-roster-method").textContent(), titles.get("2026-11-28"));
           assert.equal(await page.locator("[data-instructor-cancel-key]").count(), 1);
           assert.equal(await page.locator("[data-instructor-schedule-date]").count(), 4);
@@ -308,7 +321,7 @@ test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 withou
           assert.ok(report.textLines > 50, "nonblank actual rendered content");
           assert.ok(report.scrollWidth <= width, JSON.stringify(report));
           assert.deepEqual(report.issues, [], "no overflowing, hidden, clipped or overlapping text");
-          assert.equal(report.buttons.length, 9);
+          assert.equal(report.buttons.length, 6);
           for (const button of report.buttons) assert.ok(button.height >= 44 && button.width >= 44, JSON.stringify(button));
           t.diagnostic(`${width}px: ${report.textLines} text lines, ${report.buttons.length} buttons >=44px; ${width}.png`);
         });

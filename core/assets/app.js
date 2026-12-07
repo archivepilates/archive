@@ -8605,7 +8605,9 @@ function renderInstructorLessonRegistrationDashboard(data = state.instructorLess
     button.setAttribute("aria-pressed", String(activeFilter));
   });
 
-  const visibleItems = items.filter((item) => instructorLessonRegistrationMatchesFilter(item, isHistorical(item)));
+  // Display only: preserve source records, operational counts and the dated roster.
+  const visibleItems = items.filter((item) => !/^2026-\d{2}-\d{2}$/.test(String(item?.lessonDate || "").trim())
+    && instructorLessonRegistrationMatchesFilter(item, isHistorical(item)));
   if (!visibleItems.length) {
     container.innerHTML = '<div class="empty-state">이 상태의 강사레슨 등록 내역이 없습니다.</div>';
     return;

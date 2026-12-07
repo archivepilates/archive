@@ -26,7 +26,7 @@ const names = [
 for (const name of names) assert.ok(functions.has(name), `${name} extracted from app.js`);
 const constants = source.slice(source.indexOf("const INSTRUCTOR_LESSON_STEP_KEYS"), source.indexOf("function instructorLessonStatusLabel"));
 const extracted = `${constants}\n${names.map(name => functions.get(name)).join("\n")}`;
-const date = "2026-11-28", emptyDate = "2026-11-29";
+const date = "2027-01-09", emptyDate = "2027-01-23";
 const hostile = '<img src=x onerror="globalThis.__injected=true"> & 합성';
 const waitlistedAt = "2026-10-30T03:00:00.000Z";
 
