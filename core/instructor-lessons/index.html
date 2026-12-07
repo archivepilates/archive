@@ -71,7 +71,7 @@
         <section class="grid kpis instructor-registration-kpis" aria-label="강사레슨 등록 현황">
           <article class="panel metric"><div class="metric-label">진행중 전체</div><div class="metric-value" id="instructorLessonActiveCount">0건</div></article>
           <article class="panel metric"><div class="metric-label">가입서 대기</div><div class="metric-value" id="instructorLessonSignatureCount">0건</div></article>
-          <article class="panel metric"><div class="metric-label">확인필요</div><div class="metric-value" id="instructorLessonReviewCount">0건</div></article>
+          <article class="panel metric"><div class="metric-label">확인필요</div><div class="metric-value" id="instructorLessonReviewCount" aria-live="polite">0건</div></article>
           <article class="panel metric"><div class="metric-label">완료</div><div class="metric-value" id="instructorLessonCompletedCount">0건</div></article>
         </section>
 
@@ -155,7 +155,7 @@
 
         <section class="panel instructor-registration-history">
           <div class="panel-header">
-            <div><h2>최근 등록</h2></div>
+            <div><h2>최근 등록</h2><small id="instructorLessonHistoricalHoldCount" hidden></small></div>
             <div class="segmented-control" id="instructorLessonRegistrationFilters" role="group" aria-label="등록 상태 필터">
               <button type="button" class="active" data-instructor-registration-filter="active">진행중</button>
               <button type="button" data-instructor-registration-filter="waitlisted">수강대기</button>
