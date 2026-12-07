@@ -33,6 +33,7 @@ import { isOutdoorGroupSurveyBooking } from "../privateSurvey/groupSurveyBooking
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
 import { automaticMemberExclusionReason, loadActiveStaffPhones } from "./recipientExclusion";
 import { alimtalkTemplateTargetRule } from "./templateTargetRules";
+import { isReservationOnlyProfile, selectReservationOpenRecipients, verifiedReservationOpenProfileAliases } from "./reservationOpenRecipients";
 import { assessLongAbsenceTarget } from "./longAbsencePolicy";
 import {
   assessRenewalTicket,
@@ -67,15 +68,15 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
     await syncRenewalCases(profiles, bookingIndex, input.endDate);
   }
   for (const sourceDate of dateRange(input.startDate, input.endDate)) {
+    if (mode === "reservation_open") {
+      const source = profilesSnap.docs.map(doc => ({ id: doc.id, profile: doc.data() }));
+      for (const candidate of reservationOpenRecipientsFromProfiles(source, activeStaffPhones, input.studioId, sourceDate)) {
+        await enqueueSendableCandidate(candidate, candidateIds, writes);
+      }
+      continue;
+    }
     for (const profile of profiles) {
       const automaticExclusion = automaticMemberExclusionReason(profile, activeStaffPhones);
-      if (mode === "reservation_open") {
-        const reservationOpenCandidate = automaticExclusion ? null : reservationOpenCandidateForDate(profile, sourceDate);
-        if (reservationOpenCandidate) {
-          await enqueueSendableCandidate(reservationOpenCandidate, candidateIds, writes);
-        }
-        continue;
-      }
       if (!automaticExclusion) {
         for (const candidate of directTicketCandidates(
           profile,
@@ -348,6 +349,17 @@ function directTicketCandidates(
   return currentLessonProfileTickets(profile, sourceDate)
     .map((ticket) => directTicketCandidate(profile, ticket, sourceDate, bookings))
     .filter((candidate): candidate is AlimtalkCandidateDoc => Boolean(candidate));
+}
+
+export function reservationOpenRecipientsFromProfiles(
+  documents: { id: string; profile: MemberProfileDoc }[], staff: ReadonlySet<string>, studioId: string, sourceDate: string,
+): AlimtalkCandidateDoc[] {
+  const eligible = documents.flatMap(({ profile }) => {
+    if (isReservationOnlyProfile(profile) || automaticMemberExclusionReason(profile, staff)) return [];
+    const candidate = reservationOpenCandidateForDate(profile, sourceDate);
+    return candidate ? [candidate] : [];
+  });
+  return selectReservationOpenRecipients(eligible, studioId, sourceDate, verifiedReservationOpenProfileAliases(documents, eligible));
 }
 
 function reservationOpenCandidateForDate(profile: MemberProfileDoc, sourceDate: string): AlimtalkCandidateDoc | null {

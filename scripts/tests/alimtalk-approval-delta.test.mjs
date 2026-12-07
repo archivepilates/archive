@@ -69,6 +69,12 @@ function candidate(id = "1", patch = {}) {
 }
 const ten = () =>
   Array.from({ length: 10 }, (_, i) => candidate(String(i + 1)));
+const reservation = (item) => ({
+  ...item, type: "reservation_open",
+  candidateId: `reservation_open_${item.memberId}_2026-10-05`,
+  payload: { memberName: item.memberName, reservationStartDate: "2026-10-05", reservationEndDate: "2026-10-11",
+    reservationWeek: "10/5~11", weekLabel: "10/5~11", activeTicketNames: "Synthetic group" },
+});
 
 // Optimistic transactions intentionally interleave. A conflicting read replays the
 // whole callback, and aborted writes never escape. No Firebase SDK is loaded.
@@ -107,12 +113,13 @@ function syntheticDb() {
     update: async (value) => write("update", { path }, value),
     set: async (value, options) => write("set", { path }, value, options),
   });
-  const collection = (name, filters = []) => ({
+  const collection = (name, filters = [], cap = Infinity) => ({
     doc: (id) => ref(`${name}/${id}`),
     where: (key, op, value) => {
       assert.equal(op, "==");
-      return collection(name, [...filters, [key, value]]);
+      return collection(name, [...filters, [key, value]], cap);
     },
+    limit: (n) => collection(name, filters, n),
     get: async () => ({
       docs: [...values]
         .filter(
@@ -120,7 +127,7 @@ function syntheticDb() {
             key.startsWith(`${name}/`) &&
             filters.every(([field, expected]) => value[field] === expected),
         )
-        .map(([key]) => snap(key)),
+        .slice(0, cap).map(([key]) => snap(key)),
     }),
   });
   const db = {
@@ -137,9 +144,22 @@ function syntheticDb() {
               0,
               "Firestore reads must precede writes",
             );
+            if (!ref.path) {
+              const { docs } = await ref.get();
+              for (const doc of docs) {
+                const path = candidatePath(doc.id);
+                reads.set(path, versions.get(path) || 0);
+              }
+              return { docs, size: docs.length };
+            }
             reads.set(ref.path, versions.get(ref.path) || 0);
             return snap(ref.path);
           },
+          getAll: async (...refs) => refs.map(ref => {
+            assert.equal(staged.length, 0);
+            reads.set(ref.path, versions.get(ref.path) || 0);
+            return snap(ref.path);
+          }),
           create: (ref, value) => staged.push(["create", ref, value]),
           update: (ref, value) => staged.push(["update", ref, value]),
           set: (ref, value, options) =>
@@ -195,7 +215,7 @@ function harness(options = {}) {
   };
   const stubs = {
     "node:crypto": { createHash, randomBytes },
-    "firebase-functions": { logger: { info() {} } },
+    "firebase-functions": { logger: { info() {}, warn() {} } },
     "../config/constants": { DEFAULT_STUDIO_ID: "5330", REGION: "synthetic" },
     "../config/firebase": { db: store.db },
     "../firestore/refs": {
@@ -203,6 +223,8 @@ function harness(options = {}) {
         alimtalkCandidate: (id) =>
           store.db.collection("alimtalkCandidates").doc(id),
         alimtalkCandidates: () => store.db.collection("alimtalkCandidates"),
+        alimtalkSend: (id) => store.db.collection("alimtalkSends").doc(id),
+        memberProfile: (id) => store.db.collection("memberProfiles").doc(id),
       },
     },
     "../utils/date": {
@@ -279,6 +301,7 @@ function harness(options = {}) {
               "./approvalPolicy",
               "./approvalStore",
               "./approvalGate",
+              "./reservationOpenRecipients",
               "./testRecipients",
             ].includes(id)
           )
@@ -388,6 +411,7 @@ function harness(options = {}) {
     mails,
     policy,
     gate,
+    recipients: load("reservationOpenRecipients"),
     binding,
     queue,
     claim: claimExports.claimCandidate,
@@ -395,9 +419,13 @@ function harness(options = {}) {
       return processCalls;
     },
     seedCandidates(items) {
-      items.forEach((item) =>
-        store.seed(candidatePath(item.candidateId), item),
-      );
+      items.forEach((item) => {
+        store.seed(candidatePath(item.candidateId), item);
+        if (item.type === "reservation_open" && !store.get(`memberProfiles/${item.memberId}`))
+          store.seed(`memberProfiles/${item.memberId}`, {
+            memberId: item.memberId, studioId: item.studioId, name: item.memberName, phone: item.memberPhone,
+          });
+      });
     },
     rebuild(items) {
       rebuilt = items;
@@ -785,20 +813,102 @@ test("daily queue keeps old approved targets flowing while its one new target wa
   assert.equal(h.store.get(candidatePath("candidate-11")).status, "candidate");
 });
 
-test("reservation-open approvals are isolated from daily and have the same delta rule", async () => {
+test("reservation-open does not add to a live approval cohort or touch daily approvals", async () => {
   const h = harness();
-  const items = ten().map((item) => ({ ...item, type: "reservation_open" }));
+  const items = ten().map(reservation);
   const result = await h.require(items, "reservation_open");
   h.approve(result.approvalId);
-  const extra = candidate("11", { type: "reservation_open" });
+  const extra = reservation(candidate("11"));
   h.rebuild([items[0], extra]);
-  const queued = await h.queue.queueReservationOpenAlimtalkCandidates({
-    today: DATE,
-  });
-  assert.equal(queued.queued, 1);
-  assert.equal(queued.blocked, 1);
+  await assert.rejects(h.queue.queueReservationOpenAlimtalkCandidates({ today: DATE }), /existing_cohort_review/);
+  assert.equal(h.mails.length, 1);
   assert.equal(h.store.get(approvalPath()), undefined);
   assert.equal(await h.issue(h.bind(extra)), "approval_snapshot_not_approved");
+});
+
+test("reservation opening replaces a cancelled duplicate snapshot once; old link never queues", async () => {
+  const h = harness();
+  const rows = [...ten().map(reservation), reservation(candidate("11", { memberId: "excel_member-11" }))];
+  const duplicate = { ...rows[0], candidateId: "reservation_open_excel_old_2026-10-05", memberPhone: "+82-10-0000-0001" };
+  const all = [duplicate, ...rows], root = h.policy.alimtalkApprovalId("5330", DATE, "reservation_open");
+  const token = "synthetic-old-bearer";
+  const original = all.map(row => ({ candidateId: row.candidateId, status: "included", snapshotKey: h.policy.alimtalkApprovalSnapshotKey(row) }));
+  h.seedCandidates(all);
+  h.store.seed(approvalPath(root), { approvalId: root, studioId: "5330", sourceDate: DATE, approvalScope: "reservation_open",
+    status: "pending", snapshotVersion: 1, tokenHash: createHash("sha256").update(token).digest("hex"), targets: original });
+  assert.equal((await h.handler("POST", root, token)).statusCode, 409);
+  h.store.seed(approvalPath(root), { ...h.store.get(approvalPath(root)), status: "cancelled", tokenHash: "",
+    cancellationReason: "reservation_open_duplicate_recipients" });
+  assert.equal((await h.handler("POST", root, token)).statusCode, 403);
+  const request = () => h.gate.requireApprovalForLargeAlimtalkBatch({
+    studioId: "5330", today: DATE, candidates: all, approvalScope: "reservation_open",
+    reservationOpenReplacement: { oldApprovalId: root, expectedCount: rows.length },
+  });
+  h.store.seed(`alimtalkSends/${duplicate.candidateId}`, { status: "failed" });
+  await assert.rejects(request(), /replacement_send_history/);
+  h.store.seed(`alimtalkSends/${duplicate.candidateId}`, undefined);
+  const result = await request();
+  assert.equal(result.approved, false);
+  assert.equal(result.pendingCandidateIds.length, rows.length);
+  assert.equal(result.emailed, true);
+  assert.equal(h.mails.length, 1);
+  assert.equal(h.processCalls, 0);
+  assert.deepEqual(h.store.get(approvalPath(root)).targets, original);
+  assert.equal(h.store.get(approvalPath(result.approvalId)).candidateIds.includes(duplicate.candidateId), false);
+  assert.equal(h.store.get(approvalPath(result.approvalId)).candidateIds.includes(rows.at(-1).candidateId), true);
+  await assert.rejects(request(), /replacement_scope_review/);
+  h.seedCandidates([{ ...rows[0], payload: { ...rows[0].payload, activeTicketNames: "Changed" } }]);
+  assert.equal((await h.handler("POST", result.approvalId)).statusCode, 409);
+  assert.equal(h.processCalls, 0);
+  h.seedCandidates([rows[0]]);
+  assert.equal((await h.handler("POST", result.approvalId)).statusCode, 200);
+  assert.equal(h.processCalls, 1);
+  assert.equal(h.store.get(candidatePath(duplicate.candidateId)).status, "candidate");
+  assert.equal(h.store.get(candidatePath(rows[0].candidateId)).status, "queued");
+  assert.equal((await h.handler("POST", result.approvalId)).statusCode, 409);
+});
+
+test("reservation opening refuses shared phone identities and conflicting message content", async () => {
+  const h = harness();
+  const rows = ten().map(reservation);
+  const shared = { ...rows[1], memberPhone: rows[0].memberPhone };
+  await assert.rejects(h.require([rows[0], shared], "reservation_open"), /member_phone_conflict/);
+  await assert.rejects(h.require([rows[0], { ...rows[0], memberPhone: rows[1].memberPhone }], "reservation_open"), /member_phone_conflict/);
+  const conflict = { ...rows[0], candidateId: "reservation_open_excel_old_2026-10-05",
+    payload: { ...rows[0].payload, activeTicketNames: "Ambiguous" } };
+  await assert.rejects(h.require([...rows, conflict], "reservation_open"), /content_conflict/);
+  assert.equal(h.store.writes.length, 0);
+  assert.equal(h.mails.length, 0);
+});
+
+test("reservation generation requires bidirectional merge proof to prefer the native profile", () => {
+  const h = harness(), keeper = reservation(candidate("1", { memberId: "11" }));
+  const alias = { ...keeper, memberId: "excel_1", candidateId: "reservation_open_excel_1_2026-10-05" };
+  const documents = [
+    { id: keeper.memberId, profile: { memberId: keeper.memberId, name: keeper.memberName, phone: keeper.memberPhone,
+      studioId: "5330", mergedMemberIds: [alias.memberId] } },
+    { id: alias.memberId, profile: { memberId: alias.memberId, name: alias.memberName, phone: alias.memberPhone,
+      studioId: "5330", status: "merged", externalActionEligible: false, canonicalMemberId: keeper.memberId,
+      mergedInto: keeper.memberId, memberMerge: { canonicalMemberId: keeper.memberId, strategy: "phone_canonical" } } },
+  ];
+  const aliases = h.recipients.verifiedReservationOpenProfileAliases(documents, [keeper, alias]);
+  assert.equal(h.recipients.selectReservationOpenRecipients([alias, keeper], "5330", DATE, aliases)[0].candidateId, keeper.candidateId);
+  assert.throws(() => h.recipients.verifiedReservationOpenProfileAliases(documents, [alias]), /member_merge_review/);
+  documents[0].profile.mergedMemberIds = [];
+  assert.throws(() => h.recipients.verifiedReservationOpenProfileAliases(documents, [keeper, alias]), /member_merge_review/);
+});
+
+test("reservation approval ignores explicitly reference-only rows without treating Excel members as reference-only", async () => {
+  const h = harness();
+  const reference = reservation(candidate("12", { memberId: "reservation_phone_reference" }));
+  const excel = reservation(candidate("13", { memberId: "excel_only_13" }));
+  h.seedCandidates([reference, excel]);
+  h.store.seed(`memberProfiles/${reference.memberId}`, { memberId: reference.memberId, studioId: "5330",
+    status: "reservation_only", profileKind: "reservation_only", sourcePolicy: "booking_history_reference_only",
+    externalActionEligible: false });
+  const cohort = await h.store.db.runTransaction(tx => h.gate.readReservationOpenCohort(tx, "5330", DATE));
+  assert.equal(cohort.length, 1);
+  assert.equal(cohort[0].memberId, excel.memberId);
 });
 
 test("claims re-read the root: an ungated small batch loses permission when a concurrent gate appears", async () => {

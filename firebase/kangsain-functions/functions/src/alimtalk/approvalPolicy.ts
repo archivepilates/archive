@@ -34,6 +34,7 @@ export interface ApprovalBatchSnapshot {
   approvalScope?: AlimtalkApprovalScope;
   status: string;
   snapshotVersion?: number;
+  cancellationReason?: string;
   targets?: ApprovalTargetSnapshot[];
   deltaApprovalIds?: string[];
 }
@@ -91,10 +92,11 @@ export function approvedBatchForCandidate(
 export function partitionApprovalCandidates(
   candidates: AlimtalkCandidateDoc[],
   batches: ApprovalBatchSnapshot[],
+  replacedApprovalId?: string,
 ): { allowed: AlimtalkCandidateDoc[]; pending: AlimtalkCandidateDoc[]; additions: AlimtalkCandidateDoc[] } {
   const knownKeys = new Set(
     batches
-      .filter((batch) => batch.snapshotVersion === 1)
+      .filter((batch) => batch.snapshotVersion === 1 && batch.approvalId !== replacedApprovalId)
       .flatMap((batch) => (batch.targets || []).map((target) => target.snapshotKey)),
   );
   const result = {
