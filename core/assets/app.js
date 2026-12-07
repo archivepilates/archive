@@ -7557,15 +7557,15 @@ function instructorLessonStepStatusLabel(value) {
   return "대기";
 }
 
-function instructorLessonRegistrationMatchesFilter(item) {
+function instructorLessonRegistrationMatchesFilter(item, historical = false) {
   const status = String(item?.status || "");
   if (status === "waitlisted" || item?.waitlistOnly === true || item?.courseKind === "waitlist") {
     return ["waitlisted", "all"].includes(instructorLessonRegistrationFilter);
   }
   if (instructorLessonRegistrationFilter === "waitlisted") return false;
   if (instructorLessonRegistrationFilter === "active") return INSTRUCTOR_LESSON_ACTIVE_STATUSES.has(status);
-  if (instructorLessonRegistrationFilter === "review") return INSTRUCTOR_LESSON_REVIEW_STATUSES.has(status);
-  if (instructorLessonRegistrationFilter === "completed") return status === "completed";
+  if (instructorLessonRegistrationFilter === "review") return !historical && INSTRUCTOR_LESSON_REVIEW_STATUSES.has(status);
+  if (instructorLessonRegistrationFilter === "completed") return historical || status === "completed";
   return true;
 }
 
@@ -8558,6 +8558,12 @@ function renderMemberRegistrationDashboard(data = state.memberRegistrationDashbo
 function renderInstructorLessonRegistrationDashboard(data = state.instructorLessonRegistrationDashboard) {
   if (!qs("instructorLessonRegistrationList")) return;
   const container = qs("instructorLessonRegistrationList");
+  const historicalSummary = qs("instructorLessonHistoricalHoldCount");
+  if (container.historicalHoldTimer) {
+    window.clearTimeout(container.historicalHoldTimer);
+    container.historicalHoldTimer = null;
+  }
+  if (historicalSummary) historicalSummary.hidden = true;
   renderInstructorLessonSchedule(data?.schedule);
   if (readUnavailable("instructorLessonRegistrations")) {
     setText("instructorLessonActiveCount", "확인 필요");
@@ -8572,7 +8578,21 @@ function renderInstructorLessonRegistrationDashboard(data = state.instructorLess
   const statusCount = (status) => Number(counts[status] || 0);
   const active = [...INSTRUCTOR_LESSON_ACTIVE_STATUSES].reduce((sum, status) => sum + statusCount(status), 0);
   const signatures = statusCount("waiting_signature");
-  const review = [...INSTRUCTOR_LESSON_REVIEW_STATUSES].reduce((sum, status) => sum + statusCount(status), 0);
+  const validUntil = Date.parse(data?.historicalHoldDisplay?.validUntil || "");
+  const historicalCount = data?.historicalHoldDisplay?.count;
+  const timestamp = Date.now();
+  const historicalActive = Number.isSafeInteger(historicalCount) && historicalCount > 0
+    && historicalCount <= statusCount("action_required") && validUntil > timestamp && validUntil - timestamp <= 12 * 60_000;
+  const isHistorical = (item) => historicalActive && item?.status === "action_required" && item.displayStatus === "historical_hold_completed";
+  const review = [...INSTRUCTOR_LESSON_REVIEW_STATUSES].reduce((sum, status) => sum + statusCount(status), 0)
+    - (historicalActive ? historicalCount : 0);
+  if (historicalActive) {
+    if (historicalSummary) {
+      historicalSummary.textContent = `처리 완료 · 과거 보류 ${historicalCount}건`;
+      historicalSummary.hidden = false;
+    }
+    container.historicalHoldTimer = window.setTimeout(() => renderInstructorLessonRegistrationDashboard(data), validUntil - timestamp + 1);
+  }
   const completed = statusCount("completed");
   setText("instructorLessonActiveCount", `${active.toLocaleString("ko-KR")}건`);
   setText("instructorLessonSignatureCount", `${signatures.toLocaleString("ko-KR")}건`);
@@ -8585,13 +8605,15 @@ function renderInstructorLessonRegistrationDashboard(data = state.instructorLess
     button.setAttribute("aria-pressed", String(activeFilter));
   });
 
-  const visibleItems = items.filter(instructorLessonRegistrationMatchesFilter);
+  const visibleItems = items.filter((item) => instructorLessonRegistrationMatchesFilter(item, isHistorical(item)));
   if (!visibleItems.length) {
     container.innerHTML = '<div class="empty-state">이 상태의 강사레슨 등록 내역이 없습니다.</div>';
     return;
   }
   container.innerHTML = visibleItems.map((item) => {
     const status = String(item.status || "");
+    const historical = isHistorical(item);
+    const needsReview = !historical && INSTRUCTOR_LESSON_REVIEW_STATUSES.has(status);
     if (status === "waitlisted" || item.waitlistOnly === true || item.courseKind === "waitlist") {
       return `<article class="instructor-registration-item instructor-waitlist-registration">
         <div class="instructor-registration-item-head"><div><strong>${escapeHtml(item.memberName || "이름 확인 필요")}</strong><span>${escapeHtml(item.lessonDate || "수강일 확인 필요")} · ***-****-${escapeHtml(item.phoneLast4 || "----")}</span></div><span class="pill">수강대기</span></div>
@@ -8612,7 +8634,7 @@ function renderInstructorLessonRegistrationDashboard(data = state.instructorLess
             <span>${intakeOnly ? "팀레슨 · " : ""}${escapeHtml(item.lessonDate || "수강일 확인 필요")}${intakeOnly && item.lessonTime ? ` · ${escapeHtml(item.lessonTime)}` : ""} · ***-****-${escapeHtml(item.phoneLast4 || "----")}</span>
             ${methodTitle ? `<span class="instructor-registration-method">${escapeHtml(methodTitle)}</span>` : ""}
           </div>
-          <span class="pill ${instructorLessonStatusTone(status)}">${escapeHtml(instructorLessonStatusLabel(status))}</span>
+          <span class="pill ${historical ? "good" : instructorLessonStatusTone(status)}">${historical ? "처리 완료 · 과거 보류" : escapeHtml(instructorLessonStatusLabel(status))}</span>
         </div>
         <div class="instructor-registration-meta">
           <span>${teamFulfillment ? "팀레슨 진행" : intakeOnly ? "내부 접수" : escapeHtml(instructorLessonModeLabel(item.mode))}</span>
@@ -8631,12 +8653,12 @@ function renderInstructorLessonRegistrationDashboard(data = state.instructorLess
             return `<li class="${instructorLessonStepClass(stepStatus)}" title="${escapeHtml(step.detail || step.label || "")}"><span>${index + 1}</span><small>${escapeHtml(step.label || stepLabels[index])}</small><em>${escapeHtml(statusLabel)}</em></li>`;
           }).join("")}
         </ol>`}
-        <div class="instructor-registration-next ${INSTRUCTOR_LESSON_REVIEW_STATUSES.has(status) ? "is-error" : ""}">
-          <strong>${INSTRUCTOR_LESSON_REVIEW_STATUSES.has(status) ? "확인할 내용" : "다음 단계"}</strong>
-          <span>${escapeHtml(teamFulfillment ? item.nextAction || "다음 단계 확인필요" : item.lastError || item.nextAction || (intakeOnly ? "수강권/가입서/안내 확인 대기" : "없음"))}</span>
+        <div class="instructor-registration-next ${needsReview ? "is-error" : ""}">
+          <strong>${historical ? "원장 상태" : needsReview ? "확인할 내용" : "다음 단계"}</strong>
+          <span>${historical ? "과거 공동 보류 유지" : escapeHtml(teamFulfillment ? item.nextAction || "다음 단계 확인필요" : item.lastError || item.nextAction || (intakeOnly ? "수강권/가입서/안내 확인 대기" : "없음"))}</span>
           ${teamFulfillment && item.lastError ? `<span>${escapeHtml(item.lastError)}</span>` : ""}
         </div>
-        ${instructorLessonConfirmationAction(item)}
+        ${historical ? "" : instructorLessonConfirmationAction(item)}
       </article>
     `;
   }).join("");

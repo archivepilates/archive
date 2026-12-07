@@ -12,6 +12,9 @@ import { INSTRUCTOR_CANCELLATIONS, assertInstructorCancellationIdle, cancellatio
 import { isInstructorLessonWaitlist, instructorLessonWaitlistFields } from "./instructorLessonWaitlist";
 import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrationState";
 import {
+  historicalDisplayBinding, historicalDisplayOrderNumber, readHistoricalDisplayProof,
+} from "./historicalReviewDisplay";
+import {
   buildInstructorLessonRegistrationCounts,
   buildInstructorLessonScheduleSummaries,
   INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
@@ -299,7 +302,11 @@ export async function getInstructorLessonRegistrationDashboardHandler(
   const productionRows = snapshot.docs
     .map((doc) => ({ id: doc.id, data: doc.data() }))
     .filter((item) => !isInstructorLessonSyntheticTest(item.data));
-  const allItems = productionRows.map((item) => safeRegistration(item.id, item.data));
+  const historical = await loadHistoricalDisplayProjection(productionRows, staff.studioId);
+  const allItems = productionRows.map((item) => ({
+    ...safeRegistration(item.id, item.data),
+    ...(historical?.ids.has(item.id) ? { displayStatus: "historical_hold_completed" } : {}),
+  }));
   const counts = buildInstructorLessonRegistrationCounts(
     productionRows.map((item) => item.data),
     DASHBOARD_STATUSES,
@@ -309,9 +316,48 @@ export async function getInstructorLessonRegistrationDashboardHandler(
     generatedAt: new Date().toISOString(),
     counts,
     countsLimited: snapshot.size === MAX_DASHBOARD_QUERY_ITEMS,
+    ...(historical && historical.ids.size ? {
+      historicalHoldDisplay: { count: historical.ids.size, validUntil: new Date(historical.validUntil).toISOString() },
+    } : {}),
     items: allItems.slice(0, requestedLimit),
     schedule,
   };
+}
+
+async function loadHistoricalDisplayProjection(
+  rows: Array<{ id: string; data: Record<string, unknown> }>, studioId: string,
+): Promise<{ ids: Set<string>; validUntil: number } | null> {
+  if (!/^\d+$/.test(studioId)) return null;
+  const candidates = rows.flatMap(row => {
+    const order = historicalDisplayOrderNumber(row.id, row.data, studioId);
+    return order ? [{ ...row, order }] : [];
+  });
+  if (!candidates.length || candidates.length > 40) return null;
+  const orders = [...new Set(candidates.map(row => row.order))];
+  if (orders.length > 4) return null;
+  try {
+    return await db.runTransaction(async tx => {
+      const proofRef = db.doc(`instructorLessonReviewDisplayProofs/${studioId}`);
+      const proof = readHistoricalDisplayProof((await tx.get(proofRef)).data(), studioId, Date.now());
+      if (!proof) return null;
+      const current = await tx.getAll(...candidates.map(row => db.doc(`${REGISTRATIONS}/${row.id}`)));
+      const ledgers = await tx.getAll(...orders.map(order => db.doc(`imwebInstructorLessonOrders/imweb_${order}`)));
+      const ledgerByOrder = new Map(ledgers.map((doc, index) => [orders[index], doc.data()]));
+      const today = todayKst();
+      const ids = new Set<string>();
+      candidates.forEach((row, index) => {
+        const ledger = ledgerByOrder.get(row.order);
+        const latest = current[index].data();
+        if (!ledger || !latest) return;
+        const binding = historicalDisplayBinding(row.id, latest, ledger, studioId, today);
+        if (binding && proof.bindings.has(binding)
+          && historicalDisplayBinding(row.id, row.data, ledger, studioId, today) === binding) ids.add(row.id);
+      });
+      return Date.now() < proof.validUntil ? { ids, validUntil: proof.validUntil } : null;
+    }, { readOnly: true });
+  } catch {
+    return null;
+  }
 }
 
 async function loadInstructorLessonSchedule(studioId: string): Promise<Record<string, unknown>> {

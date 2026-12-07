@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import "./instructor-lesson-historical-display.test";
 import { parseInstructorCourseInput, sameInstructorCourse, teamIntakeFields, teamScheduleMetadata }
   from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonTeamIntake";
 import { buildInstructorLessonScheduleSummaries }

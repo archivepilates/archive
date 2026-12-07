@@ -11,6 +11,7 @@ import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs"
 import { ensureStudioMateLoggedIn } from "./lib/studiomate-login.mjs";
 import { appendIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { syncImwebInstructorOrders } from "./lib/imweb-instructor-orders.mjs";
+import { publishHistoricalDisplayProof } from "./lib/instructor-order-display-proof.mjs";
 import { sanitizeImwebFailureDetails } from "./lib/imweb-read-failure.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./lib/member-dispatch-window.mjs";
@@ -84,7 +85,7 @@ if (apply && !config.jobId) {
 }
 if (apply) await recoverStaleJobs();
 if (apply && !config.jobId) {
-  try { summary.websiteOrders = await syncImwebInstructorOrders(db, { apply: true }); }
+  try { summary.websiteOrders = await syncImwebInstructorOrders(db, { apply: true, publishDisplay: publishHistoricalDisplayProof }); }
   catch (error) {
     summary.websiteOrders = { ok: false, error: error.message, errorCode: error.code || 'ORDER_INTAKE_FAILED',
       queryAlertObservedAt: error.queryAlertObservedAt || null,

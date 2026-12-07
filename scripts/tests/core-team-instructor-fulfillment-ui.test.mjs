@@ -14,7 +14,7 @@ const names = ["qs", "setText", "escapeHtml", "toNumber", "compactDateTime",
   "instructorLessonStepStatusLabel", "instructorLessonRegistrationMatchesFilter", "instructorLessonConfirmationAction",
   "instructorLessonCancellationKey", "instructorLessonCancellationStatusLabel", "canCancelInstructorLesson",
   "renderInstructorLessonSchedule", "renderInstructorLessonRoster", "renderInstructorLessonRegistrationDashboard",
-  "handleInstructorLessonConfirmation"];
+  "handleInstructorLessonConfirmation", "handleInstructorLessonRegistrationFilter"];
 for (const name of names) assert.ok(functions.has(name), `${name} extracted from actual UI`);
 const constants = source.slice(source.indexOf("const INSTRUCTOR_LESSON_STEP_KEYS"), source.indexOf("function instructorLessonStatusLabel"));
 const extracted = `${constants}\n${names.map(name => functions.get(name)).join("\n")}`;
@@ -47,7 +47,7 @@ function bootstrap(data) {
     ${extracted}
     globalThis.qa = { state, render: renderInstructorLessonRegistrationDashboard,
       roster: renderInstructorLessonRoster, action: instructorLessonConfirmationAction,
-      confirm: handleInstructorLessonConfirmation };
+      confirm: handleInstructorLessonConfirmation, filter: handleInstructorLessonRegistrationFilter };
   `;
 }
 
@@ -173,4 +173,59 @@ test("offline responsive Team progress remains usable at 320, 390, 768 and 1440p
     assert.equal(browser.isConnected(), false);
     assert.equal(browser.contexts().length, 0);
   }
+});
+
+test("CORE registration screen keeps the address review and reverts display on proof expiry", async () => {
+  const now = new Date("2026-12-07T04:00:00.000Z");
+  const data = {
+    counts: { action_required: 4 }, schedule: { items: [] },
+    historicalHoldDisplay: { count: 3, validUntil: new Date(now.getTime() + 60_000).toISOString() },
+    items: ["합성 완료 A", "합성 완료 B", "합성 완료 C", "합성 주소 검토"].map((memberName, index) => ({
+      registrationId: String(index), memberName, phoneLast4: "0000", status: "action_required", mode: "new_member",
+      lessonDate: "2026-11-29", displayStatus: index < 3 ? "historical_hold_completed" : undefined,
+      steps: { member: { status: "verified" }, ticket: { status: "verified" }, eformsign: { status: "verified" },
+        memo: { status: index < 3 ? "verified" : "review_required" }, confirmation: { status: "verified" } },
+      lastError: index < 3 ? "과거 주문 공동 보류" : "우편번호 확인 필요",
+    })),
+  };
+  const html = fs.readFileSync(new URL("core/instructor-lessons/index.html", root), "utf8")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "").replace(/<link\b[^>]*>/g, "");
+  const css = ["styles.css", "design-tokens.css", "interface.css"]
+    .map(file => fs.readFileSync(new URL(`core/assets/${file}`, root), "utf8")).join("\n");
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const width of [320, 390, 768, 1440]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      try {
+        await context.route("**/*", route => route.abort());
+        const page = await context.newPage();
+        await page.clock.install({ time: now });
+        await page.setContent(html);
+        await page.addStyleTag({ content: css });
+        await page.addScriptTag({ content: `
+          document.documentElement.dataset.coreAccess = "manager";
+          document.getElementById("coreAccessLoading")?.remove();
+          ${bootstrap(data)}
+          document.getElementById("instructorLessonRegistrationFilters").addEventListener("click", qa.filter);
+          qa.render();
+        ` });
+        const count = page.locator("#instructorLessonReviewCount");
+        const list = page.locator("#instructorLessonRegistrationList");
+        assert.equal(await count.textContent(), "1건");
+        await page.locator('[data-instructor-registration-filter="review"]').click();
+        assert.equal(await list.locator("article").count(), 1);
+        assert.match(await list.innerText(), /우편번호 확인 필요/);
+        await page.locator('[data-instructor-registration-filter="completed"]').click();
+        assert.equal(await list.getByText("처리 완료 · 과거 보류", { exact: true }).count(), 3);
+        assert.equal(await list.locator("[data-confirm-instructor-lesson]").count(), 0);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        assert.ok((await page.screenshot()).length > 1000);
+        await page.clock.fastForward(60_001);
+        assert.equal(await count.textContent(), "4건");
+        await page.locator('[data-instructor-registration-filter="review"]').click();
+        assert.equal(await list.locator("article").count(), 4);
+        assert.equal(await list.getByText("처리 완료 · 과거 보류", { exact: true }).count(), 0);
+      } finally { await context.close(); }
+    }
+  } finally { await browser.close(); }
 });
