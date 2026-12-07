@@ -26,7 +26,7 @@ const names = [
 for (const name of names) assert.ok(functions.has(name), `${name} is extracted from actual app.js`);
 const constants = source.slice(source.indexOf("const INSTRUCTOR_LESSON_STEP_KEYS"), source.indexOf("function instructorLessonStatusLabel"));
 const extracted = `${constants}\n${names.map(name => functions.get(name)).join("\n")}`;
-const date = "2026-11-28";
+const date = "2027-01-09";
 const topic = '합성 팀레슨 <img src=x onerror="globalThis.__topicExecuted=true"> & 움직임';
 
 function fixture() {
@@ -96,7 +96,8 @@ function app() {
 
 test("extracted helper preserves legacy coercion, server topics, conflict review and date fallback", () => {
   const a = app();
-  for (const value of [date, Object.freeze({ toString: () => date }), { date }, { lessonDate: date }]) {
+  const legacyDate = "2026-11-28";
+  for (const value of [legacyDate, Object.freeze({ toString: () => legacyDate }), { date: legacyDate }, { lessonDate: legacyDate }]) {
     assert.equal(a.method(value), "ARCHIVE METHOD #10 전신 통합 움직임");
   }
   assert.equal(a.method({ date, lessonTopic: topic }), topic);

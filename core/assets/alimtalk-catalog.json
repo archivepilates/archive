@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "8a98049b67e5d603b4ecec7d270dac30c9d82523168403fc2ce64ca0bd1fb6e3",
+  "policyFingerprint": "f5c55ab657d02ffd156dec9ff952adb787d2d28a0a5bbf6d2715600f1d093eae",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -14,7 +14,7 @@
   "sourceFingerprints": [
     {
       "path": "core/assets/app.js",
-      "sha256": "f2cf04766e3c425a7d8a17dc350375110eec9794a65dfb9045ed31fc5b8388dc"
+      "sha256": "fa900ed8b982885105953fad46b17175970075d1b772067f252960788d70b1df"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalGate.ts",
