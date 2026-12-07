@@ -4,9 +4,12 @@ import {
   IMWEB_LESSON_POLICY,
   assessInstructorOrder,
   assertSamePaidOrder,
+  createInstructorOrderAttendeeResolution,
+  validateInstructorOrderAttendeeResolution,
   orderFingerprint,
   orderLedgerId,
 } from '../lib/imweb-instructor-order-policy.mjs';
+import { verifyInstructorPaidOrder } from '../lib/imweb-instructor-order-source.mjs';
 import { instructorLessonRegistrationId } from '../lib/instructor-lesson-registration-contract.mjs';
 
 const NOW = '2026-09-27T12:30:00.000Z';
@@ -75,6 +78,51 @@ test('one future offline product 1 paid by CARD for KRW 70000 is ready without m
   assert.equal(result.paymentCompleteTime, order.payments[0].paymentCompleteTime);
   assert.equal(result.registrationId, instructorLessonRegistrationId(IMWEB_LESSON_POLICY.studioId, '01000000001', LESSON_DATE));
   assert.deepEqual(order, before);
+});
+
+function order2027(amount, qty = 1) {
+  return fixture(order => {
+    item(order).productInfo.prodName = '[오프라인] 2027 ARCHIVE METHOD 강사레슨';
+    item(order).productInfo.optionInfo.수강일 = '2027년 1월 9일(토)';
+    item(order).qty = qty;
+    order.totalPaymentPrice = order.payments[0].paidPrice = amount;
+  });
+}
+
+test('2027 rate follows the lesson date even when the order is paid in 2026', async () => {
+  const order = order2027(80000);
+  const assessment = assess(order);
+  assert.equal(assessment.status, 'ready');
+  assert.equal(assessment.paidAmount, 80000);
+  assert.equal(assessment.lessonDate, '2027-01-09');
+  expectReview(order2027(70000), reasons.amount);
+  const legacy = fixture(o => {
+    item(o).productInfo.prodName = '[오프라인] 2027 ARCHIVE METHOD 강사레슨';
+    o.totalPaymentPrice = o.payments[0].paidPrice = 80000;
+  });
+  expectReview(legacy, reasons.amount);
+  const job = { externalOrder: { ...assessment, quantity: 1, totalPaidAmount: 80000 } };
+  const db = { collection: () => ({ doc: () => ({ get: async () => ({ data: () => ({}) }) }) }) };
+  const verify = o => verifyInstructorPaidOrder(db, job, { now: new Date(NOW), read: async () => o });
+  assert.equal((await verify(order)).assessment.paidAmount, 80000);
+  await assert.rejects(verify(order2027(70000)), /홈페이지 주문 재검증 중단/);
+});
+
+test('2027 multi-attendee orders remain manual and allocate exactly KRW 80000 per attendee', () => {
+  const order = order2027(160000, 2);
+  expectReview(order, reasons.quantity);
+  const attendees = [
+    { memberName: order.ordererName, memberPhone: order.ordererCall },
+    { memberName: 'Synthetic Second', memberPhone: '010-0000-0002' },
+  ];
+  const options = { now: new Date(NOW), actor: 'synthetic', basis: 'verified attendees' };
+  const resolution = createInstructorOrderAttendeeResolution(order, attendees, options);
+  assert.equal(resolution.totalPaidAmount, 160000);
+  assert.deepEqual(resolution.attendees.map(a => a.paidAmount), [80000, 80000]);
+  assert.equal(validateInstructorOrderAttendeeResolution(order, resolution, options).status, 'ready');
+  assert.throws(() => createInstructorOrderAttendeeResolution(order2027(140000, 2), attendees, options), /금액 변경/);
+  assert.throws(() => createInstructorOrderAttendeeResolution(order,
+    attendees.map(a => ({ ...a, paidAmount: 70000 })), options), /개인별 금액/);
 });
 
 for (const [name, change] of [

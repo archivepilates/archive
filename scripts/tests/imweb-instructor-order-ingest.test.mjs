@@ -155,6 +155,22 @@ test('admission atomically creates one ledger, registration and ticket job, with
   assert.equal(store.get(keys.job).ticketPrice, 70000);
 });
 
+test('a prepaid 2027 lesson queues an 80000 won ticket without creating a duplicate', async () => {
+  const order = fixture(o => {
+    o.sections[0].sectionItems[0].productInfo.optionInfo.수강일 = '2027년 1월 9일(토)';
+    o.totalPaymentPrice = o.payments[0].paidPrice = 80000;
+  });
+  const store = mockDb();
+  const keys = paths(order);
+  assert.equal((await store.ingest(order)).status, 'queued');
+  assert.equal(store.get(keys.registration).ticketPrice, 80000);
+  assert.equal(store.get(keys.job).ticketPrice, 80000);
+  assert.equal(store.get(keys.ledger).paymentAmount, 80000);
+  await store.ingest(order);
+  assert.deepEqual(Object.keys(store.all()).sort(), Object.values(keys).sort());
+  assert.equal(store.commits.flat().length, 3);
+});
+
 function legacyMethodHold(order) {
   const input = assessInstructorOrder(order, { now: NOW });
   const keys = paths(order);

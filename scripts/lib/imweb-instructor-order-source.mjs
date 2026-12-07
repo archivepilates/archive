@@ -1,4 +1,4 @@
-import { assertSamePaidOrder, assertInstructorOrderAttendeeFamily, orderLedgerId } from './imweb-instructor-order-policy.mjs';
+import { assertSamePaidOrder, assertInstructorOrderAttendeeFamily, expectedInstructorOrderUnitPrice, orderLedgerId } from './imweb-instructor-order-policy.mjs';
 
 export async function verifyInstructorPaidOrder(db, job, { read, now = new Date() } = {}) {
   if (!job.externalOrder) {
@@ -8,7 +8,8 @@ export async function verifyInstructorPaidOrder(db, job, { read, now = new Date(
   }
   if (job.externalOrderReviewRequired) throw new Error('홈페이지 주문 변경 확인필요: 처리 중단');
   const allocationMarked = job.operatorOrderAllocation || job.orderAllocation
-    || Number(job.externalOrder.quantity) > 1 || Number(job.externalOrder.totalPaidAmount) > 70000;
+    || Number(job.externalOrder.quantity) > 1
+    || Number(job.externalOrder.totalPaidAmount) > expectedInstructorOrderUnitPrice(job.externalOrder.lessonDate);
   if (allocationMarked && !job.externalOrder.attendeeResolutionKey) throw new Error('다인 주문 승인키 누락: 단건 처리 금지');
   const readOrder = read || (await import('./imweb-instructor-orders.mjs')).readImwebOrder;
   const order = await readOrder(job.externalOrder.orderNo);

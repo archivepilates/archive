@@ -3,7 +3,7 @@ import {
   normalizeInstructorLessonName,
   normalizeInstructorLessonPhone,
 } from './instructor-lesson-registration-contract.mjs';
-import { IMWEB_LESSON_POLICY } from './imweb-instructor-order-policy.mjs';
+import { expectedInstructorOrderUnitPrice, IMWEB_LESSON_POLICY } from './imweb-instructor-order-policy.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const check = condition => {
@@ -45,7 +45,7 @@ export function assertInstructorTicketRecoveryPaidBinding({ registration, job, a
     if (Object.hasOwn(row, 'studioId')) check(row.studioId === studioId);
   }
   const amount = assessment.paidAmount;
-  check(Number.isSafeInteger(amount) && amount === IMWEB_LESSON_POLICY.expectedPrice);
+  check(Number.isSafeInteger(amount) && amount === expectedInstructorOrderUnitPrice(lessonDate));
   check(registration.ticketPrice === amount && job.ticketPrice === amount);
   check(typeof assessment.orderNo === 'string' && /^\d{15}$/.test(assessment.orderNo));
   check(typeof assessment.itemNo === 'string' && assessment.itemNo.startsWith(`${assessment.orderNo}-`)

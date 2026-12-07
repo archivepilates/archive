@@ -29,20 +29,20 @@ function evaluate(file: string, dependencies: Record<string, any>, globals: Reco
   return exports;
 }
 
-function fixture(quantity = 2) {
+function fixture(quantity = 2, { date = DATE, unitPrice = 70000 } = {}) {
   const attendees = Array.from({ length: quantity }, (_, i) => ({
-    memberName: `Synthetic ${i + 1}`, memberPhone: `0100000${String(i + 1).padStart(4, "0")}`, paidAmount: 70000,
+    memberName: `Synthetic ${i + 1}`, memberPhone: `0100000${String(i + 1).padStart(4, "0")}`, paidAmount: unitPrice,
   }));
   const order = {
     orderNo: ORDER, ordererName: attendees[0].memberName, ordererCall: attendees[0].memberPhone,
     isGift: "N", currency: "KRW", saleChannel: "IMWEB", orderType: "SHOPPING", orderStatus: "OPEN",
-    totalPaymentPrice: quantity * 70000, totalDeliveryPrice: 0, totalPoint: 0,
+    totalPaymentPrice: quantity * unitPrice, totalDeliveryPrice: 0, totalPoint: 0,
     totalRefundPendingPrice: 0, totalRefundedPrice: 0, totalRefundPendingPoint: 0, totalRefundedPoint: 0,
     payments: [{ paymentStatus: "PAYMENT_COMPLETE", isCancel: "N", method: "CARD",
-      paidPrice: quantity * 70000, paymentCompleteTime: "2026-10-26T01:00:00.000Z" }],
+      paidPrice: quantity * unitPrice, paymentCompleteTime: "2026-10-26T01:00:00.000Z" }],
     sections: [{ orderSectionStatus: "SHIPPING_READY", returnInfo: { isRefund: "N", isExchange: "N" },
       sectionItems: [{ orderSectionItemNo: `${ORDER}-1`, qty: quantity, productInfo: {
-        prodNo: 1, prodName: "[오프라인] ARCHIVE METHOD 강사레슨", optionInfo: { 수강일: "2099년 11월 28일" },
+        prodNo: 1, prodName: "[오프라인] ARCHIVE METHOD 강사레슨", optionInfo: { 수강일: `${date.slice(0, 4)}년 11월 28일` },
       } }] }],
   };
   const manifest = createInstructorOrderAttendeeResolution(order, attendees, {
@@ -50,10 +50,10 @@ function fixture(quantity = 2) {
   });
   const registrations = manifest.attendees.map((a: any, i: number) => ({
     registrationId: a.registrationId, studioId: "5330", memberName: a.memberName, memberPhone: a.memberPhone,
-    lessonDate: DATE, ticketName: "강사레슨 (2T)", ticketPrice: 70000, status: "processing", mode: "returning_member",
+    lessonDate: date, ticketName: "강사레슨 (2T)", ticketPrice: unitPrice, status: "processing", mode: "returning_member",
     source: { type: "imweb_paid_order", sourceId: ORDER, itemNo: manifest.itemNo },
-    externalOrder: { ...a, orderNo: ORDER, itemNo: manifest.itemNo, lessonDate: DATE,
-      totalPaidAmount: quantity * 70000, quantity, attendeeResolutionKey: manifest.resolutionKey },
+    externalOrder: { ...a, orderNo: ORDER, itemNo: manifest.itemNo, lessonDate: date,
+      totalPaidAmount: quantity * unitPrice, quantity, attendeeResolutionKey: manifest.resolutionKey },
     orderAllocation: { resolutionKey: manifest.resolutionKey },
     operatorChecks: { paymentConfirmed: true, seatConfirmed: true },
     evidence: { studiomateMemberId: `member-${i}`, ticketId: `ticket-${i}` },
@@ -61,7 +61,7 @@ function fixture(quantity = 2) {
       eformsign: { status: "not_required" }, memo: { status: "not_required" }, bookings: { status: "pending" } },
   }));
   return { manifest, registrations, ledger: { orderNo: ORDER, itemNo: manifest.itemNo, status: "queued",
-    fingerprint: manifest.sourceFingerprint, paymentAmount: quantity * 70000, attendeeResolution: manifest,
+    fingerprint: manifest.sourceFingerprint, paymentAmount: quantity * unitPrice, attendeeResolution: manifest,
     registrationIds: registrations.map((r: any) => r.registrationId) } };
 }
 
@@ -214,6 +214,21 @@ function harness(quantity = 2) {
     beforeProvider: (hook: () => void) => { beforeProvider = hook; }, readFailure: (path: string) => { readFailure = path; },
     preflightThrow: () => { preflightThrow = true; }, providerThrow: (hook: () => Error) => { providerThrow = hook; } };
 }
+
+test("deployed confirmation guard agrees with the 2027 worker rate for single and allocated orders", async () => {
+  const { confirmation } = harness();
+  const f = fixture(2, { date: "2027-11-28", unitPrice: 80000 });
+  const first = f.registrations[0];
+  const guard = confirmation.instructorOrderAttendeeGuard;
+  const read = async (path: string) => path === LEDGER ? f.ledger
+    : f.registrations.find((r: any) => path === `instructorLessonRegistrations/${r.registrationId}`) ?? null;
+  assert.equal((await guard(first.registrationId, first, read, new Date(NOW))).resolutionKey, f.manifest.resolutionKey);
+  assert.ok((await guard(first.registrationId, first, async () => null, new Date(NOW))).issue);
+  const { orderAllocation, ...single } = first;
+  const { attendeeResolutionKey, ...externalOrder } = first.externalOrder;
+  single.externalOrder = { ...externalOrder, quantity: 1, totalPaidAmount: 80000 };
+  assert.equal((await guard(first.registrationId, single, async () => null, new Date(NOW))).issue, "");
+});
 
 const absentTicketId = Symbol("absent ticket ID");
 const emptyTicketIds: Array<[string, unknown]> = [

@@ -4,8 +4,13 @@ import { instructorLessonRegistrationId, normalizeInstructorLessonPhone } from '
 export const IMWEB_LESSON_POLICY = Object.freeze({
   siteCode: 'S20260516852c71a014d08', unitCode: 'u2026051698c99ea234719', studioId: '5330',
   activatedAt: '2026-09-27T12:22:00.000Z', productNos: [1], expectedPrice: 70000,
+  expectedPriceByYear: Object.freeze({ 2027: 80000 }),
   intervalMs: 10 * 60 * 1000, capacity: 10,
 });
+export function expectedInstructorOrderUnitPrice(lessonDate, policy = IMWEB_LESSON_POLICY) {
+  const year = /^(\d{4})-\d{2}-\d{2}$/.exec(lessonDate || '')?.[1];
+  return policy.expectedPriceByYear?.[year] ?? policy.expectedPrice;
+}
 export const orderFingerprint = order => createHash('sha256').update(JSON.stringify(order)).digest('hex');
 export function matchesApprovedInstructorOrderSource(order, approvedFingerprint) {
   if (!order || typeof order !== 'object' || !/^[a-f0-9]{64}$/.test(approvedFingerprint || '')) return false;
@@ -71,7 +76,8 @@ function assessOrderQuantity(order, { now, policy, quantity }) {
   if (!lessonDate || !Number.isFinite(Date.parse(`${lessonDate}T00:00:00Z`))
     || new Date(`${lessonDate}T00:00:00Z`).toISOString().slice(0, 10) !== lessonDate
     || lessonDate <= new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)) return review('미래 수강일 옵션 확인필요');
-  if (input.paidAmount !== policy.expectedPrice * quantity || Number(paid[0].paidPrice) !== input.paidAmount
+  if (input.paidAmount !== expectedInstructorOrderUnitPrice(lessonDate, policy) * quantity
+    || Number(paid[0].paidPrice) !== input.paidAmount
     || Number(order.totalDeliveryPrice) !== 0 || Number(order.totalPoint) !== 0) return review('할인·포인트·금액 변경 주문은 구매조건 확인필요');
   return { status: 'ready', reason: '홈페이지 결제·수강일 확인 / StudioMate 신용카드 분류', ...input };
 }
@@ -120,12 +126,13 @@ export function createInstructorOrderAttendeeResolution(order, attendees, { acto
   }
   const assessment = assessOrderQuantity(order, { now, policy: IMWEB_LESSON_POLICY, quantity: attendees.length });
   if (assessment.status !== 'ready') throw new Error(`다인 주문 원본 확인필요: ${assessment.reason}`);
+  const unitPrice = assessment.paidAmount / attendees.length;
   const normalized = attendees.map(a => {
     const memberName = String(a.memberName || '').replace(/\s+/g, ' ').trim();
     const memberPhone = normalizeInstructorLessonPhone(a.memberPhone);
     if (!memberName || memberName.length > 40 || !/^010\d{8}$/.test(memberPhone)) throw new Error('실제 수강자 신원 확인필요');
-    if (a.paidAmount != null && a.paidAmount !== IMWEB_LESSON_POLICY.expectedPrice) throw new Error('개인별 금액 확인필요');
-    return { memberName, memberPhone, paidAmount: IMWEB_LESSON_POLICY.expectedPrice,
+    if (a.paidAmount != null && a.paidAmount !== unitPrice) throw new Error('개인별 금액 확인필요');
+    return { memberName, memberPhone, paidAmount: unitPrice,
       registrationId: instructorLessonRegistrationId(IMWEB_LESSON_POLICY.studioId, memberPhone, assessment.lessonDate) };
   }).sort((a, b) => a.registrationId.localeCompare(b.registrationId));
   if (new Set(normalized.map(a => a.memberPhone)).size !== normalized.length

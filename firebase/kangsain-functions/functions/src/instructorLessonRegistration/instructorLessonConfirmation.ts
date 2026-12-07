@@ -581,7 +581,9 @@ type ReadDocument = (path: string) => Promise<Document | null>;
 type GuardResult = { issue: string; resolutionKey?: string; allocated?: boolean };
 
 const POLICY = "imweb_instructor_attendees_v1";
-const PRICE = 70000;
+// Keep this deployed guard aligned with the Mac mini order policy.
+const orderUnitPrice = (lessonDate: unknown): number =>
+  typeof lessonDate === "string" && /^2027-\d{2}-\d{2}$/.test(lessonDate) ? 80000 : 70000;
 const STUDIO = "5330";
 const ISSUE = "다인 주문 승인·원본·수강자 연결 확인필요";
 const FAMILY_ISSUE = "다인 주문 수강자 중 취소·변경·미확인 건이 있어 공동 처리 중단";
@@ -595,7 +597,7 @@ export async function instructorOrderAttendeeGuard(
   const external = registration.externalOrder || {};
   const imwebSource = ["imweb_paid_order", "imweb_order_review"].includes(registration.source?.type);
   const allocation = Boolean(external.attendeeResolutionKey || registration.operatorOrderAllocation || registration.orderAllocation
-    || Number(external.totalPaidAmount) > PRICE || Number(external.quantity) > 1);
+    || Number(external.totalPaidAmount) > orderUnitPrice(registration.lessonDate) || Number(external.quantity) > 1);
   if (!imwebSource && !registration.externalOrder && !allocation) return { issue: "" };
   const orderNo = external.orderNo || (imwebSource ? registration.source?.sourceId : "");
   if (!/^\d{15}$/.test(String(orderNo || ""))) return { issue: ISSUE, allocated: allocation };
@@ -625,12 +627,13 @@ export async function instructorOrderAttendeeGuard(
 }
 
 function validManifest(value: any, now: Date): boolean {
+  const unitPrice = orderUnitPrice(value?.lessonDate);
   if (!value || value.version !== 1 || value.policy !== POLICY || value.status !== "approved"
     || value.studioId !== STUDIO || !/^\d{15}$/.test(value.orderNo || "")
     || typeof value.itemNo !== "string" || !value.itemNo.startsWith(`${value.orderNo}-`)
     || !/^[a-f0-9]{64}$/.test(value.sourceFingerprint || "")
     || !Array.isArray(value.attendees) || value.attendees.length < 2 || value.attendees.length > 10
-    || value.totalPaidAmount !== PRICE * value.attendees.length
+    || value.totalPaidAmount !== unitPrice * value.attendees.length
     || !/^\d{4}-\d{2}-\d{2}$/.test(value.lessonDate || "")) return false;
   const date = Date.parse(`${value.lessonDate}T00:00:00Z`);
   const today = new Intl.DateTimeFormat("en-CA", {
@@ -647,11 +650,11 @@ function validManifest(value: any, now: Date): boolean {
     if (!attendee || typeof attendee.memberName !== "string" || !attendee.memberName
       || attendee.memberName.length > 40 || attendee.memberName !== attendee.memberName.replace(/\s+/g, " ").trim()
       || typeof attendee.memberPhone !== "string" || !/^010\d{8}$/.test(attendee.memberPhone)
-      || attendee.paidAmount !== PRICE || phones.has(attendee.memberPhone)
+      || attendee.paidAmount !== unitPrice || phones.has(attendee.memberPhone)
       || attendee.registrationId !== `ilr_${hashText(`${STUDIO}|${attendee.memberPhone}|${value.lessonDate}`).slice(0, 24)}`) return false;
     phones.add(attendee.memberPhone);
     attendees.push({ memberName: attendee.memberName, memberPhone: attendee.memberPhone,
-      paidAmount: PRICE, registrationId: attendee.registrationId });
+      paidAmount: unitPrice, registrationId: attendee.registrationId });
   }
   attendees.sort((a, b) => a.registrationId.localeCompare(b.registrationId));
   if (attendees.some((attendee, index) => attendee.registrationId !== value.attendees[index].registrationId)) return false;
