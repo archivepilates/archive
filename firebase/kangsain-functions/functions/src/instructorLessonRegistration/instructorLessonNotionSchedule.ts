@@ -4,18 +4,86 @@ import { AppError } from "../utils/errors";
 import type { InstructorLessonConfirmationSchedule } from "./instructorLessonConfirmation";
 
 const SOURCE_PARENT = "198d49eae4bf8001895bf0378d58c641";
+const PROGRAM_2027_PAGE = "3c5d49eae4bf801f8b82c9106ee4ce11";
+// Exact bookable dates from the approved iCloud calendar and Imweb product #1 options.
+const PROGRAM_2027_DATES = new Set([
+  "2027-01-09", "2027-01-10", "2027-02-28", "2027-03-27", "2027-03-28",
+  "2027-04-24", "2027-04-25", "2027-05-29", "2027-05-30", "2027-06-26",
+  "2027-06-27", "2027-07-24", "2027-07-25", "2027-08-28", "2027-08-29",
+  "2027-09-25", "2027-09-26", "2027-11-27", "2027-11-28",
+]);
 type Block = Record<string, any>;
 export type NotionLessonSchedule = InstructorLessonConfirmationSchedule & {
   sourcePageId: string;
   sourceEditedAt: string;
   sourceFingerprint: string;
   title: string;
-  capacity: number;
+  capacity?: number;
 };
 
 const cache = new Map<string, { until: number; value: NotionLessonSchedule[] }>();
 const text = (rich: any[] = []) => rich.map((part) => part.plain_text ?? part.text?.content ?? "").join("");
 const blockText = (block: Block) => text(block[block.type]?.rich_text);
+const pageIdOf = (value: unknown) => String(value || "").replace(/-/g, "");
+const pageTitle = (page: Block) => Object.values(page.properties || {})
+  .filter((value: any) => value.type === "title").map((value: any) => text(value.title)).join("");
+const isHeading = (b: Block) => /^heading_/.test(b.type);
+const icsDateTime = (date: string, time: string) => new Date(`${date}T${time}:00+09:00`).toISOString().replace(/[-:]/g, "").replace(".000", "");
+const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const invalidAnnualProgram = () => new AppError("INVALID_ARGUMENT", "2027 레슨 진행 안내의 시간·구성을 확인하세요.");
+
+function annualProgramBlocks(blocks: Block[]): Block[] {
+  const headings = blocks.filter(b => isHeading(b) && /(?:^|\s)레슨\s*진행\s*안내$/.test(blockText(b).trim()));
+  if (headings.length !== 1) throw invalidAnnualProgram();
+  const tail = blocks.slice(blocks.indexOf(headings[0]) + 1);
+  const boundary = tail.findIndex(b => b.type === "divider" || isHeading(b));
+  return boundary < 0 ? tail : tail.slice(0, boundary);
+}
+
+export function parseNotionAnnualLessonSchedule2027(page: Block, blocks: Block[]): NotionLessonSchedule[] {
+  if (pageIdOf(page.id) !== PROGRAM_2027_PAGE || pageIdOf(page.parent?.page_id) !== SOURCE_PARENT
+    || page.archived || page.in_trash || !/^2027['’]?\s+아카이브\s+메소드$/.test(pageTitle(page))) {
+    throw new AppError("INVALID_ARGUMENT", "2027 아카이브 메소드 공식 안내 원본을 확인하세요.");
+  }
+  const section = annualProgramBlocks(blocks);
+  const tables = section.filter(b => b.type === "table");
+  const rows: Block[] = Array.isArray(tables[0]?.children) ? tables[0].children : [];
+  const labels = [/^5\s*:\s*1\s*그룹\s*레슨$/, /^5\s*:\s*1\s*그룹\s*레슨$/, /^아카이브\s*메소드\s*이론\s*(?:및|\+)\s*Q&A$/i];
+  if (tables.length !== 1 || rows.length !== labels.length + 1) throw invalidAnnualProgram();
+  const cells = rows.map((row: Block) => {
+    if (row.type !== "table_row" || row.table_row?.cells?.length !== 2) throw invalidAnnualProgram();
+    return row.table_row.cells.map((cell: any[]) => text(cell).trim()) as [string, string];
+  });
+  if (cells[0][0] !== "시간" || cells[0][1] !== "프로그램") throw invalidAnnualProgram();
+  const slots = cells.slice(1).map(([range, program], index) => {
+    const match = /^(\d{2}:\d{2})\s*[-~–～]\s*(\d{2}:\d{2})$/.exec(range);
+    const label = program.replace(new RegExp(`^${index + 1}부\\s*[·.:-]\\s*`), "");
+    if (!match || !timePattern.test(match[1]) || !timePattern.test(match[2]) || match[1] >= match[2]
+      || !labels[index].test(label)) throw invalidAnnualProgram();
+    return { start: match[1], end: match[2], label };
+  });
+  if (slots.some((slot, index) => index > 0 && slots[index - 1].end > slot.start)) throw invalidAnnualProgram();
+  const start = slots[0].start, end = slots[slots.length - 1].end;
+  const summary = section.map(blockText).map(line => line.trim()).filter(line => /^진행\s*시간\s*[:：]/.test(line));
+  if (summary.length !== 1 || summary[0].replace(/^진행\s*시간\s*[:：]\s*/, "").replace(/\s/g, "") !== `${start}~${end}`) throw invalidAnnualProgram();
+  const lessonComposition = slots.map(slot => `${slot.start}~${slot.end} ${slot.label}`).join("\n");
+  const title = "2027 ARCHIVE METHOD 강사레슨";
+  return [...PROGRAM_2027_DATES].map(lessonDate => {
+    const date = new Date(`${lessonDate}T00:00:00Z`);
+    const shortDate = lessonDate.slice(2).replace(/-/g, "");
+    const managementNumber = `notion-${shortDate}`;
+    const calendarUrl = `https://in.archivepilates.com/method/${managementNumber}/calendar/`;
+    return {
+      lessonDate, managementNumber, title, expectedStartTime: start, expectedEndTime: end,
+      lessonDateText: `2027년 ${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일(${"일월화수목금토"[date.getUTCDay()]})`,
+      lessonTimeText: `${start}~${end}`, lessonComposition, calendarUrl,
+      icsUrl: `${calendarUrl}archive-method-${shortDate}.ics`,
+      icsStart: icsDateTime(lessonDate, start), icsEnd: icsDateTime(lessonDate, end),
+      sourcePageId: PROGRAM_2027_PAGE, sourceEditedAt: String(page.last_edited_time || ""),
+      sourceFingerprint: createHash("sha256").update(JSON.stringify({ lessonDate, title, slots })).digest("hex"),
+    };
+  });
+}
 
 // Only the official heading and its adjacent schedule table are authoritative.
 export function parseNotionLessonSchedule(page: Block, blocks: Block[]): NotionLessonSchedule[] {
@@ -113,8 +181,10 @@ export async function readNotionLessonPage(pageId: string): Promise<NotionLesson
   const page = await notion(`pages/${pageId}`);
   if (page.archived || page.in_trash || String(page.parent?.page_id || "").replace(/-/g, "") !== SOURCE_PARENT) throw new AppError("INVALID_ARGUMENT", "강사레슨 안내 원본이 아닙니다.");
   const blocks = await children(pageId);
-  for (const block of blocks.filter((b) => b.type === "table")) block.children = await children(block.id);
-  const value = parseNotionLessonSchedule(page, blocks);
+  const annual = pageIdOf(pageId) === PROGRAM_2027_PAGE;
+  const scheduleBlocks = annual ? annualProgramBlocks(blocks) : blocks;
+  for (const block of scheduleBlocks.filter(b => b.type === "table")) block.children = await children(block.id);
+  const value = annual ? parseNotionAnnualLessonSchedule2027(page, blocks) : parseNotionLessonSchedule(page, blocks);
   if (cache.size >= 24) cache.delete(cache.keys().next().value!);
   cache.set(pageId, { until: Date.now() + 300_000, value });
   return value;
@@ -122,6 +192,11 @@ export async function readNotionLessonPage(pageId: string): Promise<NotionLesson
 
 export async function resolveNotionLessonSchedule(lessonDate: string): Promise<NotionLessonSchedule> {
   if (!/^20\d{2}-\d{2}-\d{2}$/.test(lessonDate)) throw new AppError("INVALID_ARGUMENT", "강사레슨 수업일을 확인하세요.");
+  if (PROGRAM_2027_DATES.has(lessonDate)) {
+    const schedule = (await readNotionLessonPage(PROGRAM_2027_PAGE)).find(s => s.lessonDate === lessonDate);
+    if (!schedule) throw new AppError("INVALID_ARGUMENT", `${lessonDate} 2027 공식 일정이 없습니다.`);
+    return schedule;
+  }
   const title = `${Number(lessonDate.slice(5, 7))}월 아카이브 강사레슨`;
   // Discover new monthly pages under the established Myongji source without adding IDs to code.
   const root = await children(SOURCE_PARENT);
