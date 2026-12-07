@@ -575,6 +575,68 @@ kbd {
   width: min(100%, 36rem);
 }
 
+.instructor-annual-program {
+  min-width: 0;
+  padding-block: 12px;
+  margin-block-end: 20px;
+  border-block: 1px solid var(--line);
+}
+
+.instructor-annual-program header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.instructor-annual-program h2,
+.instructor-annual-program p {
+  margin: 0;
+}
+
+.instructor-annual-program h2 {
+  font-size: 1.08rem;
+}
+
+.instructor-annual-program p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.instructor-annual-program summary {
+  min-block-size: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.instructor-annual-program summary span {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.instructor-annual-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 6px 12px;
+  padding: 0;
+  margin: 0 0 12px;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.instructor-annual-program a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  text-decoration: underline;
+}
+
 .instructor-seat-overview {
   display: grid;
   min-width: 0;
