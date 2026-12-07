@@ -105,6 +105,12 @@ function verifiedReceipt(provider, plan, messageId) {
   return row;
 }
 
+// Solapi can return the just-created receipt in PENDING before charging/hand-off.
+// A message ID is proof to poll the existing attempt, not proof of acceptance.
+function isHoldingProviderPending(row) {
+  return row.status === "PENDING" && (row.statusCode == null || String(row.statusCode) === "2000");
+}
+
 function receiptLookup(plan) {
   // Use the verified recipient/date list API; JSON-array messageIds silently returns no rows.
   return `/messages/v4/list?${new URLSearchParams({ to: plan.memberPhone, type: "ATA", dateType: "CREATED",
@@ -249,7 +255,12 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
       const row = verifiedReceipt(await request(receiptLookup(plan)), plan, receipt.solapiMessageId);
       const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
       const accepted = delivered || row.status === "SENDING" && /^[23]\d{3}$/.test(String(row.statusCode));
-      if (memoPolicy === HOLDING_ACCEPTANCE_MEMO_POLICY && !accepted) throw new Error("holding_memo_acceptance_unverified");
+      if (memoPolicy === HOLDING_ACCEPTANCE_MEMO_POLICY && !accepted) {
+        if (automatic && isHoldingProviderPending(row))
+          return { ok: true, id: plan.id, ...receipt, providerPostCount: 1, deliveryComplete: false,
+            receiptPending: true, summary: plan.summary };
+        throw new Error("holding_memo_acceptance_unverified");
+      }
       const acceptedAt = stamp();
       const acceptance = memoPolicy === HOLDING_ACCEPTANCE_MEMO_POLICY && accepted ? {
         holdingMemoAcceptedAt: acceptedAt, holdingMemoAcceptedMessageId: receipt.solapiMessageId,
@@ -344,7 +355,8 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
     ledger.holdingMemoStatus==="waiting_acceptance" && !ledger.holdingMemoAcceptedMessageId &&
     row.status==="SENDING" && /^[23]\d{3}$/.test(String(row.statusCode));
   if (!delivered && !recoverableAcceptance)
-    return { ok: true, id, deliveryComplete: false, providerStatus: row.status, providerStatusCode: row.statusCode, providerPostCount: 0 };
+    return { ok: true, id, deliveryComplete: false, providerStatus: row.status, providerStatusCode: row.statusCode,
+      receiptPending: isHoldingProviderPending(row), receiptObservedAt: ledger.observedAt, providerPostCount: 0 };
   const deliveryComplete = await db.runTransaction(async tx => {
     const candidateRef = db.doc(`alimtalkCandidates/${id}`), claimRef = db.doc(`holdingNoticeClaims/${id}`);
     const current = (await tx.get(sendRef)).data();
