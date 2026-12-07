@@ -104,6 +104,10 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
         else if (["FAILED", "DELETED", "REJECTED"].includes(checked.providerStatus) ||
             checked.providerStatus === "COMPLETE" && String(checked.providerStatusCode) !== "4000")
           throw new Error(`holding_receipt_terminal_failure:${checked.providerStatusCode}`);
+        else if (checked.receiptPending && Date.now() - Date.parse(checked.receiptObservedAt || "") >= 15 * 60_000)
+          throw new Error("holding_receipt_pending_over_15_minutes");
+        else if (checked.receiptPending)
+          results.push({ id: event.id, status: "receipt_pending", receiptOnly: true });
       } catch (error: any) {
         await recordHoldingReceiptCheck({ db, id: event.id, error: error.message });
         results.push({ id: event.id, status: "review", reason: error.message });
@@ -210,8 +214,10 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
         continue;
       }
       if (result.deliveryComplete) await eventStatus(plan.id, "delivered");
-      await mark(job, "observed", result.deliveryComplete ? "holding_delivered" : "holding_accepted_check_receipt_only");
-      results.push({ memberId: job.memberId, status: result.deliveryComplete ? "delivered" : result.duplicateBlocked ? "duplicate_blocked" : "accepted", id: result.id });
+      await mark(job, "observed", result.deliveryComplete ? "holding_delivered" :
+        result.receiptPending ? "holding_pending_check_receipt_only" : "holding_accepted_check_receipt_only");
+      results.push({ memberId: job.memberId, status: result.deliveryComplete ? "delivered" :
+        result.duplicateBlocked ? "duplicate_blocked" : result.receiptPending ? "receipt_pending" : "accepted", id: result.id });
     } catch (error: any) {
       const reason = error.message || "holding_automatic_failed";
       if (error.code === "STUDIOMATE_BROWSER_BUSY" && !eventId) {
@@ -282,7 +288,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
     !["holding_review_email_unconfirmed", "holding_browser_busy_email_unconfirmed"].includes(row.reason)).length);
   if (apply) await recordAutomationStatus(db, { automationId: "holding-notice-automatic", title: "수강권 홀딩 자동 안내",
     ownerArea: "alimtalk", status: review.length ? "warning" : "healthy",
-    lastResult: `전달 ${results.filter(row => row.status === "delivered").length} · 접수 ${results.filter(row => row.status === "accepted").length} · 대기 ${deferred} · 확인필요 ${review.length}`,
+    lastResult: `전달 ${results.filter(row => row.status === "delivered").length} · 접수 ${results.filter(row => row.status === "accepted").length} · 접수 확인 대기 ${results.filter(row => row.status === "receipt_pending").length} · 작업 대기 ${deferred} · 확인필요 ${review.length}`,
     warnings: review.map(row => `${row.memberId || row.id || "worker"}: ${row.reason}`) });
   console.log(JSON.stringify({ ok: true, mode: apply ? "automatic-live-readback" : "dry-run-no-send", results,
     reviewRequired: review.length, deferred,

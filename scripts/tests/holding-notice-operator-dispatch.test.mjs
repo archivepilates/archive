@@ -694,3 +694,46 @@ test("immediate provider readback cannot ready a memo with changed candidate or 
     for (const [name, prior] of h.originalRecords) assert.deepEqual(h.db.docs.get(`${name}/${h.original.plan.id}`), prior);
   }
 });
+
+test("automatic send with an exact pending receipt is not a failure; only later verified delivery releases memo", async () => {
+  for (const initialCode of ["2000", null]) {
+    const h = await periodChangeHarness();
+    h.row.status = "PENDING";
+    h.row.statusCode = initialCode;
+    const result = await h.run();
+    assert.equal(result.receiptPending, true);
+    assert.equal(result.deliveryComplete, false);
+    assert.equal(h.posts.length, 1);
+    const ref = `alimtalkSends/${h.plan.id}`;
+    const send = h.db.docs.get(ref);
+    assert.equal(send.providerOutcome, "accepted_pending_readback");
+    assert.equal(send.holdingMemoStatus, "waiting_acceptance");
+    assert.equal(send.holdingMemoAcceptedMessageId, undefined);
+    assert.equal(send.lastError, null);
+    const onlyGet = (url, method) => {
+      assert.notEqual(method, "POST");
+      return h.request(url, method);
+    };
+    const wait = await reconcileVerifiedOperatorHolding({db:h.db, stamp:()=>CHANGE_NOW.toISOString(), id:h.plan.id, request:onlyGet});
+    assert.equal(wait.receiptPending, true);
+    assert.equal(wait.providerPostCount, 0);
+    h.row.status = "COMPLETE";
+    h.row.statusCode = "4000";
+    const done = await reconcileVerifiedOperatorHolding({db:h.db, stamp:()=>CHANGE_NOW.toISOString(), id:h.plan.id, request:onlyGet});
+    assert.equal(done.deliveryComplete, true);
+    assert.equal(done.providerPostCount, 0);
+    assert.equal(h.db.docs.get(ref).holdingMemoStatus, "ready");
+    assert.equal(h.posts.length, 1);
+  }
+});
+
+test("automatic send still holds a pending receipt with a mismatched identity or terminal error code", async () => {
+  for (const patch of [{status:"PENDING", statusCode:"2000", text:"wrong content"},
+    {status:"PENDING",statusCode:"2002"}, {status:"COMPLETE",statusCode:"5000"}]) {
+    const h = await periodChangeHarness();
+    Object.assign(h.row, patch);
+    await assert.rejects(h.run(), /operator_receipt_identity_or_content_mismatch|holding_memo_acceptance_unverified/);
+    assert.equal(h.db.docs.get(`alimtalkSends/${h.plan.id}`).holdingMemoStatus, "waiting_acceptance");
+    assert.equal(h.posts.length, 1);
+  }
+});
