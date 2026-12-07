@@ -1,5 +1,7 @@
 import { IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_ATTENDEE_POLICY,
   INSTRUCTOR_ORDER_JOINT_HOLD_REASON as holdReason, orderFingerprint, orderLedgerId } from './imweb-instructor-order-policy.mjs';
+import { historicalDisplayBinding } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/historicalReviewDisplay.ts';
+import { historicalPaidOrderStillClear } from './instructor-order-display-proof.mjs';
 
 const MAX_EXACT_READS = 4;
 const fingerprintPattern = /^[a-f0-9]{64}$/;
@@ -37,6 +39,9 @@ async function readHeldFamily(db, no, storedFingerprint, now) {
     const resolution = historicalHoldBinding(ledger, no, storedFingerprint, now);
     if (!resolution) return null;
     let memoReviews = 0;
+    const bindings = [];
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul',
+      year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
     for (const { registrationId: id } of resolution.attendees) {
       const [registration, job, forms] = await Promise.all([
         tx.get(db.collection('instructorLessonRegistrations').doc(id)),
@@ -62,14 +67,16 @@ async function readHeldFamily(db, no, storedFingerprint, now) {
         })
         || !['verified', 'not_required', 'review_required'].includes(reg.steps?.memo?.status)) return null;
       if (reg.steps?.memo?.status === 'review_required') memoReviews++;
+      const binding = historicalDisplayBinding(id, reg, ledger, policy.studioId, today);
+      if (binding) bindings.push(binding);
     }
-    return { attendeeCount: resolution.attendees.length, memoReviews };
+    return { attendeeCount: resolution.attendees.length, memoReviews, bindings, ledger };
   }, { readOnly: true });
 }
 
 // Classify reporting only; neither a historical hold nor a new mismatch releases any work.
 export async function classifyInstructorOrderHealthHolds(db, { issues, fingerprints, scannedOrderNos, watch,
-  now = new Date(), readOrder }) {
+  now = new Date(), readOrder, onDisplayVerified, clock = Date.now }) {
   const actionableIssues = { ...issues };
   const historicalHolds = {};
   const candidates = Object.entries(issues).filter(([no, reason]) => /^\d{15}$/.test(no) && reason === holdReason
@@ -82,7 +89,11 @@ export async function classifyInstructorOrderHealthHolds(db, { issues, fingerpri
       actionableIssues[no] = '과거 공동 보류 이후 홈페이지 주문 원본이 변경됐습니다. 운영자 확인 필요';
       continue;
     }
-    historicalHolds[no] = { type: 'verified_historical_joint_hold', ...held };
+    historicalHolds[no] = { type: 'verified_historical_joint_hold', attendeeCount: held.attendeeCount, memoReviews: held.memoReviews };
+    if (onDisplayVerified && historicalPaidOrderStillClear(source, held.ledger)) {
+      const checkedAt = clock();
+      for (const binding of held.bindings) onDisplayVerified({ binding, checkedAt });
+    }
     delete actionableIssues[no];
   }
   return { actionableIssues, historicalHolds };

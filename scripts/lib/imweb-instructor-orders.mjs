@@ -266,6 +266,7 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
 export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '', force = false, read = imwebOrderRead,
   recordStatus = recordAutomationStatus, attention = notifyAttention,
   notify = event => sendAutomationHealthEmail(emailContext, event),
+  publishDisplay,
   stateDir = archiveAutomationPath('automation/imweb-instructor-orders') } = {}) {
   if (!apply) {
     const orders = orderNo ? [readImwebOrder(orderNo, read)] : readRecentImwebOrders(read);
@@ -275,12 +276,19 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
   }
   await mkdir(stateDir, { recursive: true });
   const release = await acquireStudioMateBrowserLock({ lockPath: path.join(stateDir, 'scan.lock'), owner: 'imweb-instructor-order-scan', waitMs: 0, staleMs: 10 * 60 * 1000 });
+  let displayAttemptAt = 0;
+  const publish = async observed => {
+    if (!displayAttemptAt || !publishDisplay) return;
+    try { await publishDisplay(db, { observed, attemptedAt: displayAttemptAt }); }
+    catch { console.warn('강사레슨 표시용 확인 기록 갱신 실패. 기존 근거는 만료됩니다.'); }
+  };
   try {
     const file = path.join(stateDir, 'state.json');
     let state = {};
     try { state = JSON.parse(await readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (!force && !orderNo && Date.now() - (state.attemptedAt || 0) < policy.intervalMs) return { ok: true, skipped: 'throttled' };
     state.attemptedAt = Date.now();
+    if (!orderNo && !force && publishDisplay) displayAttemptAt = state.attemptedAt;
     await writeFile(file, JSON.stringify(state), { mode: 0o600 });
     const orders = orderNo ? [readImwebOrder(orderNo, read)] : readRecentImwebOrders(read);
     const fingerprints = state.fingerprints || {};
@@ -306,10 +314,12 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
       const assessment = assessInstructorOrder(fresh);
       if (assessment.lessonDate) watch[order.orderNo] = Date.parse(`${assessment.lessonDate}T23:59:59+09:00`) + 86400000;
     }
+    const observedDisplay = [];
     const { actionableIssues, historicalHolds } = orderNo
       ? { actionableIssues: issues, historicalHolds: {} }
       : await classifyInstructorOrderHealthHolds(db, { issues, fingerprints, watch,
-        scannedOrderNos: new Set(orders.map(order => String(order.orderNo))), readOrder: no => readImwebOrder(no, read) });
+        scannedOrderNos: new Set(orders.map(order => String(order.orderNo))), readOrder: no => readImwebOrder(no, read),
+        ...(displayAttemptAt ? { onDisplayVerified: proof => observedDisplay.push(proof) } : {}) });
     const historicalHoldCount = Object.keys(historicalHolds).length;
     const historicalMemoReviewCount = Object.values(historicalHolds).reduce((count, hold) => count + hold.memoReviews, 0);
     const result = { ok: Object.keys(actionableIssues).length === 0, mode: 'apply', scanned: orders.length, items,
@@ -317,6 +327,7 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     const next = { attemptedAt: Date.now(), fingerprints, watch, issues, result };
     await writeFile(`${file}.tmp`, JSON.stringify(next), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
+    await publish(observedDisplay);
     const warnings = Object.entries(actionableIssues).map(([no, reason]) => `${no}: ${reason}`);
     if (historicalMemoReviewCount) warnings.push(`별도 회원 메모 확인필요 ${historicalMemoReviewCount}건 (발급·안내 재처리 아님)`);
     await recordStatus(db, { automationId: 'imweb-instructor-lesson-orders', title: '홈페이지 강사레슨 자동접수', ownerArea: 'instructor-lessons',
@@ -328,6 +339,7 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     if (!result.ok) await attention(stateDir, Object.entries(actionableIssues).map(([no, reason]) => `${no}: ${reason}`).join('\n'));
     return result;
   } catch (error) {
+    await publish([]);
     let alert;
     try {
       // A one-order manual check cannot clear or count toward the scheduled scan incident.

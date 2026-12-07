@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 const JOINT_HOLD = "다인 주문 변경·환불·취소 또는 수강자 연결 불일치: 공동 처리 보류";
-const MAX_PROOF_AGE_MS = 12 * 60_000;
+export const MAX_HISTORICAL_DISPLAY_PROOF_AGE_MS = 12 * 60_000;
+export const HISTORICAL_DISPLAY_PROOF_SOURCE = "imweb_order_native_attendance_solapi_delivery_v1";
 const ROW_ID = /^ilr_[a-f0-9]{24}$/;
 const ORDER_ID = /^\d{15}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -76,11 +77,14 @@ export function readHistoricalDisplayProof(
   const checkedAt = timestampMs(value?.checkedAt);
   const expiresAt = timestampMs(value?.expiresAt);
   if (value?.version !== 1 || value.studioId !== studioId || value.status !== "verified"
-    || value.source !== "imweb_order_native_attendance_solapi_delivery_v1"
+    || value.source !== HISTORICAL_DISPLAY_PROOF_SOURCE
     || !Number.isFinite(checkedAt) || !Number.isFinite(expiresAt) || !Number.isFinite(nowMs)
-    || nowMs < checkedAt || nowMs >= expiresAt || expiresAt - checkedAt > MAX_PROOF_AGE_MS
-    || !Array.isArray(value.bindings) || !value.bindings.length || value.bindings.length > 40
-    || !value.bindings.every(digest => typeof digest === "string" && DIGEST.test(digest))
+    || nowMs < checkedAt || nowMs >= expiresAt || expiresAt - checkedAt > MAX_HISTORICAL_DISPLAY_PROOF_AGE_MS
+    || !Array.isArray(value.completionBindings) || !value.completionBindings.length || value.completionBindings.length > 40
+    || !value.completionBindings.every(digest => typeof digest === "string" && DIGEST.test(digest))
+    || new Set(value.completionBindings).size !== value.completionBindings.length
+    || !Array.isArray(value.bindings) || !value.bindings.length || value.bindings.length > value.completionBindings.length
+    || !value.bindings.every(digest => typeof digest === "string" && value.completionBindings.includes(digest))
     || new Set(value.bindings).size !== value.bindings.length) return null;
   return { validUntil: expiresAt, bindings: new Set(value.bindings) };
 }
