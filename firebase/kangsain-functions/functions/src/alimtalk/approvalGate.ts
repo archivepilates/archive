@@ -13,6 +13,10 @@ import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
 import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
 import {
+  isReservationOnlyProfile, RESERVATION_DUPLICATE_CANCELLATION,
+  selectReservationOpenRecipients, verifiedReservationOpenProfileAliases,
+} from "./reservationOpenRecipients";
+import {
   alimtalkApprovalId,
   alimtalkApprovalSnapshotKey,
   approvalDeltaId,
@@ -46,7 +50,7 @@ export interface AlimtalkApprovalResult {
 }
 
 interface ApprovalDoc extends ApprovalBatchSnapshot {
-  status: "pending" | "approved";
+  status: "pending" | "approved" | "cancelled";
   candidateIds: string[];
   candidateCount: number;
   candidateLines?: string[];
@@ -65,19 +69,51 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
   today: string;
   candidates: AlimtalkCandidateDoc[];
   approvalScope?: "daily" | "reservation_open";
+  reservationOpenReplacement?: { oldApprovalId: string; expectedCount: number };
 }): Promise<AlimtalkApprovalResult> {
   const approvalScope = input.approvalScope || "daily";
   const rootId = alimtalkApprovalId(input.studioId, input.today, approvalScope);
-  const candidates = input.candidates.filter(
+  const eligible = input.candidates.filter(
     (candidate) =>
       usesAlimtalkBatchApproval(candidate) &&
       candidate.studioId === input.studioId &&
       (candidate.type === "reservation_open" ? "reservation_open" : "daily") === approvalScope &&
       ["candidate", "reviewed", "failed"].includes(candidate.status),
   );
+  const candidates = approvalScope === "reservation_open"
+    ? selectReservationOpenRecipients(eligible, input.studioId, input.today)
+    : eligible;
   const result = await db.runTransaction(async (tx): Promise<AlimtalkApprovalResult> => {
     const batches = await readApprovalBatches(tx, rootId);
-    const partition = partitionApprovalCandidates(candidates, batches);
+    let replacementId: string | undefined;
+    if (input.reservationOpenReplacement) {
+      const old = batches[0];
+      if (approvalScope !== "reservation_open" || input.reservationOpenReplacement.oldApprovalId !== rootId
+        || batches.length !== 1 || old.status !== "cancelled" || old.cancellationReason !== RESERVATION_DUPLICATE_CANCELLATION
+        || old.snapshotVersion !== 1 || !old.targets?.length || old.targets.length > 500
+        || !old.targets.every(target => target.status === "included")
+        || candidates.length < APPROVAL_THRESHOLD || candidates.length !== input.reservationOpenReplacement.expectedCount) {
+        throw new Error("reservation_open_replacement_scope_review");
+      }
+      const fresh = await readReservationOpenCohort(tx, input.studioId, input.today);
+      if (!sameReservationOpenTargets(snapshotTargets(candidates), fresh)) {
+        throw new Error("reservation_open_replacement_cohort_changed");
+      }
+      const oldKeys = new Map(old.targets.map(target => [target.candidateId, target.snapshotKey]));
+      if (oldKeys.size !== old.targets.length
+        || candidates.some(candidate => oldKeys.get(candidate.candidateId) !== alimtalkApprovalSnapshotKey(candidate))) {
+        throw new Error("reservation_open_replacement_original_targets_changed");
+      }
+      const sendRefs = old.targets.map(target => refs.alimtalkSend(target.candidateId));
+      const sends = await tx.getAll(...sendRefs);
+      if (sends.some(s => s.exists)) throw new Error("reservation_open_replacement_send_history");
+      replacementId = rootId;
+    }
+    const partition = partitionApprovalCandidates(candidates, batches, replacementId);
+    // Reservation-open has one live cohort per opening; a delta cannot silently add recipients.
+    if (approvalScope === "reservation_open" && batches.length && !replacementId && partition.additions.length) {
+      throw new Error("reservation_open_existing_cohort_review");
+    }
     if (!batches.length && partition.additions.length < APPROVAL_THRESHOLD) {
       return {
         required: false,
@@ -98,11 +134,7 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
         approvalScope,
         status: "pending",
         snapshotVersion: 1,
-        targets: partition.additions.map((candidate) => ({
-          candidateId: candidate.candidateId,
-          snapshotKey: alimtalkApprovalSnapshotKey(candidate),
-          status: "included",
-        })),
+        targets: snapshotTargets(partition.additions),
         candidateIds: partition.additions.map((candidate) => candidate.candidateId),
         candidateCount: partition.additions.length,
         candidateLines: partition.additions.map(candidateLine),
@@ -110,6 +142,7 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
         tokenHash: "",
         createdAt: timestamp,
         updatedAt: timestamp,
+        ...(replacementId ? { replacesApprovalId: replacementId } : {}),
       };
       tx.create(approvalRef(createdId), doc);
       if (batches.length) {
@@ -154,7 +187,8 @@ async function notifyPendingApproval(approvalId: string): Promise<boolean> {
       current.status !== "pending" ||
       current.snapshotVersion !== 1 ||
       current.emailSentAt ||
-      (current.emailAttemptAt && Date.now() - current.emailAttemptAt.toMillis() < 300_000)
+      (current.emailAttemptAt && (current.approvalScope === "reservation_open"
+        || Date.now() - current.emailAttemptAt.toMillis() < 300_000))
     )
       return null;
     tx.update(ref, { tokenHash: tokenHash(token), emailAttemptAt: nowTimestamp() });
@@ -172,7 +206,7 @@ async function notifyPendingApproval(approvalId: string): Promise<boolean> {
     await finishAttempt({ emailSentAt: nowTimestamp() });
     return true;
   } catch (error) {
-    await finishAttempt({ emailAttemptAt: null });
+    if (approval.approvalScope !== "reservation_open") await finishAttempt({ emailAttemptAt: null });
     throw error;
   }
 
@@ -211,6 +245,11 @@ export async function approveAlimtalkBatchHandler(request: Request, response: Re
     response.status(409).send("고정된 승인 스냅샷이 없습니다. 새 승인 요청이 필요합니다.");
     return;
   }
+  if (approval.approvalScope === "reservation_open"
+    && (approval.status !== "pending" || approval.sourceDate !== todayKst())) {
+    response.status(409).send("이 예약 오픈 승인 요청은 더 이상 사용할 수 없습니다.");
+    return;
+  }
   if (request.method === "GET") {
     response.status(200).send(approvalConfirmationHtml(approvalId, token, approval));
     return;
@@ -224,6 +263,19 @@ export async function approveAlimtalkBatchHandler(request: Request, response: Re
       !["pending", "approved"].includes(current.status)
     )
       return null;
+    if (current.approvalScope === "reservation_open") {
+      if (current.status !== "pending" || current.sourceDate !== todayKst()) return null;
+      try {
+        const fresh = await readReservationOpenCohort(tx, current.studioId, current.sourceDate);
+        if (!sameReservationOpenTargets(current.targets || [], fresh)) return null;
+      } catch (error) {
+        logger.warn("Reservation-open approval blocked", {
+          reason: error instanceof Error && /^reservation_open_[a-z_]+$/.test(error.message)
+            ? error.message : "cohort_read_failed",
+        });
+        return null;
+      }
+    }
     if (current.status === "pending")
       tx.update(ref, {
         status: "approved",
@@ -259,6 +311,49 @@ export async function approveAlimtalkBatchHandler(request: Request, response: Re
     .send(
       `ARCHIVE IN 알림톡 발송 승인 완료\n\n큐 전환: ${queued}건\n처리: ${processSummary.processed}건\n발송 성공: ${processSummary.sent}건\n발송 실패: ${processSummary.failed}건\n템플릿 상태 재시도 대기: ${processSummary.deferred}건`,
     );
+}
+
+function snapshotTargets(candidates: AlimtalkCandidateDoc[]): NonNullable<ApprovalBatchSnapshot["targets"]> {
+  return candidates.map((candidate) => ({
+    candidateId: candidate.candidateId,
+    snapshotKey: alimtalkApprovalSnapshotKey(candidate),
+    status: "included",
+  }));
+}
+
+export function sameReservationOpenTargets(
+  targets: NonNullable<ApprovalBatchSnapshot["targets"]>, candidates: AlimtalkCandidateDoc[],
+): boolean {
+  const byId = new Map(targets.map(target => [target.candidateId, target]));
+  return targets.length > 0 && targets.length === byId.size && targets.length === candidates.length
+    && candidates.every(candidate => {
+      const target = byId.get(candidate.candidateId);
+      return target?.status === "included" && target.snapshotKey === alimtalkApprovalSnapshotKey(candidate);
+    });
+}
+
+export async function readReservationOpenCohort(
+  tx: FirebaseFirestore.Transaction, studioId: string, date: string,
+): Promise<AlimtalkCandidateDoc[]> {
+  const snap = await tx.get(refs.alimtalkCandidates().where("sourceDate", "==", date)
+    .where("type", "==", "reservation_open").where("studioId", "==", studioId).limit(501));
+  if (snap.size >= 501) throw new Error("reservation_open_candidate_limit");
+  const candidates = snap.docs.map(doc => {
+    const row = doc.data();
+    if (row.candidateId !== doc.id) throw new Error("reservation_open_candidate_id_mismatch");
+    return row;
+  }).filter(row => ["candidate", "reviewed", "failed"].includes(row.status));
+  if (!candidates.length) return [];
+  const memberIds = [...new Set(candidates.map(row => row.memberId))];
+  if (memberIds.some(id => !id || id.includes("/"))) throw new Error("reservation_open_profile_identity_review");
+  const profiles = await tx.getAll(...memberIds.map(id => refs.memberProfile(id)));
+  const documents = profiles.flatMap(doc => {
+    const profile = doc.data();
+    return profile?.studioId === studioId ? [{ id: doc.id, profile }] : [];
+  });
+  const references = new Set(documents.filter(doc => isReservationOnlyProfile(doc.profile)).map(doc => doc.id));
+  const eligible = candidates.filter(row => !references.has(row.memberId));
+  return selectReservationOpenRecipients(eligible, studioId, date, verifiedReservationOpenProfileAliases(documents, eligible));
 }
 
 async function queueApprovedCandidates(approval: ApprovalDoc): Promise<number> {

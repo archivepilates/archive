@@ -56,7 +56,18 @@ export async function inspectAutoSendabilityIssue(candidate: AlimtalkCandidateDo
   return evaluateAutoSendability(candidate, today, { readOnly: true });
 }
 
-async function evaluateAutoSendability(candidate: AlimtalkCandidateDoc, today: string, options: { readOnly?: boolean } = {}): Promise<string> {
+export async function inspectReservationOpenSendabilityIssue(
+  candidate: AlimtalkCandidateDoc, today: string, verifiedTemplate: AlimtalkTemplateState,
+): Promise<string> {
+  if (candidate.type !== "reservation_open" || verifiedTemplate.templateCode !== candidate.templateCode
+    || verifiedTemplate.source !== "solapi" || verifiedTemplate.status !== "APPROVED") {
+    return "예약 오픈 템플릿 검증 필요";
+  }
+  return evaluateAutoSendability(candidate, today, { readOnly: true, verifiedReservationTemplate: verifiedTemplate });
+}
+
+async function evaluateAutoSendability(candidate: AlimtalkCandidateDoc, today: string,
+  options: { readOnly?: boolean; verifiedReservationTemplate?: AlimtalkTemplateState } = {}): Promise<string> {
   if (candidate.type === "onsite_welcome") return "현장 웰컴 신규 발송 종료";
   if (isHoldingNoticeCandidate(candidate)) return holdingClaimIssue(candidate);
   // A test override does not turn an outdoor booking into a regular group lesson.
@@ -99,7 +110,9 @@ async function evaluateAutoSendability(candidate: AlimtalkCandidateDoc, today: s
     reservationOpenTemplateContractIssue(candidate);
   if (templateContractIssue) return templateContractIssue;
   if (rule?.requiresApprovedTemplate) {
-    const readiness = await alimtalkTemplateReadiness(candidate.templateCode, options);
+    const readiness = options.verifiedReservationTemplate
+      ? { approved: true, retryable: false, state: options.verifiedReservationTemplate }
+      : await alimtalkTemplateReadiness(candidate.templateCode, options);
     if (readiness.retryable) {
       return `${RETRYABLE_TEMPLATE_STATUS_PREFIX} ${candidate.templateCode}`;
     }

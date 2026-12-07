@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "edd19dc66c7959309078e6fd1c7c2759c2bc75e581c0c93e97a7a09850134016",
+  "policyFingerprint": "b5d979ecd0f64b5d568b9c4cb2876dfe8d6090e552d5744c5f8a17e7eb5ac273",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -18,11 +18,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalGate.ts",
-      "sha256": "c9cec394b258b330e33f352e7abd15d3ce73d23954d2f3c96e180faf567e6c28"
+      "sha256": "cb47c3996f25e830a9ef92d753d6429d18a69692ad487bb4d96649fb49471f83"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalPolicy.ts",
-      "sha256": "d2b2f5605f4d0e5db731c21df7aefcdf442c3d232f9138a7d5bfc8ce04eb212b"
+      "sha256": "6a9533c124c404e8ac3aeb222e715a5efacd925ac877f4a2831405bd05ab56c3"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalStore.ts",
@@ -34,7 +34,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/eligibility.ts",
-      "sha256": "08497229329182e2c1916a40873ef5d789d894269b68bfb39f3414d31ca6a4f1"
+      "sha256": "d5370c57d56933559e99255492c0fa9aad9142a64aa7360358338102dd41c859"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/longAbsencePolicy.ts",
@@ -54,11 +54,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates.ts",
-      "sha256": "25a56980fd7373c5100bc3ebaae420f0dc42be864cc8af531d76f0627265f14b"
+      "sha256": "4741d1b6e139cfe8f1e2eb73f172f5c4c3ddfd16b9587374914472926f960877"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/recipientExclusion.ts",
-      "sha256": "dca411c5b6e9a6aae099bdda21d332b5902a3d5688dfa06abe49dd7ee95417e0"
+      "sha256": "e6390cee8371e88e62c17c05277811e8a432472debed79efc5ffed8bed930cb5"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard.ts",

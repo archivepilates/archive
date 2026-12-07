@@ -70,6 +70,11 @@ export async function currentAutomaticMemberExclusionReason(candidate: AlimtalkC
     loadActiveStaffPhones(candidate.studioId),
   ]);
   const profile = profileSnap?.data();
+  if (candidate.type === "reservation_open" && (
+    !profile || profile.studioId !== candidate.studioId || profile.memberId !== candidate.memberId
+    || profile.name !== candidate.memberName || normalizeRecipientPhone(profile.phone || "") !== normalizeRecipientPhone(candidate.memberPhone)
+    || (profile as MemberProfileDoc & { externalActionEligible?: boolean }).externalActionEligible === false
+  )) return "예약 오픈 수신자 원본 변경 확인 필요";
   const staffIssue = automaticMemberExclusionReason(
     {
       memberId: candidate.memberId,
