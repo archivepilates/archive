@@ -8,10 +8,11 @@ import { verifyInstructorPaidOrder } from '../lib/imweb-instructor-order-source.
 import { assertExistingInstructorTicketBinding } from '../lib/instructor-ticket-issue-evidence.mjs';
 import { assertOrderContactBinding, buildOrderContactBinding } from '../lib/instructor-signup-order-identity.mjs';
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred, MemberDispatchDeferredError } from '../lib/member-dispatch-window.mjs';
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable } from '../lib/studiomate-registration-flow.mjs';
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput } from '../lib/studiomate-registration-flow.mjs';
 import { INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID, INSTRUCTOR_LESSON_TICKET_NAME,
   INSTRUCTOR_LESSON_TICKET_PRICE, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
-  staleExternalActionStatus, deriveInstructorLessonRegistrationState, isInstructorLessonWaitlist } from '../lib/instructor-lesson-registration-contract.mjs';
+  staleExternalActionStatus, deriveInstructorLessonRegistrationState, isInstructorLessonWaitlist,
+  isInstructorMemberGrade } from '../lib/instructor-lesson-registration-contract.mjs';
 
 const require = createRequire(new URL('../../firebase/kangsain-functions/functions/package.json', import.meta.url));
 const ts = require('typescript');
@@ -266,7 +267,7 @@ for (const issue of ['missing manifest', 'changed source', 'purchaser recipient'
   });
 }
 
-function nativeBoundary(tree, name) {
+function nativeBoundary(tree, name, { includePreparation = false } = {}) {
   const statements = [...declaration(tree, name).body.statements];
   const mark = statements.findIndex(n => n.getText(tree).includes('await startExternalEffect('));
   const click = statements.findIndex((n, i) => i > mark && n.getText(tree).includes('.click()'));
@@ -281,26 +282,65 @@ function nativeBoundary(tree, name) {
     assert.match(source, /assertMemberDispatchAllowed\(\)/);
   }
   if (name === 'createInstructorMember') assert.match(beforeMark, /await assertNewMemberForm\(page,/);
-  return statements.slice(verify, click + 1).map(n => n.getText(tree)).join('\n');
+  return statements.slice(includePreparation ? 0 : verify, click + 1).map(n => n.getText(tree)).join('\n');
 }
 
-function nativeBoundaryContext(job, button) {
+const LEGACY_PHONE = { placeholder: '휴대폰 번호' };
+const NEW_PHONE = { placeholder: '휴대폰 번호를 입력해주세요', type: 'text', maxLength: 14 };
+
+function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fills = [] } = {}) {
   const config = { baseUrl: 'https://synthetic.invalid' };
+  const input = (kind, initial, fields = [{}]) => {
+    let value = initial;
+    return { count: async () => fields.length, inputValue: async () => value,
+      isVisible: async () => true, isEditable: async () => true, evaluate: async fn => fn(fields[0]),
+      fill: async next => { value = next; fills.push(kind); } };
+  };
+  const names = input('name', job.memberName), phones = input('phone', job.memberPhone, phoneFields);
+  const gradeInput = { first: () => gradeInput, click: async () => {}, inputValue: async () => '강사회원' };
+  const option = { first: () => option, filter: () => option, count: async () => 1, waitFor: async () => {}, click: async () => {} };
   const page = {
     url: () => `${config.baseUrl}/users/create`,
+    goto: async url => assert.equal(url, page.url()),
     locator: selector => {
-      const values = {
-        'input[placeholder="이름을 입력해주세요"]': job.memberName,
-        'input[placeholder="휴대폰 번호"]': job.memberPhone,
-      };
-      assert.ok(Object.hasOwn(values, selector), `Unexpected form selector: ${selector}`);
-      return { count: async () => 1, inputValue: async () => values[selector] };
+      if (selector === 'input[placeholder="이름을 입력해주세요"]') return { ...names, first: () => names };
+      if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') return phones;
+      if (selector === '.member-form__header__user-grade') return { first: () => ({ locator: () => gradeInput }) };
+      if (selector === '.el-select-dropdown__item:visible') return option;
+      assert.fail(`Unexpected form selector: ${selector}`);
     },
     getByRole: () => ({ ...button, count: async () => 1, isEnabled: async () => true }),
     waitForResponse: async () => ({}),
   };
-  return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm,
-    assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone };
+  return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm, getNewMemberPhoneInput,
+    assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
+    isInstructorMemberGrade, URL };
+}
+
+for (const [label, phoneFields, allowed] of [
+  ['legacy', [LEGACY_PHONE], true],
+  ['new', [NEW_PHONE], true],
+  ['ambiguous', [LEGACY_PHONE, NEW_PHONE], false],
+]) {
+  test(`native worker resolves the ${label} phone controls before claiming member creation`, async () => {
+    const f = fixture(), calls = [], fills = [];
+    const job = { ...f.job, nativeDispatch: { attempted: false } };
+    const run = vm.runInNewContext(
+      `(async()=>{${nativeBoundary(parsed(WORKER), 'createInstructorMember', { includePreparation: true })}})`,
+      {
+        db: f.db, job, ref: {},
+        verifyInstructorPaidOrder: async (...args) => { calls.push('verify'); await f.verify(...args); },
+        assertMemberDispatchAllowed: () => assertMemberDispatchAllowed(NOW.getTime()),
+        startExternalEffect: async () => { calls.push('mark'); },
+        ...nativeBoundaryContext(job, { click: async () => { calls.push('click'); } }, { phoneFields, fills }),
+      },
+    );
+    if (allowed) await run();
+    else await assert.rejects(run(), /one visible editable phone input/);
+    assert.deepEqual(fills, allowed ? ['name', 'phone'] : []);
+    assert.deepEqual(calls, allowed ? ['verify', 'mark', 'click'] : []);
+    assert.equal(job.nativeDispatch.attempted, allowed);
+  });
 }
 
 for (const name of ['createInstructorMember', 'issueInstructorLessonTicket']) {
