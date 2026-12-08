@@ -164,13 +164,22 @@ function formPage(overrides = {}) {
   const state = {
     url: CREATE_URL, nameCount: 1, saveCount: 1, enabled: true,
     name: "  Synthetic Member  ", phone: "010-0000-0000",
-    phoneFields: [{ placeholder: "휴대폰 번호" }], ...overrides,
+    phoneFields: [{ placeholder: "휴대폰 번호" }], gradeCount: 1, gradeInputCount: 1,
+    gradeVisible: true, gradeEnabled: true, grade: "강사회원", ...overrides,
   };
   const control = (count, value) => ({ count: async () => count, inputValue: async () => value });
   return {
     url: () => state.url,
     locator(selector) {
       if (selector === 'input[placeholder="이름을 입력해주세요"]') return control(state.nameCount, state.name);
+      if (selector === ".member-form__header__user-grade, .member-form__fields__user-grade") return {
+        count: async () => state.gradeCount,
+        locator: selector => {
+          assert.equal(selector, 'input[placeholder="선택"]');
+          return { ...control(state.gradeInputCount, state.grade),
+            isVisible: async () => state.gradeVisible, isEnabled: async () => state.gradeEnabled };
+        },
+      };
       if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') {
         const matches = state.phoneFields.filter(({ placeholder }) =>
           ["휴대폰 번호", "휴대폰 번호를 입력해주세요"].includes(placeholder));
@@ -240,6 +249,12 @@ for (const [label, phoneFields] of [
 
 for (const [label, overrides] of [
   ["disabled save", { enabled: false }],
+  ["missing grade", { gradeCount: 0 }],
+  ["two grade layouts", { gradeCount: 2 }],
+  ["duplicate grade input", { gradeInputCount: 2 }],
+  ["hidden grade", { gradeVisible: false }],
+  ["disabled grade", { gradeEnabled: false }],
+  ["wrong selected grade", { grade: "일반회원" }],
   ["different name", { name: "Synthetic Other Member" }],
   ["missing name", { name: "" }],
   ["different phone", { phone: "010-0000-0001" }],

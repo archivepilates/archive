@@ -8,7 +8,7 @@ import { verifyInstructorPaidOrder } from '../lib/imweb-instructor-order-source.
 import { assertExistingInstructorTicketBinding } from '../lib/instructor-ticket-issue-evidence.mjs';
 import { assertOrderContactBinding, buildOrderContactBinding } from '../lib/instructor-signup-order-identity.mjs';
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred, MemberDispatchDeferredError } from '../lib/member-dispatch-window.mjs';
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput } from '../lib/studiomate-registration-flow.mjs';
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput } from '../lib/studiomate-registration-flow.mjs';
 import { INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID, INSTRUCTOR_LESSON_TICKET_NAME,
   INSTRUCTOR_LESSON_TICKET_PRICE, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
   staleExternalActionStatus, deriveInstructorLessonRegistrationState, isInstructorLessonWaitlist,
@@ -297,7 +297,8 @@ function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fill
       fill: async next => { value = next; fills.push(kind); } };
   };
   const names = input('name', job.memberName), phones = input('phone', job.memberPhone, phoneFields);
-  const gradeInput = { first: () => gradeInput, click: async () => {}, inputValue: async () => '강사회원' };
+  const gradeInput = { click: async () => {}, inputValue: async () => '강사회원',
+    count: async () => 1, isVisible: async () => true, isEnabled: async () => true };
   const option = { first: () => option, filter: () => option, count: async () => 1, waitFor: async () => {}, click: async () => {} };
   const page = {
     url: () => `${config.baseUrl}/users/create`,
@@ -305,14 +306,19 @@ function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fill
     locator: selector => {
       if (selector === 'input[placeholder="이름을 입력해주세요"]') return { ...names, first: () => names };
       if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') return phones;
-      if (selector === '.member-form__header__user-grade') return { first: () => ({ locator: () => gradeInput }) };
+      if (selector === '.member-form__header__user-grade, .member-form__fields__user-grade') return {
+        count: async () => 1, locator: child => {
+          assert.equal(child, 'input[placeholder="선택"]');
+          return gradeInput;
+        },
+      };
       if (selector === '.el-select-dropdown__item:visible') return option;
       assert.fail(`Unexpected form selector: ${selector}`);
     },
     getByRole: () => ({ ...button, count: async () => 1, isEnabled: async () => true }),
     waitForResponse: async () => ({}),
   };
-  return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm, getNewMemberPhoneInput,
+  return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
     assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
     isInstructorMemberGrade, URL };
 }

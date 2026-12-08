@@ -1,5 +1,5 @@
 import { assertMemberDispatchAllowed } from "./member-dispatch-window.mjs";
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput, observeMemberSave } from "./studiomate-registration-flow.mjs";
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./studiomate-registration-flow.mjs";
 import { issuedInstructorTicketId, instructorTicketResponseDiagnostics } from "./instructor-ticket-issue-evidence.mjs";
 
 const BASE = "https://arcpilates.studiomate.kr";
@@ -130,7 +130,7 @@ export async function createInstructorMember(page, input, options) {
   const phoneInput = await getNewMemberPhoneInput(page, BASE);
   await nameInput.fill(identity.memberName);
   await phoneInput.fill(identity.memberPhone);
-  const grade = page.locator(".member-form__header__user-grade").first().locator('input[placeholder="선택"]').first();
+  const grade = await getNewMemberGradeInput(page, BASE);
   await grade.click();
   const option = page.locator(".el-select-dropdown__item:visible").filter({ hasText: /^강사회원$/ });
   await option.first().waitFor({ state: "visible", timeout: 15000 });
