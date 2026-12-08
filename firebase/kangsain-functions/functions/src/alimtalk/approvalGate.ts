@@ -11,6 +11,7 @@ import { autoSendabilityIssue } from "./eligibility";
 import { processAlimtalkQueue } from "./processAlimtalkQueue";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
+import { isTicketFactNotice } from "./ticketNoticePolicy";
 import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
 import {
   isReservationOnlyProfile, RESERVATION_DUPLICATE_CANCELLATION,
@@ -109,7 +110,17 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
       if (sends.some(s => s.exists)) throw new Error("reservation_open_replacement_send_history");
       replacementId = rootId;
     }
-    const partition = partitionApprovalCandidates(candidates, batches, replacementId);
+    const ticketCandidates = candidates.filter(candidate => isTicketFactNotice(candidate.type));
+    const ticketDocs = ticketCandidates.length
+      ? await tx.getAll(...ticketCandidates.map(candidate => refs.alimtalkCandidate(candidate.candidateId))) : [];
+    const currentTickets = new Map(ticketDocs.map(doc => [doc.id, doc.data()]));
+    const currentCandidates = candidates.filter(candidate => {
+      if (!isTicketFactNotice(candidate.type)) return true;
+      const current = currentTickets.get(candidate.candidateId);
+      return current?.candidateId === candidate.candidateId && ["candidate", "reviewed", "failed"].includes(current.status)
+        && alimtalkApprovalSnapshotKey(current) === alimtalkApprovalSnapshotKey(candidate);
+    });
+    const partition = partitionApprovalCandidates(currentCandidates, batches, replacementId);
     // Reservation-open has one live cohort per opening; a delta cannot silently add recipients.
     if (approvalScope === "reservation_open" && batches.length && !replacementId && partition.additions.length) {
       throw new Error("reservation_open_existing_cohort_review");

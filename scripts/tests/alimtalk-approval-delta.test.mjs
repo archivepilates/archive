@@ -249,6 +249,7 @@ function harness(options = {}) {
       },
     },
     "./rebuildAlimtalkCandidates": {
+      isUnattemptedTicketFactDraft: (row) => row.status === "candidate" && !row.attempts && !row.queuedBy && !row.sentAt,
       rebuildAlimtalkCandidatesForRange: async () => ({
         candidateIds: rebuilt.map((item) => item.candidateId),
         candidates: rebuilt.length,
@@ -303,6 +304,7 @@ function harness(options = {}) {
               "./approvalGate",
               "./reservationOpenRecipients",
               "./testRecipients",
+              "./ticketNoticePolicy",
             ].includes(id)
           )
             return load(id.slice(2));
@@ -431,13 +433,15 @@ function harness(options = {}) {
       rebuilt = items;
       this.seedCandidates(items);
     },
-    require: (candidates, approvalScope = "daily") =>
-      gate.requireApprovalForLargeAlimtalkBatch({
+    require: (candidates, approvalScope = "daily") => {
+      if (approvalScope === "daily") candidates.forEach(item => store.seed(candidatePath(item.candidateId), item));
+      return gate.requireApprovalForLargeAlimtalkBatch({
         studioId: "5330",
         today: DATE,
         candidates,
         approvalScope,
-      }),
+      });
+    },
     approve(id = ROOT_ID) {
       store.seed(approvalPath(id), {
         ...store.get(approvalPath(id)),
@@ -685,6 +689,7 @@ test("approval callback queues only original eligible IDs, not regenerated, remo
       item.memberId === "member-5" ? "removed ticket" : "",
   });
   await h.require(ten());
+  for (const id of ["1", "7", "9", "10"]) h.store.seed(candidatePath(`candidate-${id}`), undefined);
   h.seedCandidates([
     candidate("1", { candidateId: "regenerated" }),
     candidate("2", { status: "skipped" }),
@@ -978,6 +983,49 @@ test("ticket-fact template hold stays reviewed with its dedicated reason, never 
   assert.equal(saved.reasonCode, "ticket_fact_template_review");
   assert.equal(saved.lastError, issue);
   assert.equal(h.mails.length, 0);
+});
+
+test("a queue decision for stale ticket facts cannot skip a concurrently refreshed draft", async () => {
+  const old = candidate("1", { type: "remaining_low", payload: { remainingCount: "3" } });
+  const fresh = { ...old, payload: { remainingCount: "2" } };
+  let refreshed = false;
+  const h = harness({ renewalIssue: async () => {
+    if (refreshed) return "";
+    h.store.seed(candidatePath(old.candidateId), fresh);
+    refreshed = true;
+    return "synthetic source mismatch";
+  } });
+  h.rebuild([old]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates({ today: DATE })).queued, 0);
+  assert.equal(h.store.get(candidatePath(old.candidateId)).status, "candidate");
+  assert.equal(h.store.get(candidatePath(old.candidateId)).payload.remainingCount, "2");
+  h.rebuild([fresh]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates({ today: DATE })).queued, 1);
+});
+
+test("a same-day unattempted source mismatch stays reviewable rather than being terminally skipped", async () => {
+  const h = harness({ renewalIssue: async () => "synthetic source mismatch" });
+  const old = candidate("1", { type: "remaining_low", payload: { remainingCount: "3" } });
+  h.rebuild([old]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates({ today: DATE })).queued, 0);
+  assert.equal(h.store.get(candidatePath(old.candidateId)).status, "reviewed");
+  assert.equal(h.store.get(candidatePath(old.candidateId)).reasonCode, "ticket_fact_source_review");
+});
+
+test("daily approval retries a refresh conflict without freezing the older ticket facts", async () => {
+  const h = harness();
+  const old = candidate("1", { type: "remaining_low", payload: { remainingCount: "3" } });
+  const fresh = { ...old, payload: { remainingCount: "2" } };
+  const cohort = [old, ...ten().slice(1)];
+  h.seedCandidates(cohort);
+  h.store.onCommit(() => h.store.seed(candidatePath(old.candidateId), fresh));
+  await h.gate.requireApprovalForLargeAlimtalkBatch({ studioId: "5330", today: DATE, candidates: cohort });
+  assert.equal(h.store.get(approvalPath()), undefined);
+  assert.ok(h.store.conflicts > 0);
+  const updated = await h.require([fresh, ...cohort.slice(1)]);
+  assert.equal(updated.required, true);
+  const frozen = h.store.get(approvalPath()).targets.find(target => target.candidateId === old.candidateId);
+  assert.equal(frozen.snapshotKey, h.policy.alimtalkApprovalSnapshotKey(fresh));
 });
 
 test("failed synthetic notification can retry without changing the frozen snapshot", async () => {
