@@ -8,7 +8,7 @@ import type { AlimtalkCandidateDoc, BookingDoc, LectureDoc, MemberProfileDoc, Re
 import { db } from "../config/firebase";
 import { privateSurveyWebhookSecret } from "../config/secrets";
 import { refs } from "../firestore/refs";
-import { addDays, dateRange, nowTimestamp } from "../utils/date";
+import { addDays, dateRange, nowTimestamp, todayKst } from "../utils/date";
 import { stableHash } from "../utils/hash";
 import { shortLinkIdForTarget, shortUrlForId } from "../utils/shortLinks";
 import { canonicalizeBookings } from "../utils/canonicalBooking";
@@ -29,6 +29,8 @@ import {
   type SendableAlimtalkCandidateType,
 } from "./templates";
 import { alimtalkDedupeKey, findCompletedDuplicateForCandidate } from "./dedupe";
+import { alimtalkApprovalId, alimtalkApprovalSnapshotKey, type ApprovalBatchSnapshot } from "./approvalPolicy";
+import { readApprovalBatches, type AlimtalkApprovalBinding } from "./approvalStore";
 import { instructorLessonManagementNumberFor } from "./instructorLessonManagement";
 import { isInstructorLessonBooking, isTeamInstructorLessonBooking } from "./instructorLessonBookingPolicy";
 import { isOutdoorGroupSurveyBooking } from "../privateSurvey/groupSurveyBookingPolicy";
@@ -348,6 +350,7 @@ export async function planTicketFactEnqueue(
   drafts: AlimtalkCandidateDoc[],
   existing: Map<string, AlimtalkCandidateDoc>,
   duplicateFor: (candidate: AlimtalkCandidateDoc) => Promise<string>,
+  refreshes = new Map<string, AlimtalkCandidateDoc>(),
 ) {
   const skips: Array<{ candidate: AlimtalkCandidateDoc; duplicate: string }> = [];
   if ([...existing.values()].some(row => ["queued", "processing", "sent"].includes(row.status)
@@ -355,12 +358,36 @@ export async function planTicketFactEnqueue(
   for (const draft of drafts) {
     const previous = existing.get(draft.candidateId);
     if (previous && !["candidate", "reviewed", "failed"].includes(previous.status)) continue;
-    const candidate = previous || draft;
+    const candidate = refreshes.get(draft.candidateId) || previous || draft;
     const duplicate = await duplicateFor(candidate);
     if (!duplicate) return { selected: candidate, skips };
     if (!previous) skips.push({ candidate, duplicate });
   }
   return { selected: null, skips };
+}
+
+type TicketDraftApproval = ApprovalBatchSnapshot & { candidateIds?: string[] };
+
+export function ticketFactDraftRefresh(
+  draft: AlimtalkCandidateDoc,
+  previous: AlimtalkCandidateDoc & Partial<AlimtalkApprovalBinding>,
+  today: string,
+  approvals: TicketDraftApproval[] = [],
+): AlimtalkCandidateDoc | undefined {
+  const eligibleStatus = previous.status === "candidate"
+    || (previous.status === "reviewed" && previous.reasonCode === "ticket_fact_template_review");
+  if (!eligibleStatus || previous.attempts || previous.sentAt || previous.queuedBy || previous.reviewedAt
+    || previous.reviewedByUid || previous.approvalGateId || previous.approvalSnapshotKey || previous.approvalGateMode
+    || draft.sourceDate !== today || previous.sourceDate !== today
+    || previous.candidateId !== draft.candidateId || previous.studioId !== draft.studioId
+    || previous.memberId !== draft.memberId || previous.memberName !== draft.memberName || previous.memberPhone !== draft.memberPhone
+    || previous.type !== draft.type || previous.sourceActionKey !== draft.sourceActionKey) return;
+  const oldKey = alimtalkApprovalSnapshotKey(previous);
+  const newKey = alimtalkApprovalSnapshotKey(draft);
+  if (oldKey === newKey || approvals.some(batch => batch.candidateIds?.includes(previous.candidateId)
+    || batch.targets?.some(target => target.candidateId === previous.candidateId
+      || target.snapshotKey === oldKey || target.snapshotKey === newKey))) return;
+  return { ...previous, templateCode: draft.templateCode, reason: draft.reason, payload: draft.payload };
 }
 
 async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[]) {
@@ -374,9 +401,37 @@ async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicke
       const row = snapshot.data();
       return row ? [[snapshot.id, row] as const] : [];
     }));
+    const today = todayKst();
+    const refreshable = drafts.some(draft => {
+      const previous = existing.get(draft.candidateId);
+      return previous && ticketFactDraftRefresh(draft, previous, today);
+    });
+    const refreshes = new Map<string, AlimtalkCandidateDoc>();
+    if (refreshable) {
+      const retainedIds = [...existing.keys()];
+      // Check the frozen approval cohort, any transport record, and source in the same transaction as the update.
+      const sends = await transaction.getAll(...documents.map(document => refs.alimtalkSend(document.id)));
+      if (sends.some(send => send.exists)) return { selectedId: "", retainedIds };
+      const approvals = await readApprovalBatches(transaction, alimtalkApprovalId(profile.studioId, today));
+      const current = (await transaction.get(refs.memberProfile(profile.memberId))).data();
+      const [countType] = sameKindFactTypes(ticket);
+      const currentTickets = current?.activeTickets?.filter(item => sameKindFactTypes(item)[0] === countType
+        && ticketFactCandidateId(profile, item, sourceDate, countType) === documents[0].id);
+      if (!current || currentTickets?.length !== 1 || current.studioId !== profile.studioId || current.memberId !== profile.memberId)
+        return { selectedId: "", retainedIds };
+      const currentDrafts = new Map(ticketFactCandidateOptions(current, currentTickets[0], sourceDate, bookings).map(draft => [draft.candidateId, draft]));
+      for (const draft of drafts) {
+        const previous = existing.get(draft.candidateId);
+        const latest = currentDrafts.get(draft.candidateId);
+        if (!latest || alimtalkApprovalSnapshotKey(latest) !== alimtalkApprovalSnapshotKey(draft))
+          return { selectedId: "", retainedIds };
+        const refresh = previous && ticketFactDraftRefresh(latest, previous, today, approvals);
+        if (refresh) refreshes.set(refresh.candidateId, refresh);
+      }
+    }
     const { selected, skips } = await planTicketFactEnqueue(drafts, existing, (candidate) =>
-      findCompletedDuplicateForCandidate(candidate, alimtalkDedupeKey(candidate), alimtalkDedupePolicy(candidate.templateCode).windowDays));
-    // Keep every existing ticket candidate's original template, payload and status.
+      findCompletedDuplicateForCandidate(candidate, alimtalkDedupeKey(candidate), alimtalkDedupePolicy(candidate.templateCode).windowDays), refreshes);
+    // Never replace a frozen approval, queued payload, attempted send, or historical candidate.
     for (const { candidate, duplicate } of skips) {
       const policy = alimtalkDedupePolicy(candidate.templateCode);
       transaction.create(refs.alimtalkCandidate(candidate.candidateId), {
@@ -387,6 +442,11 @@ async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicke
     if (selected && !existing.has(selected.candidateId)) {
       transaction.create(refs.alimtalkCandidate(selected.candidateId), {
         ...selected, dedupeKey: alimtalkDedupeKey(selected),
+      });
+    } else if (selected && refreshes.get(selected.candidateId) === selected) {
+      transaction.update(refs.alimtalkCandidate(selected.candidateId), {
+        templateCode: selected.templateCode, payload: selected.payload, reason: selected.reason,
+        dedupeKey: alimtalkDedupeKey(selected), updatedAt: nowTimestamp(),
       });
     }
     return { selectedId: selected?.candidateId || "", retainedIds: [...existing.keys()] };

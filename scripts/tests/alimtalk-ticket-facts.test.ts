@@ -8,7 +8,8 @@ import {
   LEGACY_TICKET_FACT_TEMPLATE_CODES, TICKET_FACT_CHANNEL_ID, TICKET_FACT_REPLACEMENT_TEMPLATES,
   ticketFactPayloadIssue, ticketFactReplacementVariables, ticketFactTemplateIssue, ticketFactContractFingerprint,
 } from "../../firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy";
-import { directTicketCandidate, planTicketFactEnqueue, ticketFactCandidateOptions } from "../../firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates";
+import { directTicketCandidate, planTicketFactEnqueue, ticketFactCandidateOptions, ticketFactDraftRefresh } from "../../firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates";
+import { alimtalkApprovalSnapshotKey } from "../../firebase/kangsain-functions/functions/src/alimtalk/approvalPolicy";
 import { ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "../../firebase/kangsain-functions/functions/src/alimtalk/templates";
 import { renewalCandidateProfileIssue } from "../../firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard";
 import { alimtalkDedupeKey, memberCareCandidatesConflict, findCompletedDuplicateForCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/dedupe";
@@ -221,6 +222,56 @@ test("daily generation selects one reason and does not let a duplicate count mas
       async () => assert.fail("past attempt must be reconciled first"))).selected, null);
     await assert.rejects(planTicketFactEnqueue([count, expiry], new Map(), async () => { throw Error("source unavailable"); }), /source unavailable/);
   }
+});
+
+test("same-day unapproved draft uses changed source while preserving past, frozen, or attempted records", async () => {
+  const day = "2026-09-30";
+  const oldTicket = { ...target, expiresAt: stamp("2026-11-01") };
+  const newTicket = { ...oldTicket, remainingCount: 2 };
+  const prior = directTicketCandidate(profile, oldTicket, day)!;
+  const latest = directTicketCandidate(profile, newTicket, day)!;
+  assert.equal(prior.candidateId, latest.candidateId);
+  assert.equal(prior.payload.remainingCount, "3");
+  assert.equal(latest.payload.remainingCount, "2");
+  const refresh = ticketFactDraftRefresh(latest, prior, day)!;
+  assert.equal(refresh.createdAt, prior.createdAt);
+  assert.equal(refresh.payload.remainingCount, "2");
+  assert.equal(renewalCandidateProfileIssue(refresh, { ...profile, activeTickets: [newTicket] }), "");
+  const stored = new Map([[prior.candidateId, prior]]);
+  const planned = await planTicketFactEnqueue([latest], stored, async row => {
+    assert.equal(row.payload.remainingCount, "2");
+    return "";
+  }, new Map([[refresh.candidateId, refresh]]));
+  assert.equal(planned.selected, refresh);
+  for (const patch of [
+    { status: "queued" }, { status: "processing" }, { status: "sent" }, { status: "skipped" }, { status: "failed" },
+    { attempts: 1 }, { sentAt: stamp(day) }, { queuedBy: "auto" }, { reviewedByUid: "staff" }, { reviewedAt: stamp(day) },
+    { status: "reviewed", reasonCode: "operator_review" }, { approvalGateId: "frozen" },
+    { approvalSnapshotKey: "frozen" }, { memberPhone: "01000000002" }, { sourceActionKey: "different" },
+  ]) assert.equal(ticketFactDraftRefresh(latest, { ...prior, ...patch } as AlimtalkCandidateDoc, day), undefined);
+  assert.equal(ticketFactDraftRefresh(latest, prior, "2026-10-01"), undefined);
+  const batch = { approvalId: "frozen", studioId: prior.studioId, sourceDate: day, status: "approved" };
+  for (const frozen of [
+    { ...batch, candidateIds: [prior.candidateId] },
+    { ...batch, status: "pending", targets: [{ candidateId: prior.candidateId, snapshotKey: "older-content" }] },
+    { ...batch, targets: [{ candidateId: "different", snapshotKey: alimtalkApprovalSnapshotKey(prior) }] },
+    { ...batch, status: "cancelled", targets: [{ candidateId: "different", snapshotKey: alimtalkApprovalSnapshotKey(latest) }] },
+  ]) assert.equal(ticketFactDraftRefresh(latest, prior, day, [frozen]), undefined);
+});
+
+test("unapproved missing facts can be corrected the same day with no change to approval metadata", () => {
+  const day = "2026-09-30";
+  const missing = directTicketCandidate(profile, { ...target, expiresAt: null }, day)!;
+  assert.match(ticketFactPayloadIssue(missing), /남은일수 원본 없음/);
+  const reviewed = { ...missing, status: "reviewed" as const, reasonCode: "ticket_fact_template_review" };
+  const updated = ticketFactDraftRefresh(directTicketCandidate(profile, target, day)!, reviewed, day)!;
+  assert.equal(updated.status, "reviewed");
+  assert.equal(updated.templateCode, TICKET_FACT_REPLACEMENT_TEMPLATES.count.code);
+  assert.equal(ticketFactPayloadIssue(updated), "");
+  const priorExpiry = directTicketCandidate(profile, { ...target, remainingCount: null }, day)!;
+  const latestExpiry = ticketFactCandidateOptions(profile, target, day)[1];
+  assert.equal(priorExpiry.templateCode, LEGACY_TICKET_FACT_TEMPLATE_CODES.ticket_expiring);
+  assert.equal(ticketFactDraftRefresh(latestExpiry, priorExpiry, day)?.templateCode, TICKET_FACT_REPLACEMENT_TEMPLATES.expiry.code);
 });
 
 test("legacy and replacement 30-day matching is bidirectional, inclusive, and not masked by newer absence", async () => {

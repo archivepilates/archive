@@ -303,6 +303,7 @@ function harness(options = {}) {
               "./approvalGate",
               "./reservationOpenRecipients",
               "./testRecipients",
+              "./ticketNoticePolicy",
             ].includes(id)
           )
             return load(id.slice(2));
@@ -978,6 +979,24 @@ test("ticket-fact template hold stays reviewed with its dedicated reason, never 
   assert.equal(saved.reasonCode, "ticket_fact_template_review");
   assert.equal(saved.lastError, issue);
   assert.equal(h.mails.length, 0);
+});
+
+test("a queue decision for stale ticket facts cannot skip a concurrently refreshed draft", async () => {
+  const old = candidate("1", { type: "remaining_low", payload: { remainingCount: "3" } });
+  const fresh = { ...old, payload: { remainingCount: "2" } };
+  let refreshed = false;
+  const h = harness({ renewalIssue: async () => {
+    if (refreshed) return "";
+    h.store.seed(candidatePath(old.candidateId), fresh);
+    refreshed = true;
+    return "synthetic source mismatch";
+  } });
+  h.rebuild([old]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates({ today: DATE })).queued, 0);
+  assert.equal(h.store.get(candidatePath(old.candidateId)).status, "candidate");
+  assert.equal(h.store.get(candidatePath(old.candidateId)).payload.remainingCount, "2");
+  h.rebuild([fresh]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates({ today: DATE })).queued, 1);
 });
 
 test("failed synthetic notification can retry without changing the frozen snapshot", async () => {

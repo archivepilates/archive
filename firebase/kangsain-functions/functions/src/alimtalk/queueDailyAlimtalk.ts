@@ -11,6 +11,7 @@ import { alimtalkApprovalSnapshotKey } from "./approvalPolicy";
 import { alimtalkApprovalClaimIssue, approvalCandidateBinding } from "./approvalStore";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
+import { isTicketFactNotice } from "./ticketNoticePolicy";
 import { selectDailyAlimtalkCandidates } from "./dailyCandidateSelection";
 import {
   prepareInstructorLessonSampleApprovals,
@@ -142,6 +143,16 @@ async function markDailyCandidateSkipped(
   reasonCode: string,
   lastError: string,
 ): Promise<void> {
+  if (isTicketFactNotice(candidate.type)) {
+    await db.runTransaction(async tx => {
+      const ref = refs.alimtalkCandidate(candidate.candidateId);
+      const current = (await tx.get(ref)).data();
+      if (!current || !["candidate", "reviewed", "failed"].includes(current.status)
+        || alimtalkApprovalSnapshotKey(current) !== alimtalkApprovalSnapshotKey(candidate)) return;
+      tx.update(ref, { status: "skipped", reasonCode, lastError, updatedAt: nowTimestamp() });
+    });
+    return;
+  }
   await refs.alimtalkCandidate(candidate.candidateId).set(
     {
       status: "skipped",
