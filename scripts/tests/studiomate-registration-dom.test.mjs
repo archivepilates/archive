@@ -4,6 +4,7 @@ import { readFile, mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMemberSave, assertNewMemberForm } from "../lib/studiomate-registration-flow.mjs";
 import { assertInstructorWebsitePaymentForm } from "../lib/instructor-lesson-registration-contract.mjs";
+import { issuedInstructorTicketId, isStudioMateInstructorTicketIssueResponse } from "../lib/instructor-ticket-issue-evidence.mjs";
 
 const BASE = "https://arcpilates.studiomate.kr";
 const guide = '<div class="el-dialog" role="dialog"><span class="el-dialog__title">회원 등록 완료 및 이용권 등록 안내</span><p>회원 등록이 완료되었습니다. 이어서 수강권을 등록해주세요.</p><button>취소</button><button>확인</button></div>';
@@ -77,6 +78,33 @@ test("real Chromium synthetic DOM: legacy, split, unknown and edit form boundari
         assert.throws(() => assertInstructorWebsitePaymentForm(bad, 80_000), mismatch);
       }
     });
+  } finally { await browser.close(); }
+});
+
+test("real Chromium observes the current and legacy issue POST, not lookup, sale, or other origins", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    await context.route("**/*", async route => {
+      const main = route.request().isNavigationRequest();
+      const json = route.request().url().includes("user-tickets") ? { data: [{ id: 7654321 }] } : { id: 1234567 };
+      await route.fulfill(main ? { contentType: "text/html", body: "<title>Synthetic native issue route</title>" }
+        : { headers: { "access-control-allow-origin": "*" }, json });
+    });
+    const page = await context.newPage();
+    await page.goto(BASE);
+    for (const [path, expected] of [["userTickets", "1234567"], ["user-tickets", "7654321"]]) {
+      const accepted = page.waitForResponse(isStudioMateInstructorTicketIssueResponse);
+      await page.evaluate(async path => {
+        for (const [method, url] of [
+          ["GET", "https://api.studiomate.kr/v2/staff/userTickets"],
+          ["POST", "https://api.studiomate.kr/v2/staff/userTickets/active-toggle/1234567"],
+          ["POST", "https://api.studiomate.kr.invalid/v2/staff/userTickets"],
+          ["POST", `https://api.studiomate.kr/v2/staff/${path}?test=1`],
+        ]) await fetch(url, { method });
+      }, path);
+      assert.equal(issuedInstructorTicketId(await (await accepted).json()), expected);
+    }
   } finally { await browser.close(); }
 });
 

@@ -18,7 +18,7 @@ import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDefe
 import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
 import { processInstructorLessonCancellations } from "./lib/instructor-lesson-cancellation-worker.mjs";
 import { bookInstructorLessonPair, recheckInstructorLessonPair } from "./lib/instructor-lesson-paired-booking-browser.mjs";
-import { issuedInstructorTicketId, instructorTicketReceipt, assertExistingInstructorTicketBinding, instructorTicketResponseDiagnostics } from "./lib/instructor-ticket-issue-evidence.mjs";
+import { issuedInstructorTicketId, instructorTicketReceipt, assertExistingInstructorTicketBinding, instructorTicketResponseDiagnostics, isStudioMateInstructorTicketIssueResponse } from "./lib/instructor-ticket-issue-evidence.mjs";
 import {
   INSTRUCTOR_LESSON_TICKET_NAME,
   INSTRUCTOR_LESSON_TICKET_PRICE,
@@ -512,10 +512,8 @@ async function issueInstructorLessonTicket(page, ref, job) {
   assertStudioMateRegistrationAvailable();
   assertMemberDispatchAllowed();
   await startExternalEffect(ref, job.claimToken, "ticket", "ticket_issue");
-  const responsePromise = page.waitForResponse(
-    (response) => response.request().method() === "POST" && /\/v2\/staff\/user-tickets(?:\?|$)/.test(response.url()),
-    { timeout: 15_000 },
-  ).catch(() => null);
+  const responsePromise = page.waitForResponse(isStudioMateInstructorTicketIssueResponse, { timeout: 15_000 })
+    .catch(() => null);
   assertMemberDispatchAllowed();
   assertStudioMateRegistrationAvailable();
   job.nativeDispatch.attempted = true;

@@ -50,6 +50,7 @@ function fixture(t, config = {}) {
   const events = [], receipts = [];
   const state = { members: [{ ...MEMBER }], grade: "회원등급:\n강사회원", cards: [], products: [MASTER],
     allocation: { ...ALLOCATION }, payload: { data: [{ id: "7654321" }] }, status: 201,
+    ticketPath: "/v2/staff/userTickets",
     readerId: "7654321", ...config };
   const el = (text = "", children) => ({ text, children });
   let url = `${BASE}/users`, waiters = [];
@@ -79,9 +80,9 @@ function fixture(t, config = {}) {
   } };
   const ticketSave = { click: async () => {
     events.push("click:ticket_issue");
-    if (state.clickThrows) { respond("POST", "/v2/staff/user-tickets", null, 500); throw new Error("synthetic uncertain click"); }
+    if (state.clickThrows) { respond("POST", state.ticketPath, null, 500); throw new Error("synthetic uncertain click"); }
     state.cards = [state.readbackCard ?? CARD];
-    respond("POST", "/v2/staff/user-tickets", state.payload, state.status);
+    respond("POST", state.ticketPath, state.payload, state.status);
   } };
   const payment = el("", key => key === "text:계좌이체" ? [{ click: async () => events.push("wire") }] : []);
   const dialog = el("", key => {
