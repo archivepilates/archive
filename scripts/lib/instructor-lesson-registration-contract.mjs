@@ -52,6 +52,30 @@ export function paymentMethodLabel(value) {
   }[String(value || "")] || "";
 }
 
+export function assertInstructorWebsitePaymentForm(fields, paidAmount) {
+  if (!Number.isSafeInteger(paidAmount) || paidAmount <= 0) {
+    throw new Error("홈페이지 결제금액 확인 필요: 발급 중단");
+  }
+  const allocation = [
+    [["판매가"], paidAmount],
+    [["결제금액", "결제 금액"], paidAmount],
+    [["카드"], paidAmount],
+    [["현금"], 0],
+    [["계좌이체"], 0],
+    [["포인트", "포인트 사용"], 0],
+    [["미수금"], 0],
+    [["할인금액", "할인 금액"], 0],
+  ];
+  for (const [labels, amount] of allocation) {
+    const matches = fields.filter(field => labels.includes(field.label));
+    const value = String(matches[0]?.value ?? "").trim();
+    if (matches.length !== 1 || matches[0].inputCount !== 1 || matches[0].visible !== true
+      || !/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value) || Number(value.replaceAll(",", "")) !== amount) {
+      throw new Error(`홈페이지 결제와 StudioMate ${labels[0]} 불일치: 발급 중단`);
+    }
+  }
+}
+
 export function isInstructorMemberGrade(value) {
   return /(^|\s)강사회원($|\s)|강사\s*회원/i.test(String(value || ""));
 }

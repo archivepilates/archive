@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile, mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMemberSave, assertNewMemberForm } from "../lib/studiomate-registration-flow.mjs";
+import { assertInstructorWebsitePaymentForm } from "../lib/instructor-lesson-registration-contract.mjs";
 
 const BASE = "https://arcpilates.studiomate.kr";
 const guide = '<div class="el-dialog" role="dialog"><span class="el-dialog__title">회원 등록 완료 및 이용권 등록 안내</span><p>회원 등록이 완료되었습니다. 이어서 수강권을 등록해주세요.</p><button>취소</button><button>확인</button></div>';
@@ -33,13 +34,48 @@ test("real Chromium synthetic DOM: legacy, split, unknown and edit form boundari
     });
     await t.test("exact new form accepted but existing-member edit rejected", async () => {
       const identity = { baseUrl: BASE, memberName: "Synthetic Member", memberPhone: "01000000001" };
-      const form = '<input placeholder="이름을 입력해주세요" value="Synthetic Member"><input placeholder="휴대폰 번호" value="010-0000-0001"><button>회원 등록 완료</button>';
+      const form = '<input placeholder="이름을 입력해주세요" value="Synthetic Member"><input placeholder="휴대폰 번호를 입력해주세요" maxlength="14" value="010-0000-0001"><div class="member-form__fields__user-grade"><input placeholder="선택" value="강사회원" readonly></div><button>회원 등록 완료</button>';
       await page.goto(`${BASE}/users/create`);
       await page.setContent(form);
       await assertNewMemberForm(page, identity);
+      await page.setContent(form.replace("member-form__fields__user-grade", "member-form__header__user-grade"));
+      await assertNewMemberForm(page, identity);
+      await page.setContent(form.replace('value="강사회원"', 'value="일반회원"'));
+      await assert.rejects(assertNewMemberForm(page, identity), /form identity or controls changed/);
       await page.goto(`${BASE}/users/create?id=1234567`);
       await page.setContent(form);
       await assert.rejects(assertNewMemberForm(page, identity), /edit pages/);
+    });
+    await t.test("observed payment labels still require the exact paid total, card allocation and all zero adjustments", async () => {
+      const latest = { 판매가: "80,000", "결제 금액": "80,000", 카드: "80,000", 현금: "0",
+        계좌이체: "0", "포인트 사용": "0", "포인트 적립": "0", 미수금: "0", "할인 금액": "0" };
+      const legacy = { ...latest, 결제금액: "80,000", 포인트: "0", 할인금액: "0" };
+      for (const key of ["결제 금액", "포인트 사용", "할인 금액"]) delete legacy[key];
+      const read = async source => {
+        await page.setContent(Object.entries(source).map(([label, value]) =>
+          `<div class="price-input"><label>${label}</label><input value="${value}"></div>`).join(""));
+        return page.locator(".price-input").evaluateAll(nodes => nodes.map(node => ({
+          label: node.querySelector("label").textContent.trim(), value: node.querySelector("input").value,
+          inputCount: node.querySelectorAll("input").length, visible: Boolean(node.querySelector("input").getClientRects().length),
+        })));
+      };
+      const legacyFields = await read(legacy), latestFields = await read(latest);
+      assert.doesNotThrow(() => assertInstructorWebsitePaymentForm(legacyFields, 80_000));
+      assert.doesNotThrow(() => assertInstructorWebsitePaymentForm(latestFields, 80_000));
+      const { "포인트 사용": _points, ...noPoints } = latest;
+      for (const [form, mismatch] of [
+        [{ ...latest, 결제금액: "80,000" }, /결제금액/],
+        [{ ...latest, "결제 금액": "70,000" }, /결제금액/],
+        [{ ...latest, "결제 금액": "8,0000" }, /결제금액/],
+        [{ ...latest, 카드: "70,000", 현금: "10,000" }, /카드/],
+        [{ ...latest, "포인트 사용": "1,000" }, /포인트/],
+        [{ ...latest, "할인 금액": "1" }, /할인금액/],
+        [{ ...latest, 미수금: "" }, /미수금/],
+        [noPoints, /포인트/],
+      ]) {
+        const bad = await read(form);
+        assert.throws(() => assertInstructorWebsitePaymentForm(bad, 80_000), mismatch);
+      }
     });
   } finally { await browser.close(); }
 });

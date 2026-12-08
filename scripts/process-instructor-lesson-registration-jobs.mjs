@@ -22,6 +22,7 @@ import { issuedInstructorTicketId, instructorTicketReceipt, assertExistingInstru
 import {
   INSTRUCTOR_LESSON_TICKET_NAME,
   INSTRUCTOR_LESSON_TICKET_PRICE,
+  assertInstructorWebsitePaymentForm,
   deriveInstructorLessonRegistrationState,
   isInstructorLessonWaitlist,
   exactMemberCandidates,
@@ -501,14 +502,10 @@ async function issueInstructorLessonTicket(page, ref, job) {
     const fields = await dialog.locator(".price-input, .point-input").evaluateAll(nodes => nodes.map(node => ({
       label: node.querySelector("label")?.textContent?.trim(),
       value: node.querySelector("input")?.value,
+      inputCount: node.querySelectorAll("input").length,
+      visible: Boolean(node.querySelector("input")?.getClientRects().length),
     })));
-    for (const [label, amount] of Object.entries({ 판매가: assessment.paidAmount, 결제금액: assessment.paidAmount,
-      카드: assessment.paidAmount, 현금: 0, 계좌이체: 0, 포인트: 0, 미수금: 0, 할인금액: 0 })) {
-      const matches = fields.filter(field => field.label === label);
-      if (matches.length !== 1 || Number(String(matches[0].value || "").replaceAll(",", "")) !== amount) {
-        throw new Error(`홈페이지 결제와 StudioMate ${label} 불일치: 발급 중단`);
-      }
-    }
+    assertInstructorWebsitePaymentForm(fields, assessment.paidAmount);
   }
 
   await verifyInstructorPaidOrder(db, job);
