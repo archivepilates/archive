@@ -1,6 +1,6 @@
 import { assertMemberDispatchAllowed } from "./member-dispatch-window.mjs";
 import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./studiomate-registration-flow.mjs";
-import { issuedInstructorTicketId, instructorTicketResponseDiagnostics } from "./instructor-ticket-issue-evidence.mjs";
+import { issuedInstructorTicketId, instructorTicketResponseDiagnostics, isStudioMateInstructorTicketIssueResponse } from "./instructor-ticket-issue-evidence.mjs";
 
 const BASE = "https://arcpilates.studiomate.kr";
 const nativeApiResponse = response => {
@@ -310,9 +310,8 @@ export async function issueTeamTicket(page, input, options) {
   await beforeEffect("ticket_issue");
   await verifyIssueForm(dialog, start, end);
   await verifiedDetail(page, identity.memberId);
-  const responsePromise = page.waitForResponse(response => response.request().method() === "POST"
-    && nativeApiResponse(response) && /\/v2\/staff\/user-tickets(?:\?|$)/.test(response.url()),
-  { timeout: 15000 }).catch(() => null);
+  const responsePromise = page.waitForResponse(isStudioMateInstructorTicketIssueResponse, { timeout: 15_000 })
+    .catch(() => null);
   assertMemberDispatchAllowed();
   assertStudioMateRegistrationAvailable();
   attempted(page, "ticket_issue", identity);

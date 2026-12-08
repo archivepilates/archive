@@ -1,5 +1,16 @@
 const nativeId = value => /^[1-9]\d{0,63}$/.test(String(value ?? ""));
 
+export function isStudioMateInstructorTicketIssueResponse(response) {
+  if (response.request().method() !== "POST") return false;
+  try {
+    const { origin, pathname } = new URL(response.url());
+    return origin === "https://api.studiomate.kr"
+      && (pathname === "/v2/staff/userTickets" || pathname === "/v2/staff/user-tickets");
+  } catch {
+    return false;
+  }
+}
+
 export function instructorTicketResponseDiagnostics({ observed, ok, status, contentType, payload }) {
   const keys = value => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.keys(value).filter(k => /^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(k)).sort().slice(0, 20) : [];
