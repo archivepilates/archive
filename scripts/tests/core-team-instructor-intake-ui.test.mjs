@@ -289,6 +289,34 @@ test("offline actual HTML/renderers/CSS: Team and standard at 320/390/768/1440",
             } catch (error) { result.error = error.message; throw error; }
           });
         }
+        await t.test(`${width}px Saturday internal staff display`, async () => {
+          await page.evaluate(() => {
+            const dash = qa.state.instructorLessonRegistrationDashboard;
+            globalThis.qaOriginalSchedule = dash.schedule;
+            dash.schedule = { items: [{ date: "2027-01-09", occupiedCount: 2, capacity: 10, remainingSeats: 8,
+              externalRosterCount: 1, internalStaffCount: 1, countSource: "tickets", waitlist: [],
+              roster: [{ memberKey: "outside", memberName: "합성 외부 수강생" },
+                { memberKey: "internal", memberName: "합성 내부 강사", internalStaff: true, canCancel: false }] }] };
+            qa.render();
+          });
+          try {
+            const card = page.locator(".instructor-seat-item");
+            assert.match(await card.innerText(), /외부 예약·접수\s+1/);
+            assert.match(await card.innerText(), /내부 수강 1명/);
+            assert.equal(await card.getByRole("img", { name: "외부 1명, 내부 수강 1명, 정원 10명" }).count(), 1);
+            const row = page.locator(".instructor-lesson-roster-row").filter({ hasText: "합성 내부 강사" });
+            assert.equal(await row.count(), 1);
+            assert.match(await row.innerText(), /내부 수강/);
+            assert.equal(await row.getByRole("button").count(), 0);
+            assert.deepEqual((await page.evaluate(layout)).issues, []);
+          } finally {
+            await page.evaluate(() => {
+              qa.state.instructorLessonRegistrationDashboard.schedule = globalThis.qaOriginalSchedule;
+              delete globalThis.qaOriginalSchedule;
+              qa.render();
+            });
+          }
+        });
         await t.test(`${width}px Team submit busy/double-submit/result and schedule toggle`, async () => {
           const result = { width, scenario: "submit-and-toggle" };
           report.scenarios.push(result);

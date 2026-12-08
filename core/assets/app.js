@@ -7653,6 +7653,7 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
     const remainingSeats = standardCards.reduce((sum, { item }) => sum + toNumber(item.remainingSeats), 0);
     summary.push(`${teamCards.length ? "정규 " : ""}잔여 ${remainingSeats.toLocaleString("ko-KR")}석`);
   }
+  if (schedule?.internalRosterStatus === "identity_unverified") summary.push("내부 수강 확인 필요");
   if (teamCards.length) {
     const confirmedCount = teamCards.reduce((sum, { item }) => sum + Math.max(0, toNumber(item.occupiedCount)), 0);
     summary.push(`팀레슨 확정 ${confirmedCount.toLocaleString("ko-KR")}명`);
@@ -7666,6 +7667,8 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
   container.innerHTML = cards.map(({ item, isTeam, timeLabel }) => {
     const metadataConflict = item.metadataSource === "conflict";
     const occupied = Math.max(0, toNumber(item.occupiedCount));
+    const internal = Math.max(0, toNumber(item.internalStaffCount));
+    const external = internal ? Math.max(0, toNumber(item.externalRosterCount)) : occupied;
     const capacity = Math.max(1, toNumber(item.capacity));
     const remaining = toNumber(item.remainingSeats);
     const overbooked = toNumber(item.overbookedCount);
@@ -7686,12 +7689,13 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
         </div>
         ${metadataConflict ? '<p class="instructor-seat-method">접수 정보 확인필요 · 팀레슨 시간·주제 불일치</p>' : methodTitle ? `<p class="instructor-seat-method">${escapeHtml(methodTitle)}</p>` : ""}
         ${isTeam ? "" : `<div class="instructor-seat-counts">
-          <span><small>예약·접수</small><strong>${occupied.toLocaleString("ko-KR")}</strong></span>
+          <span><small>${internal ? "외부 예약·접수" : "예약·접수"}</small><strong>${external.toLocaleString("ko-KR")}</strong></span>
           <span><small>정원</small><strong>${capacity.toLocaleString("ko-KR")}</strong></span>
           <span><small>남은 좌석</small><strong>${remaining.toLocaleString("ko-KR")}</strong></span>
         </div>`}
+        ${internal ? `<small class="instructor-seat-source">내부 수강 ${internal.toLocaleString("ko-KR")}명</small>` : ""}
         <small class="instructor-seat-waitlist-count">대기 ${Math.max(0, toNumber(item.waitlistCount)).toLocaleString("ko-KR")}명</small>
-        ${isTeam ? "" : `<div class="instructor-seat-progress" role="img" aria-label="${occupied}명 접수, 정원 ${capacity}명">
+        ${isTeam ? "" : `<div class="instructor-seat-progress" role="img" aria-label="${internal ? `외부 ${external}명, 내부 수강 ${internal}명` : `${occupied}명 접수`}, 정원 ${capacity}명">
           <span style="width:${percentage}%"></span>
         </div>`}
         <small class="instructor-seat-source">${escapeHtml(instructorLessonScheduleSourceLabel(item.countSource, item.confirmedPendingRegistrationCount))}</small>
@@ -7716,6 +7720,9 @@ function renderInstructorLessonRoster(schedule) {
   const presentation = instructorLessonSchedulePresentation(schedule);
   container.innerHTML = `<h3>${presentation.isTeam ? "팀레슨 · " : ""}${escapeHtml(instructorLessonScheduleDateLabel(schedule.date))}${!metadataConflict && presentation.isTeam && presentation.timeLabel !== "반배정 전" ? ` · ${escapeHtml(presentation.timeLabel)}` : ""} · ${roster.length}명</h3>`
     + (metadataConflict ? '<p class="instructor-roster-method">접수 정보 확인필요 · 팀레슨 시간·주제 불일치</p>' : methodTitle ? `<p class="instructor-roster-method">${escapeHtml(methodTitle)}</p>` : "") + roster.map((member, index) => {
+    if (member.internalStaff === true) {
+      return `<div class="status-row instructor-lesson-roster-row"><div><strong>${escapeHtml(member.memberName)}</strong></div><div class="instructor-lesson-roster-actions"><span class="pill">내부 수강</span></div></div>`;
+    }
     const registration = registrations.find((item) => member.registrationId && item.registrationId === member.registrationId);
     const steps = registration?.steps || {};
     const intakeOnly = registration?.courseKind === "team" || registration?.intakeOnly === true || schedule.courseKind === "team";
