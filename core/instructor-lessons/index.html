@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-core-desk-theme>
+<html lang="ko" data-core-desk-theme data-core-soft-lines>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -17,6 +17,7 @@
     <script src="../firebase-config.js"></script>
     <script type="module" src="../assets/app.js"></script>
     <link rel="stylesheet" href="../assets/core-desk-theme.css?v=20261207-a41" media="screen" />
+    <link rel="stylesheet" href="../assets/core-soft-lines.css?v=20261208-phase1" media="screen" />
   </head>
   <body data-firestore-dashboard data-instructor-lessons-dashboard>
     <div id="coreAccessLoading" class="core-access-loading" role="status"><p>연결 중</p><a href="">다시 연결</a></div>
@@ -54,6 +55,13 @@
             <button class="refresh-button" id="refreshButton" type="button">새로고침</button>
           </div>
         </header>
+
+        <section class="instructor-tool-grid compact" aria-label="강사레슨 운영 도구">
+          <a class="instructor-tool-link primary" href="https://arcpilates.studiomate.kr/" target="_blank" rel="noopener noreferrer"><span><strong>StudioMate</strong><small>수강권·예약 확인</small></span></a>
+          <a class="instructor-tool-link" href="https://www.eformsign.com/" target="_blank" rel="noopener noreferrer"><span><strong>이폼싸인</strong><small>강사회원 가입서</small></span></a>
+          <a class="instructor-tool-link" href="../messages/"><span><strong>알림톡</strong><small>강사레슨 안내 확인</small></span></a>
+          <a class="instructor-tool-link" href="../rules/#welcome"><span><strong>운영규칙</strong><small>등록·예외 기준</small></span></a>
+        </section>
 
         <section class="instructor-annual-program" aria-labelledby="instructorAnnualProgramTitle">
           <header>
@@ -192,12 +200,6 @@
           </div>
         </section>
 
-        <section class="instructor-tool-grid compact" aria-label="강사레슨 운영 도구">
-          <a class="instructor-tool-link primary" href="https://arcpilates.studiomate.kr/" target="_blank" rel="noopener noreferrer"><span><strong>StudioMate</strong><small>수강권·예약 확인</small></span></a>
-          <a class="instructor-tool-link" href="https://www.eformsign.com/" target="_blank" rel="noopener noreferrer"><span><strong>이폼싸인</strong><small>강사회원 가입서</small></span></a>
-          <a class="instructor-tool-link" href="../messages/"><span><strong>알림톡</strong><small>강사레슨 안내 확인</small></span></a>
-          <a class="instructor-tool-link" href="../rules/#welcome"><span><strong>운영규칙</strong><small>등록·예외 기준</small></span></a>
-        </section>
       </main>
     </div>
     <dialog id="instructorLessonCancellationDialog" class="instructor-lesson-cancellation-dialog" aria-labelledby="instructorLessonCancellationTitle" aria-describedby="instructorLessonCancellationScope instructorLessonCancellationRefund">
