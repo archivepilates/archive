@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { InstructorLessonScheduleSummary } from "./instructorLessonSchedule";
 import { isInstructorLesson } from "./instructorLessonSchedule";
-import { PROGRAM_2027_DATES } from "./instructorLessonNotionSchedule";
+import { officialInstructorProgramDates } from "./instructorLessonNotionSchedule";
 
 // Approved Myongji instructor and the matching existing StudioMate participant. No outbound worker uses this policy.
 export const INTERNAL_ROSTER_POLICY = { studioId: "5330", staffId: "4817346", memberId: "4818049" } as const;
@@ -30,7 +30,7 @@ export function isProgramSaturday(key: string): boolean {
 }
 
 export function officialStaffRoundDates(today: string): string[] {
-  return [...PROGRAM_2027_DATES].filter(date => date >= today && isProgramSaturday(date));
+  return officialInstructorProgramDates().filter(date => date >= today && isProgramSaturday(date));
 }
 
 export function projectInstructorInternalRoster(input: {
