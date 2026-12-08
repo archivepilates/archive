@@ -62,9 +62,10 @@ test('team headcounts ignore both default and native capacity without changing t
   ctx.qa.render();
   assert.equal(element('instructorLessonScheduleSummary').textContent,'1개 일정 · 팀레슨 확정 5명');
   assert.doesNotMatch(element('instructorLessonScheduleList').innerHTML,/정원|잔여|남은 좌석|마감|instructor-seat-progress/);
+  assert.equal(element('instructorLessonScheduleDetail').innerHTML,'');
   ctx.qa.state.instructorLessonRegistrationDashboard.schedule.items = data.schedule.items;
   ctx.qa.state.instructorLessonRegistrationDashboard.schedule.items[0].metadataSource='conflict';
-  ctx.qa.render();
+  ctx.qa.select('2026-11-20');
   assert.match(element('instructorLessonScheduleDetail').innerHTML,/접수 정보 확인필요/);
   assert.doesNotMatch(element('instructorLessonScheduleDetail').innerHTML,/14:00~15:50/);
 });

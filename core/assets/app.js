@@ -7645,10 +7645,21 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
     return;
   }
   const items = Array.isArray(schedule?.items) ? schedule.items : [];
-  const cards = items.map((item) => ({ item, ...instructorLessonSchedulePresentation(item) }));
+  const projected = items.map((item) => {
+    const occupied = Math.max(0, toNumber(item.occupiedCount));
+    const internal = Math.max(0, toNumber(item.internalStaffCount));
+    const external = internal ? Math.max(0, toNumber(item.externalRosterCount)) : occupied;
+    const waiting = Math.max(0, toNumber(item.waitlistCount), Array.isArray(item.waitlist) ? item.waitlist.length : 0);
+    return { item, ...instructorLessonSchedulePresentation(item), occupied, internal, external, waiting };
+  });
+  const cards = projected.filter(({ external }) => external > 0);
+  const waitlistOnly = projected.filter(({ external, waiting }) => external === 0 && waiting > 0);
+  const selected = projected.find(({ item, external, waiting }) =>
+    item.date === selectedInstructorLessonDate && (external > 0 || waiting > 0));
+  if (!selected) selectedInstructorLessonDate = "";
   const standardCards = cards.filter((card) => !card.isTeam);
   const teamCards = cards.filter((card) => card.isTeam);
-  const summary = [`${cards.length.toLocaleString("ko-KR")}개 일정`];
+  const summary = cards.length ? [`${cards.length.toLocaleString("ko-KR")}개 일정`] : ["외부 예약·접수 없음"];
   if (standardCards.length) {
     const remainingSeats = standardCards.reduce((sum, { item }) => sum + toNumber(item.remainingSeats), 0);
     summary.push(`${teamCards.length ? "정규 " : ""}잔여 ${remainingSeats.toLocaleString("ko-KR")}석`);
@@ -7658,17 +7669,9 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
     const confirmedCount = teamCards.reduce((sum, { item }) => sum + Math.max(0, toNumber(item.occupiedCount)), 0);
     summary.push(`팀레슨 확정 ${confirmedCount.toLocaleString("ko-KR")}명`);
   }
-  setText("instructorLessonScheduleSummary", cards.length ? summary.join(" · ") : "예정 일정 없음");
-  if (!items.length) {
-    container.innerHTML = '<div class="empty-state">예정된 강사레슨 접수 또는 예약이 없습니다.</div>';
-    renderInstructorLessonRoster(null);
-    return;
-  }
-  container.innerHTML = cards.map(({ item, isTeam, timeLabel }) => {
+  setText("instructorLessonScheduleSummary", summary.join(" · "));
+  const reservedCards = cards.map(({ item, isTeam, timeLabel, occupied, internal, external, waiting }) => {
     const metadataConflict = item.metadataSource === "conflict";
-    const occupied = Math.max(0, toNumber(item.occupiedCount));
-    const internal = Math.max(0, toNumber(item.internalStaffCount));
-    const external = internal ? Math.max(0, toNumber(item.externalRosterCount)) : occupied;
     const capacity = Math.max(1, toNumber(item.capacity));
     const remaining = toNumber(item.remainingSeats);
     const overbooked = toNumber(item.overbookedCount);
@@ -7694,7 +7697,7 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
           <span><small>남은 좌석</small><strong>${remaining.toLocaleString("ko-KR")}</strong></span>
         </div>`}
         ${internal ? `<small class="instructor-seat-source">내부 수강 ${internal.toLocaleString("ko-KR")}명</small>` : ""}
-        <small class="instructor-seat-waitlist-count">대기 ${Math.max(0, toNumber(item.waitlistCount)).toLocaleString("ko-KR")}명</small>
+        <small class="instructor-seat-waitlist-count">대기 ${waiting.toLocaleString("ko-KR")}명</small>
         ${isTeam ? "" : `<div class="instructor-seat-progress" role="img" aria-label="${internal ? `외부 ${external}명, 내부 수강 ${internal}명` : `${occupied}명 접수`}, 정원 ${capacity}명">
           <span style="width:${percentage}%"></span>
         </div>`}
@@ -7703,22 +7706,36 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
       </article>
     `;
   }).join("");
-  renderInstructorLessonRoster(items.find((item) => item.date === selectedInstructorLessonDate));
+  const waitingDates = waitlistOnly.length ? `
+    <section class="instructor-seat-waitlist-only" aria-labelledby="instructorWaitlistOnlyHeading">
+      <h3 id="instructorWaitlistOnlyHeading">대기만 있는 일정</h3>
+      <ul>${waitlistOnly.map(({ item, waiting }) => `
+        <li><button type="button" class="secondary-action" data-instructor-schedule-date="${escapeHtml(item.date)}" aria-controls="instructorLessonScheduleDetail" aria-expanded="${selectedInstructorLessonDate === item.date}">
+          ${escapeHtml(instructorLessonScheduleDateLabel(item.date))} · 대기 ${waiting.toLocaleString("ko-KR")}명
+        </button></li>
+      `).join("")}</ul>
+    </section>` : "";
+  container.innerHTML = (reservedCards || '<div class="empty-state">외부 예약·접수가 있는 일정이 없습니다.</div>') + waitingDates;
+  renderInstructorLessonRoster(selected?.item, {
+    waitlistOnly: selected?.external === 0,
+    externalCount: selected?.internal ? selected.external : null,
+  });
 }
 
-function renderInstructorLessonRoster(schedule) {
+function renderInstructorLessonRoster(schedule, { waitlistOnly = false, externalCount = null } = {}) {
   const container = qs("instructorLessonScheduleDetail");
   if (!container) return;
   if (!schedule) { container.innerHTML = ""; return; }
   const registrations = state.instructorLessonRegistrationDashboard?.items || [];
-  const roster = Array.isArray(schedule.roster) ? schedule.roster.filter((member) => {
+  const roster = !waitlistOnly && Array.isArray(schedule.roster) ? schedule.roster.filter((member) => {
     const registration = registrations.find((item) => member.registrationId && item.registrationId === member.registrationId);
     return ![member, registration].some((item) => item?.courseKind === "waitlist" || item?.waitlistOnly === true || item?.status === "waitlisted");
   }) : [];
   const methodTitle = instructorLessonMethodTitle(schedule);
   const metadataConflict = schedule.metadataSource === "conflict";
   const presentation = instructorLessonSchedulePresentation(schedule);
-  container.innerHTML = `<h3>${presentation.isTeam ? "팀레슨 · " : ""}${escapeHtml(instructorLessonScheduleDateLabel(schedule.date))}${!metadataConflict && presentation.isTeam && presentation.timeLabel !== "반배정 전" ? ` · ${escapeHtml(presentation.timeLabel)}` : ""} · ${roster.length}명</h3>`
+  const headcount = waitlistOnly ? "수강대기" : externalCount === null ? `${roster.length}명` : `외부 ${externalCount.toLocaleString("ko-KR")}명`;
+  container.innerHTML = `<h3>${presentation.isTeam ? "팀레슨 · " : ""}${escapeHtml(instructorLessonScheduleDateLabel(schedule.date))}${!metadataConflict && presentation.isTeam && presentation.timeLabel !== "반배정 전" ? ` · ${escapeHtml(presentation.timeLabel)}` : ""} · ${headcount}</h3>`
     + (metadataConflict ? '<p class="instructor-roster-method">접수 정보 확인필요 · 팀레슨 시간·주제 불일치</p>' : methodTitle ? `<p class="instructor-roster-method">${escapeHtml(methodTitle)}</p>` : "") + roster.map((member, index) => {
     if (member.internalStaff === true) {
       return `<div class="status-row instructor-lesson-roster-row"><div><strong>${escapeHtml(member.memberName)}</strong></div><div class="instructor-lesson-roster-actions"><span class="pill">내부 수강</span></div></div>`;
@@ -7747,7 +7764,7 @@ function renderInstructorLessonRoster(schedule) {
       : "";
     return `<div class="status-row instructor-lesson-roster-row"><div><strong>${name}</strong><p>${escapeHtml(details)}</p><p id="${statusId}" class="instructor-lesson-cancellation-status" role="status" aria-label="${escapeHtml(member.memberName)} 취소 상태">${escapeHtml(cancellationLabel)}${cancellation?.lastError ? ` · ${escapeHtml(cancellation.lastError)}` : ""}</p></div><div class="instructor-lesson-roster-actions"><span class="pill">${escapeHtml(instructorLessonScheduleSourceLabel(schedule.countSource, schedule.confirmedPendingRegistrationCount))}</span>${action}</div></div>`;
   }).join("");
-  if (!Array.isArray(schedule.roster)) {
+  if (!waitlistOnly && !Array.isArray(schedule.roster)) {
     container.innerHTML += '<div class="empty-state">명단 연결 확인이 필요합니다. 접수 건수와 수강권 보유 인원은 다를 수 있습니다.</div>';
   }
   const waitlist = Array.isArray(schedule.waitlist) ? [...schedule.waitlist].sort((a, b) => Number(a.position) - Number(b.position)) : [];
@@ -9482,8 +9499,13 @@ qs("memberRegistrationTypeFilters")?.addEventListener("click", (event) => {
 qs("instructorLessonScheduleList")?.addEventListener("click", (event) => {
   const button = event.target.closest("[data-instructor-schedule-date]");
   if (!button) return;
+  const restoreFocus = document.activeElement === button;
   selectedInstructorLessonDate = selectedInstructorLessonDate === button.dataset.instructorScheduleDate ? "" : button.dataset.instructorScheduleDate;
   renderInstructorLessonSchedule();
+  if (restoreFocus) {
+    [...event.currentTarget.querySelectorAll("[data-instructor-schedule-date]")]
+      .find((item) => item.dataset.instructorScheduleDate === button.dataset.instructorScheduleDate)?.focus();
+  }
 });
 qs("instagramStatusFilter")?.addEventListener("change", () =>
   renderInstagramHistoryList(

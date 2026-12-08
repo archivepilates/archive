@@ -26,7 +26,9 @@ const names = [
 for (const name of names) assert.ok(functions.has(name), `${name} extracted from app.js`);
 const constants = source.slice(source.indexOf("const INSTRUCTOR_LESSON_STEP_KEYS"), source.indexOf("function instructorLessonStatusLabel"));
 const extracted = `${constants}\n${names.map(name => functions.get(name)).join("\n")}`;
-const date = "2027-01-09", emptyDate = "2027-01-23";
+const scheduleClick = source.match(/^qs\("instructorLessonScheduleList"\)\?\.addEventListener\("click", \(event\) => \{[^]*?^\}\);/m)?.[0];
+assert.ok(scheduleClick, "use the production date button listener");
+const date = "2027-01-09", emptyDate = "2027-01-23", staffOnlyDate = "2027-03-27";
 const hostile = '<img src=x onerror="globalThis.__injected=true"> & 합성';
 const waitlistedAt = "2026-10-30T03:00:00.000Z";
 
@@ -47,6 +49,9 @@ function fixture() {
       waitlist: [...waitlist].reverse(), roster: paid.map((item, index) => ({ registrationId: item.registrationId,
         memberKey: `synthetic-key-${index}`, memberId: `synthetic-member-${index}`, memberName: item.memberName, canCancel: true })) },
     { date: emptyDate, occupiedCount: 0, capacity: 10, remainingSeats: 10, countSource: "none", roster: [], waitlistCount: 0, waitlist: [] },
+    { date: staffOnlyDate, occupiedCount: 1, internalStaffCount: 1, externalRosterCount: 0, capacity: 10, remainingSeats: 9,
+      startAt: `${staffOnlyDate}T13:00:00+09:00`, countSource: "none", waitlistPromotionCapacity: 9,
+      roster: [{ memberKey: "synthetic-staff", memberName: "합성 내부 강사", internalStaff: true }], waitlistCount: 0, waitlist: [] },
   ] } };
 }
 
@@ -263,6 +268,7 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
           await context.route("**/*", route => { report.network.push(route.request().url()); return route.abort(); });
           await context.routeWebSocket("**/*", socket => { report.network.push(socket.url()); socket.close(); });
           const page = await context.newPage();
+          await page.clock.setFixedTime(new Date("2026-12-08T08:00:00+09:00"));
           page.on("pageerror", error => report.errors.push(error.message));
           await page.setContent(cleanHtml);
           await page.addStyleTag({ content: `${styles}\n${designTokens}\n${interfaceStyles}` });
@@ -273,10 +279,7 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
             qs("instructorLessonCourseKind").addEventListener("change", handleInstructorLessonCourseKindChange);
             qs("instructorLessonRegistrationForm").addEventListener("submit", handleInstructorLessonRegistrationSubmit);
             qs("instructorLessonRegistrationFilters").addEventListener("click", handleInstructorLessonRegistrationFilter);
-            qs("instructorLessonScheduleList").addEventListener("click", event => {
-              const button = event.target.closest("[data-instructor-schedule-date]");
-              if (button) { selectedInstructorLessonDate = selectedInstructorLessonDate === button.dataset.instructorScheduleDate ? "" : button.dataset.instructorScheduleDate; renderInstructorLessonSchedule(); }
-            });
+            ${scheduleClick}
             handleInstructorLessonCourseKindChange(); renderInstructorLessonRegistrationDashboard();` });
           const mode = page.locator("#instructorLessonCourseKind");
           await page.locator("#instructorLessonMemberName").fill("합성 입력 강사");
@@ -309,9 +312,9 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
           assert.equal(await page.locator("#instructorLessonTeamFlow").isVisible(), false);
           assert.equal(await page.locator("#instructorLessonWaitlistFlow").isVisible(), true);
           assert.equal(await page.locator(".instructor-seat-waitlist-count").first().innerText(), "대기 2명");
-          assert.equal(await page.locator(".instructor-seat-waitlist-count").nth(1).innerText(), "대기 0명");
+          assert.equal(await page.locator(".instructor-seat-waitlist-count").count(), 1);
           assert.match(await page.locator(".instructor-seat-progress").first().getAttribute("aria-label"), /2명 접수, 정원 2명/);
-          assert.match(await page.locator("#instructorLessonScheduleSummary").innerText(), /잔여 10석/);
+          assert.equal(await page.locator("#instructorLessonScheduleSummary").innerText(), "1개 일정 · 잔여 0석");
           assert.equal(await page.locator(".instructor-lesson-roster-row").count(), 2);
           assert.equal(await page.locator(".instructor-waitlist-row").count(), 2);
           assert.match(await page.locator(".instructor-waitlist-row").first().innerText(), /1번.*합성 대기 1.*01000000002.*접수/s);
@@ -334,9 +337,45 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
           assert.deepEqual(result.layout.issues, []);
           for (const control of result.layout.controls) assert.ok(control.width >= 44 && control.height >= 44, JSON.stringify(control));
           const emptyCard = page.locator(`[data-instructor-schedule-date="${emptyDate}"]`);
-          if (width <= 390) await emptyCard.tap(); else await emptyCard.click();
-          assert.equal(await page.locator(".instructor-waitlist-row").count(), 0);
-          assert.equal(await page.locator(".instructor-waitlist-empty").innerText(), "대기자 없음");
+          const staffButton = page.locator(`[data-instructor-schedule-date="${staffOnlyDate}"]`);
+          assert.equal(await emptyCard.count(), 0);
+          assert.equal(await staffButton.count(), 0);
+          await page.evaluate(date => {
+            const schedule = qa.state.instructorLessonRegistrationDashboard.schedule.items.find(row => row.date === date);
+            schedule.waitlist = [{ registrationId: "ilr_000000000000000000000001", position: 1, memberName: "합성 대기 전용",
+              phoneLast4: "0000", alreadyOnRoster: false }];
+            schedule.waitlistCount = 1;
+            qa.render();
+          }, staffOnlyDate);
+          assert.equal(await page.locator(".instructor-seat-item").count(), 1);
+          assert.equal(await page.getByRole("region", { name: "대기만 있는 일정" }).getByRole("button").count(), 1);
+          if (width <= 390) await staffButton.tap(); else {
+            await staffButton.focus();
+            await page.keyboard.press("Enter");
+            assert.equal(await staffButton.evaluate(node => document.activeElement === node), true);
+          }
+          assert.equal(await staffButton.getAttribute("aria-expanded"), "true");
+          assert.match(await page.locator("#instructorLessonScheduleDetail h3").innerText(), /수강대기$/);
+          assert.equal(await page.locator(".instructor-lesson-roster-row").count(), 0);
+          assert.equal(await page.getByRole("button", { name: /합성 대기 전용.*예약 확정/ }).count(), 1);
+          assert.deepEqual((await page.evaluate(layout)).issues, []);
+          await page.evaluate(date => {
+            const schedule = qa.state.instructorLessonRegistrationDashboard.schedule.items.find(row => row.date === date);
+            schedule.waitlist = [];
+            schedule.waitlistCount = 0;
+            qa.render();
+          }, staffOnlyDate);
+          assert.equal(await staffButton.count(), 0);
+          assert.equal(await page.locator("#instructorLessonScheduleDetail").innerText(), "");
+          await page.evaluate(date => {
+            const schedule = qa.state.instructorLessonRegistrationDashboard.schedule.items.find(row => row.date === date);
+            Object.assign(schedule, { occupiedCount: 2, externalRosterCount: 1, remainingSeats: 8, countSource: "bookings" });
+            schedule.roster.push({ memberKey: "new-booking", memberName: "합성 외부 예약" });
+            qa.render();
+          }, staffOnlyDate);
+          assert.equal(await page.locator(".instructor-seat-item").count(), 2);
+          assert.equal(await staffButton.getAttribute("aria-expanded"), "false");
+          assert.match(await staffButton.locator("..").innerText(), /잔여 8석/);
           assert.equal(await page.evaluate(() => qa.calls.length), 0, "read-only controls make no callable requests");
           await page.evaluate(() => { qa.configure({ response: { duplicate: true, waitlistOnly: true, status: "waitlisted" } }); qa.hold(); });
           await page.locator("#instructorLessonRegistrationSubmit").click();
