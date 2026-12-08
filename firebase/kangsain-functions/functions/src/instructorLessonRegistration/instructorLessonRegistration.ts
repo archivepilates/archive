@@ -398,6 +398,7 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
     endDate: scheduleEnd,
     defaultCapacity: INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
     officialDates,
+    ...(staff ? { promotionStaffIdentity: staff } : {}),
     lectures: lectureRows,
     bookings: [...bookingsSnapshot.docs, ...(extraBookings?.docs || [])].map((doc) => ({ id: doc.id, ...doc.data() })),
     ticketHolders: holdersSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),

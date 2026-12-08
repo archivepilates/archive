@@ -51,7 +51,10 @@ export function projectInstructorInternalRoster(input: {
     state.team ||= /team|팀/i.test([row.title, row.lessonTitle, row.lectureTitle, row.ticketName].join(" "));
     native.set(row.date, state);
   }
-  return input.items.map(item => {
+  return input.items.map(source => {
+    const { promotionIncludesInternalStaff, ...summary } = source;
+    const item = promotionIncludesInternalStaff === undefined ? source : summary;
+    if (item.internalStaffCount === 1) return item;
     const session = native.get(item.date);
     if (!isProgramSaturday(item.date) || item.courseKind === "team" || item.metadataSource === "conflict" || session?.team
       || (!official.has(item.date) && !session?.open) || !Array.isArray(item.roster)) return item;
@@ -63,8 +66,10 @@ export function projectInstructorInternalRoster(input: {
     const roster = [...external, { memberKey: rosterKey(`internal-staff:${staff.memberId}`), memberId: staff.memberId,
       memberName: staff.memberName, issuedTicketVerified, internalStaff: true as const, canCancel: false }];
     const remainingSeats = Math.max(0, item.capacity - roster.length);
+    const promotionCapacity = Math.max(0, item.waitlistPromotionCapacity
+      - (promotionIncludesInternalStaff ? 0 : 1));
     return { ...item, roster, occupiedCount: roster.length, remainingSeats,
       overbookedCount: Math.max(0, roster.length - item.capacity), internalStaffCount: 1, externalRosterCount: external.length,
-      waitlistPromotionCapacity: Math.min(item.waitlistPromotionCapacity, remainingSeats) };
+      waitlistPromotionCapacity: Math.min(promotionCapacity, remainingSeats) };
   });
 }

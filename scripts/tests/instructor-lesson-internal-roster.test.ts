@@ -80,3 +80,29 @@ test("phone matches with a conflicting native ID and unverified same-name rows f
   const missingId = { ...item, roster: [{ memberId: null, memberKey: "no-proof", memberName: profile.name, issuedTicketVerified: false }] };
   assert.equal(projectInstructorInternalRoster({ items: [missingId], staff, lectures: [], officialDates })[0], missingId);
 });
+
+test("promotion uses all reserved members, not only the visible issued-pass roster", () => {
+  const lectures = [{ id: "a", date: saturday, title: "강사레슨 (2T)", status: "open",
+    startAt: "2027-01-09T13:00:00+09:00" }];
+  const outside = Array.from({ length: 9 }, (_, index) => ({
+    memberId: String(90000 + index), name: "Outside " + index, phone: `0100000010${index}`,
+  }));
+  const bookings = (members: typeof outside) => members.map((member, index) => ({
+    id: "bk-" + index, lectureId: "a", lectureDate: saturday, startTime: "13:00",
+    appStatus: "reserved", memberId: member.memberId, memberName: member.name, memberPhone: member.phone,
+  }));
+  const source = (members: typeof outside) => buildInstructorLessonScheduleSummaries({
+    startDate: saturday, endDate, lectures, bookings: bookings(members),
+    ticketHolders: [holder({ ...profile, ...outside[0] }, saturday)],
+    promotionStaffIdentity: staff!,
+  });
+  const nineOutside = source(outside);
+  assert.equal(nineOutside[0].roster?.length, 1);
+  assert.equal(nineOutside[0].waitlistPromotionCapacity, 1);
+  const [full] = projectInstructorInternalRoster({ items: nineOutside, staff, lectures, officialDates });
+  assert.equal(full.waitlistPromotionCapacity, 0, "nine outside reservations plus one planned staff seat");
+  assert.equal(full.promotionIncludesInternalStaff, undefined);
+  const [oneLeft] = projectInstructorInternalRoster({ items: source([...outside.slice(0, 8), profile]),
+    staff, lectures, officialDates });
+  assert.equal(oneLeft.waitlistPromotionCapacity, 1, "staff already on the booking source must not reserve twice");
+});

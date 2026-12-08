@@ -45,6 +45,7 @@ export type InstructorLessonScheduleSummary = {
   metadataSource?: string;
   internalStaffCount?: number;
   externalRosterCount?: number;
+  promotionIncludesInternalStaff?: boolean;
 };
 
 export function isInstructorLessonSyntheticTest(item: SourceRecord): boolean {
@@ -73,6 +74,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
   registrations?: SourceRecord[];
   defaultCapacity?: number;
   officialDates?: readonly string[];
+  promotionStaffIdentity?: { memberId: string; memberName: string; memberKey: string };
 }): InstructorLessonScheduleSummary[] {
   const startDate = dateKey(input.startDate);
   const endDate = dateKey(input.endDate);
@@ -194,6 +196,15 @@ export function buildInstructorLessonScheduleSummaries(input: {
     const occupiedCount = occupiedMembers?.size || 0;
     const promotionMembers = mergeScheduleMembers(bookingMembers.get(date), effectiveTicketMembers,
       confirmedPendingMembers.get(date));
+    const staff = input.promotionStaffIdentity;
+    const promotionIncludesInternalStaff = staff && [...promotionMembers].some(([key, rows]) => {
+      const phoneKey = `member:${createHash("sha256").update(key).digest("hex")}`;
+      return rows.some(row => {
+        const id = rosterMemberId(row);
+        return cleanText(row.memberName || row.name) === staff.memberName
+          && (id ? id === staff.memberId : phoneKey === staff.memberKey);
+      });
+    });
     const waitlist = [...(waitingMembers.get(date)?.entries() || [])]
       .map(([, rows]) => [...rows].sort((a, b) => millis(a.waitlistedAt || a.createdAt) - millis(b.waitlistedAt || b.createdAt)
         || cleanText(a.registrationId || a.id).localeCompare(cleanText(b.registrationId || b.id)))[0])
@@ -282,6 +293,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
       waitlistCount: waitlist.length,
       waitlistPromotionCapacity: !isTeam && metadata.metadataSource !== "conflict"
         ? Math.max(0, standardPromotionCapacity(dateLectures, defaultCapacity) - promotionMembers.size) : 0,
+      ...(staff ? { promotionIncludesInternalStaff } : {}),
       waitlist,
     } satisfies InstructorLessonScheduleSummary;
   });
