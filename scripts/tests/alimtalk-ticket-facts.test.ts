@@ -236,6 +236,10 @@ test("same-day unapproved draft uses changed source while preserving past, froze
   const refresh = ticketFactDraftRefresh(latest, prior, day)!;
   assert.equal(refresh.createdAt, prior.createdAt);
   assert.equal(refresh.payload.remainingCount, "2");
+  const sourceReviewed = { ...prior, status: "reviewed" as const, reasonCode: "ticket_fact_source_review",
+    payload: { ...prior.payload, bookingEvidence: "keep-current" } };
+  const staleBooking = { ...latest, payload: { ...latest.payload, bookingEvidence: "stale-copy" } };
+  assert.equal(ticketFactDraftRefresh(staleBooking, sourceReviewed, day)?.payload.bookingEvidence, "keep-current");
   assert.equal(renewalCandidateProfileIssue(refresh, { ...profile, activeTickets: [newTicket] }), "");
   const stored = new Map([[prior.candidateId, prior]]);
   const planned = await planTicketFactEnqueue([latest], stored, async row => {
@@ -255,7 +259,7 @@ test("same-day unapproved draft uses changed source while preserving past, froze
     { ...batch, candidateIds: [prior.candidateId] },
     { ...batch, status: "pending", targets: [{ candidateId: prior.candidateId, snapshotKey: "older-content" }] },
     { ...batch, targets: [{ candidateId: "different", snapshotKey: alimtalkApprovalSnapshotKey(prior) }] },
-    { ...batch, status: "cancelled", targets: [{ candidateId: "different", snapshotKey: alimtalkApprovalSnapshotKey(latest) }] },
+    { ...batch, status: "cancelled", targets: [{ candidateId: "different", snapshotKey: alimtalkApprovalSnapshotKey(refresh) }] },
   ]) assert.equal(ticketFactDraftRefresh(latest, prior, day, [frozen]), undefined);
 });
 

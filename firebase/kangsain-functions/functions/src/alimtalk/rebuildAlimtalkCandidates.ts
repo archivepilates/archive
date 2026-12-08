@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import {
-  TICKET_NOTICE_POLICY, ticketFactExpiry, ticketFactTemplateForPayload, type TicketFactNoticeType,
+  TICKET_NOTICE_POLICY, isTicketFactNotice, ticketFactExpiry, ticketFactTemplateForPayload, type TicketFactNoticeType,
 } from "./ticketNoticePolicy";
 import { Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
@@ -301,6 +301,7 @@ async function markStaleCandidatesSkipped(input: {
 }): Promise<void> {
   const writes: Array<Promise<unknown>> = [];
   const candidateTypes = new Set(input.candidateTypes);
+  const today = todayKst();
   for (const sourceDate of dateRange(input.startDate, input.endDate)) {
     const snap = await refs.alimtalkCandidates().where("sourceDate", "==", sourceDate).limit(500).get();
     snap.docs.forEach((doc) => {
@@ -309,6 +310,8 @@ async function markStaleCandidatesSkipped(input: {
       if (!candidateTypes.has(candidate.type as SendableAlimtalkCandidateType)) return;
       if (input.currentCandidateIds.has(candidate.candidateId)) return;
       if (!["candidate", "reviewed", "failed"].includes(candidate.status)) return;
+      // The daily queue only consumes the rebuilt IDs; a same-day draft may become eligible again.
+      if (sourceDate === today && isTicketFactNotice(candidate.type) && isUnattemptedTicketFactDraft(candidate)) return;
       writes.push(
         refs.alimtalkCandidate(candidate.candidateId).set(
           {
@@ -368,26 +371,33 @@ export async function planTicketFactEnqueue(
 
 type TicketDraftApproval = ApprovalBatchSnapshot & { candidateIds?: string[] };
 
+export function isUnattemptedTicketFactDraft(previous: AlimtalkCandidateDoc & Partial<AlimtalkApprovalBinding>): boolean {
+  const eligibleStatus = previous.status === "candidate" || (previous.status === "reviewed"
+    && ["ticket_fact_template_review", "ticket_fact_source_review"].includes(previous.reasonCode || ""));
+  return eligibleStatus && !previous.attempts && !previous.sentAt && !previous.queuedBy && !previous.reviewedAt
+    && !previous.reviewedByUid && !previous.approvalGateId && !previous.approvalSnapshotKey && !previous.approvalGateMode;
+}
+
 export function ticketFactDraftRefresh(
   draft: AlimtalkCandidateDoc,
   previous: AlimtalkCandidateDoc & Partial<AlimtalkApprovalBinding>,
   today: string,
   approvals: TicketDraftApproval[] = [],
 ): AlimtalkCandidateDoc | undefined {
-  const eligibleStatus = previous.status === "candidate"
-    || (previous.status === "reviewed" && previous.reasonCode === "ticket_fact_template_review");
-  if (!eligibleStatus || previous.attempts || previous.sentAt || previous.queuedBy || previous.reviewedAt
-    || previous.reviewedByUid || previous.approvalGateId || previous.approvalSnapshotKey || previous.approvalGateMode
-    || draft.sourceDate !== today || previous.sourceDate !== today
+  if (!isUnattemptedTicketFactDraft(previous) || draft.sourceDate !== today || previous.sourceDate !== today
     || previous.candidateId !== draft.candidateId || previous.studioId !== draft.studioId
     || previous.memberId !== draft.memberId || previous.memberName !== draft.memberName || previous.memberPhone !== draft.memberPhone
-    || previous.type !== draft.type || previous.sourceActionKey !== draft.sourceActionKey) return;
+    || previous.type !== draft.type || previous.sourceActionKey !== draft.sourceActionKey
+    || ["userTicketId", "ticketId", "renewalCaseId", "ticketName"].some(key => previous.payload?.[key] !== draft.payload[key])) return;
+  const payload = { ...previous.payload, remainingCount: draft.payload.remainingCount,
+    remainingDays: draft.payload.remainingDays, expiresAt: draft.payload.expiresAt, reason: draft.reason };
+  const refreshed = { ...previous, templateCode: draft.templateCode, reason: draft.reason, payload };
   const oldKey = alimtalkApprovalSnapshotKey(previous);
-  const newKey = alimtalkApprovalSnapshotKey(draft);
+  const newKey = alimtalkApprovalSnapshotKey(refreshed);
   if (oldKey === newKey || approvals.some(batch => batch.candidateIds?.includes(previous.candidateId)
     || batch.targets?.some(target => target.candidateId === previous.candidateId
       || target.snapshotKey === oldKey || target.snapshotKey === newKey))) return;
-  return { ...previous, templateCode: draft.templateCode, reason: draft.reason, payload: draft.payload };
+  return refreshed;
 }
 
 async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[]) {

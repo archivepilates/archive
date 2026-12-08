@@ -5,7 +5,7 @@ import { refs } from "../firestore/refs";
 import type { AlimtalkCandidateDoc } from "../types/models";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { autoSendabilityIssue } from "./eligibility";
-import { rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
+import { isUnattemptedTicketFactDraft, rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
 import { approvalQueueEligibilityIssue, requireApprovalForLargeAlimtalkBatch } from "./approvalGate";
 import { alimtalkApprovalSnapshotKey } from "./approvalPolicy";
 import { alimtalkApprovalClaimIssue, approvalCandidateBinding } from "./approvalStore";
@@ -65,7 +65,11 @@ export async function queueDailyAlimtalkCandidates(
     }
     const renewalIssue = await renewalCandidateSendabilityIssue(candidate);
     if (renewalIssue) {
-      await markDailyCandidateSkipped(candidate, "renewal_source_recheck_blocked", renewalIssue);
+      if (isTicketFactNotice(candidate.type) && candidate.sourceDate === today && isUnattemptedTicketFactDraft(candidate)) {
+        await markTicketFactTemplateReview(candidate, renewalIssue, "ticket_fact_source_review");
+      } else {
+        await markDailyCandidateSkipped(candidate, "renewal_source_recheck_blocked", renewalIssue);
+      }
       blocked += 1;
       continue;
     }
@@ -164,7 +168,7 @@ async function markDailyCandidateSkipped(
   );
 }
 
-async function markTicketFactTemplateReview(candidate: AlimtalkCandidateDoc, lastError: string): Promise<void> {
+async function markTicketFactTemplateReview(candidate: AlimtalkCandidateDoc, lastError: string, reasonCode = "ticket_fact_template_review"): Promise<void> {
   await db.runTransaction(async (tx) => {
     const ref = refs.alimtalkCandidate(candidate.candidateId);
     const current = (await tx.get(ref)).data();
@@ -172,7 +176,7 @@ async function markTicketFactTemplateReview(candidate: AlimtalkCandidateDoc, las
     if (alimtalkApprovalSnapshotKey(current) !== alimtalkApprovalSnapshotKey(candidate)) return;
     tx.set(
       ref,
-      { status: "reviewed", reasonCode: "ticket_fact_template_review", lastError, updatedAt: nowTimestamp() },
+      { status: "reviewed", reasonCode, lastError, updatedAt: nowTimestamp() },
       { merge: true },
     );
   });
