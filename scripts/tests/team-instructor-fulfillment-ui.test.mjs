@@ -10,6 +10,8 @@ const INPUT = Object.freeze({ memberName: "Synthetic Member", memberPhone: "0100
 const MEMBER = { id: INPUT.memberId, name: INPUT.memberName, phone: INPUT.memberPhone };
 const MASTER = "Team 강사레슨\n그룹형 횟수제 5:1\n1일 2회\n판매금액 80,000원\n회당 가격 40,000원";
 const CARD = "Team 강사레슨\n2026. 11. 20. ~ 2026. 11. 20.\n결제 금액 80,000원";
+const LEGACY_PHONE = { placeholder: "휴대폰 번호" };
+const NEW_PHONE = { placeholder: "휴대폰 번호를 입력해주세요", type: "text", maxLength: 14 };
 const ALLOCATION = { 판매가: "80,000", 결제금액: "80,000", 계좌이체: "80,000",
   카드: "0", 현금: "0", 포인트: "0", 미수금: "0", 할인금액: "0" };
 
@@ -27,13 +29,18 @@ class Locator {
   one() { assert.equal(this.nodes().length, 1, "stub expects one element"); return this.nodes()[0]; }
   async isVisible() { return this.one().visible !== false; }
   async isEnabled() { return this.one().enabled !== false; }
+  async isEditable() { return this.one().editable !== false; }
   async waitFor() { assert.ok(this.nodes().length, "stub element missing"); }
   async innerText() { return this.one().text || ""; }
   async inputValue() { return this.one().value; }
   async click() { await this.one().click?.(); }
   async fill(value) { const n = this.one(); n.value = value; await n.fill?.(value); }
   async press() {}
-  async evaluate() { return this.one().nested === true; }
+  async evaluate(fn) {
+    const node = this.one();
+    if (node.placeholder) return fn(node);
+    return node.nested === true;
+  }
   async evaluateAll(fn) { return fn(this.nodes()); }
 }
 
@@ -58,6 +65,8 @@ function fixture(t, config = {}) {
   };
   const fields = Object.fromEntries(Object.entries({ name: "", phone: "", grade: "", start: "", end: "" })
     .map(([key, value]) => [key, { value }]));
+  const phoneFields = (config.phoneFields ?? [LEGACY_PHONE]).map((field, index) =>
+    Object.assign(index === 0 ? fields.phone : { value: "" }, field));
   const header = el("member header");
   const search = { value: "", fill: async () => {
     events.push("search"); respond("GET", "/v2/staff/members/top-bar-search", state.searchPayload ?? { data: state.members });
@@ -115,7 +124,7 @@ function fixture(t, config = {}) {
       if (selector === ".member-detail__header") return [header];
       if (selector === ".member-detail__header__user-grade") return [el(state.grade)];
       if (selector === 'input[placeholder="이름을 입력해주세요"]') return [fields.name];
-      if (selector === 'input[placeholder="휴대폰 번호"]') return [fields.phone];
+      if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') return phoneFields;
       if (selector === ".member-form__header__user-grade") return [el("", () => [fields.grade])];
       if (selector === ".el-select-dropdown__item:visible") return [{ text: "강사회원", click: async () => { fields.grade.value = "강사회원"; } }];
       if (selector === ".member-basic__user-tickets") return [owned];
@@ -158,8 +167,8 @@ for (const [label, config] of [
   assert.ok(!f.events.some(e => e.startsWith("click:")));
 });
 
-test("verified zero permits creation; receipt precedes independent lookup", async t => {
-  const f = fixture(t, { members: [] }), input = { ...INPUT, memberId: undefined };
+for (const field of [LEGACY_PHONE, NEW_PHONE]) test(`verified zero permits creation with "${field.placeholder}"; receipt precedes independent lookup`, async t => {
+  const f = fixture(t, { members: [], phoneFields: [field] }), input = { ...INPUT, memberId: undefined };
   const result = await createInstructorMember(f.page, input, f.options);
   assert.equal(result.memberId, MEMBER.id);
   assert.equal(f.events.filter(e => e === "click:member_create").length, 1);
@@ -167,6 +176,15 @@ test("verified zero permits creation; receipt precedes independent lookup", asyn
   assert.ok(receipt > f.events.indexOf("before:member_create"));
   assert.ok(f.events.indexOf("search", receipt) > receipt);
   await assert.rejects(createInstructorMember(f.page, input, f.options), /already attempted/);
+});
+
+test("ambiguous phone inputs stop Team creation before fill, effect claim or save", async t => {
+  const f = fixture(t, { members: [], phoneFields: [LEGACY_PHONE, NEW_PHONE] });
+  await assert.rejects(createInstructorMember(f.page, { ...INPUT, memberId: undefined }, f.options), /one visible editable phone input/);
+  assert.equal(f.fields.name.value, "");
+  assert.equal(f.fields.phone.value, "");
+  assert.ok(!f.events.some(e => e.startsWith("before:") || e.startsWith("click:")));
+  assert.deepEqual(f.receipts, []);
 });
 
 test("existing member and UI-only nonzero cannot create", async t => {

@@ -162,15 +162,26 @@ for (const [label, value] of [
 
 function formPage(overrides = {}) {
   const state = {
-    url: CREATE_URL, nameCount: 1, phoneCount: 1, saveCount: 1, enabled: true,
-    name: "  Synthetic Member  ", phone: "010-0000-0000", ...overrides,
+    url: CREATE_URL, nameCount: 1, saveCount: 1, enabled: true,
+    name: "  Synthetic Member  ", phone: "010-0000-0000",
+    phoneFields: [{ placeholder: "휴대폰 번호" }], ...overrides,
   };
   const control = (count, value) => ({ count: async () => count, inputValue: async () => value });
   return {
     url: () => state.url,
     locator(selector) {
       if (selector === 'input[placeholder="이름을 입력해주세요"]') return control(state.nameCount, state.name);
-      if (selector === 'input[placeholder="휴대폰 번호"]') return control(state.phoneCount, state.phone);
+      if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') {
+        const matches = state.phoneFields.filter(({ placeholder }) =>
+          ["휴대폰 번호", "휴대폰 번호를 입력해주세요"].includes(placeholder));
+        const [field] = matches;
+        return {
+          ...control(matches.length, state.phone),
+          isVisible: async () => field.visible !== false,
+          isEditable: async () => field.editable !== false,
+          evaluate: async fn => fn(field),
+        };
+      }
       assert.fail(`Unexpected selector: ${selector}`);
     },
     getByRole(role, options) {
@@ -181,8 +192,14 @@ function formPage(overrides = {}) {
   };
 }
 
-test("assertNewMemberForm accepts exactly one enabled form with normalized identity", async () => {
+const NEW_PHONE_FIELD = { placeholder: "휴대폰 번호를 입력해주세요", type: "text", maxLength: 14 };
+
+test("assertNewMemberForm accepts one legacy phone input with normalized identity", async () => {
   await assert.doesNotReject(() => assertNewMemberForm(formPage(), FORM_IDENTITY));
+});
+
+test("assertNewMemberForm accepts the authenticated new-form phone control shape", async () => {
+  await assert.doesNotReject(() => assertNewMemberForm(formPage({ phoneFields: [NEW_PHONE_FIELD] }), FORM_IDENTITY));
 });
 
 for (const url of [
@@ -196,12 +213,29 @@ for (const url of [
   });
 }
 
-for (const field of ["nameCount", "phoneCount", "saveCount"]) {
+for (const field of ["nameCount", "saveCount"]) {
   for (const count of [0, 2]) {
     test(`assertNewMemberForm rejects ${field}=${count}`, async () => {
       await assert.rejects(() => assertNewMemberForm(formPage({ [field]: count }), FORM_IDENTITY), /identity or controls changed/);
     });
   }
+}
+
+for (const [label, phoneFields] of [
+  ["missing", []],
+  ["similar but unrecognized placeholder", [{ ...NEW_PHONE_FIELD, placeholder: `${NEW_PHONE_FIELD.placeholder} ` }]],
+  ["duplicate legacy", [{ placeholder: "휴대폰 번호" }, { placeholder: "휴대폰 번호" }]],
+  ["duplicate new", [NEW_PHONE_FIELD, NEW_PHONE_FIELD]],
+  ["both variants", [{ placeholder: "휴대폰 번호" }, NEW_PHONE_FIELD]],
+  ["hidden legacy alongside visible new", [{ placeholder: "휴대폰 번호", visible: false }, NEW_PHONE_FIELD]],
+  ["hidden", [{ ...NEW_PHONE_FIELD, visible: false }]],
+  ["disabled or read-only", [{ ...NEW_PHONE_FIELD, editable: false }]],
+  ["different type", [{ ...NEW_PHONE_FIELD, type: "tel" }]],
+  ["different maxLength", [{ ...NEW_PHONE_FIELD, maxLength: 13 }]],
+]) {
+  test(`assertNewMemberForm rejects ${label} phone controls`, async () => {
+    await assert.rejects(() => assertNewMemberForm(formPage({ phoneFields }), FORM_IDENTITY), /identity or controls changed/);
+  });
 }
 
 for (const [label, overrides] of [

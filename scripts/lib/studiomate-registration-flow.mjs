@@ -1,6 +1,7 @@
 const MAINTENANCE_START = Date.parse("2026-11-17T05:00:00.000Z");
 const MAINTENANCE_END = Date.parse("2026-11-17T07:00:00.000Z");
 const GUIDE_TITLE = "회원 등록 완료 및 이용권 등록 안내";
+const NEW_PHONE_PLACEHOLDER = "휴대폰 번호를 입력해주세요";
 
 export function assertStudioMateRegistrationAvailable(now = Date.now()) {
   if (!Number.isFinite(now)) throw new Error("StudioMate registration clock unavailable");
@@ -12,18 +13,33 @@ export function assertStudioMateRegistrationAvailable(now = Date.now()) {
   }
 }
 
-export async function assertNewMemberForm(page, { baseUrl, memberName, memberPhone }) {
+export async function getNewMemberPhoneInput(page, baseUrl) {
   const url = new URL(page.url());
   if (url.origin !== new URL(baseUrl).origin || url.pathname !== "/users/create" || url.search) {
     throw new Error("Unexpected StudioMate new-member form (edit pages are not registration)");
   }
+  // Count both exact variants before checking visibility or shape; neither wins an ambiguous match.
+  const phone = page.locator(`input[placeholder="휴대폰 번호"], input[placeholder="${NEW_PHONE_PLACEHOLDER}"]`);
+  if (await phone.count() !== 1 || !await phone.isVisible() || !await phone.isEditable()) {
+    throw new Error("StudioMate registration form identity or controls changed: expected one visible editable phone input");
+  }
+  const { placeholder, type, maxLength } = await phone.evaluate(input => ({
+    placeholder: input.placeholder, type: input.type, maxLength: input.maxLength,
+  }));
+  if (placeholder === NEW_PHONE_PLACEHOLDER && (type !== "text" || maxLength !== 14)) {
+    throw new Error("StudioMate registration form identity or controls changed: unexpected phone input type or length");
+  }
+  return phone;
+}
+
+export async function assertNewMemberForm(page, { baseUrl, memberName, memberPhone }) {
+  const phone = await getNewMemberPhoneInput(page, baseUrl);
   const names = page.locator('input[placeholder="이름을 입력해주세요"]');
-  const phones = page.locator('input[placeholder="휴대폰 번호"]');
   const save = page.getByRole("button", { name: "회원 등록 완료", exact: true });
-  if (await names.count() !== 1 || await phones.count() !== 1 || await save.count() !== 1
+  if (await names.count() !== 1 || await save.count() !== 1
       || !await save.isEnabled()
       || (await names.inputValue()).trim() !== memberName
-      || (await phones.inputValue()).replace(/\D/g, "") !== memberPhone) {
+      || (await phone.inputValue()).replace(/\D/g, "") !== memberPhone) {
     throw new Error("StudioMate registration form identity or controls changed");
   }
 }

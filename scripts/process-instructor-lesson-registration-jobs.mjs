@@ -15,7 +15,7 @@ import { publishHistoricalDisplayProof } from "./lib/instructor-order-display-pr
 import { sanitizeImwebFailureDetails } from "./lib/imweb-read-failure.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./lib/member-dispatch-window.mjs";
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
 import { processInstructorLessonCancellations } from "./lib/instructor-lesson-cancellation-worker.mjs";
 import { bookInstructorLessonPair, recheckInstructorLessonPair } from "./lib/instructor-lesson-paired-booking-browser.mjs";
 import { issuedInstructorTicketId, instructorTicketReceipt, assertExistingInstructorTicketBinding, instructorTicketResponseDiagnostics } from "./lib/instructor-ticket-issue-evidence.mjs";
@@ -374,7 +374,7 @@ async function createInstructorMember(page, ref, job) {
   assertStudioMateRegistrationAvailable();
   await page.goto(new URL("/users/create", config.baseUrl).toString(), { waitUntil: "networkidle", timeout: 60_000 });
   const nameInput = page.locator('input[placeholder="이름을 입력해주세요"]').first();
-  const phoneInput = page.locator('input[placeholder="휴대폰 번호"]').first();
+  const phoneInput = await getNewMemberPhoneInput(page, config.baseUrl);
   await nameInput.fill(normalizeInstructorLessonName(job.memberName));
   await phoneInput.fill(normalizeInstructorLessonPhone(job.memberPhone));
 

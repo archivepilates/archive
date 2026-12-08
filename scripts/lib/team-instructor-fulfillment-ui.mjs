@@ -1,5 +1,5 @@
 import { assertMemberDispatchAllowed } from "./member-dispatch-window.mjs";
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable, observeMemberSave } from "./studiomate-registration-flow.mjs";
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput, observeMemberSave } from "./studiomate-registration-flow.mjs";
 import { issuedInstructorTicketId, instructorTicketResponseDiagnostics } from "./instructor-ticket-issue-evidence.mjs";
 
 const BASE = "https://arcpilates.studiomate.kr";
@@ -127,7 +127,7 @@ export async function createInstructorMember(page, input, options) {
   check((await lookupExactMember(page, input)).verifiedZero, "Existing member must not be recreated");
   await page.goto(`${BASE}/users/create`, { waitUntil: "networkidle", timeout: 60000 });
   const nameInput = page.locator('input[placeholder="이름을 입력해주세요"]').first();
-  const phoneInput = page.locator('input[placeholder="휴대폰 번호"]').first();
+  const phoneInput = await getNewMemberPhoneInput(page, BASE);
   await nameInput.fill(identity.memberName);
   await phoneInput.fill(identity.memberPhone);
   const grade = page.locator(".member-form__header__user-grade").first().locator('input[placeholder="선택"]').first();
