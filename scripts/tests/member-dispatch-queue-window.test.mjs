@@ -185,7 +185,7 @@ function harness(at = DAY) {
     "./templateStatus": { isAlimtalkTemplateApproved: async () => { await h.templateHook?.(); return true; } },
     "./instructorLessonManagement": { normalizeInstructorLessonManagementNumber: value => value },
     "./instructorLessonDeliveryGuard": { genericInstructorLessonQueueBlock: () => null }, "./testRecipients": recipients,
-    "../privateLessonChart/privateLessonReportRevision": {}, "./ticketNoticePolicy": { TICKET_NOTICE_POLICY: { pendingReason: "synthetic-pending" } },
+    "../privateLessonChart/privateLessonReportRevision": {}, "./ticketNoticePolicy": load("alimtalk/ticketNoticePolicy.ts"),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => h.approvalIssue },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},
     "../instructorLessonRegistration/instructorLessonConfirmation": { syncInstructorLessonConfirmationOutcome: async () => {} },

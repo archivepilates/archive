@@ -5,6 +5,9 @@ import { normalizeInstructorLessonManagementNumber } from "./instructorLessonMan
 import { ALIMTALK_TEMPLATES } from "./templates";
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
 import { isHoldingNoticeCandidate } from "./holdingNoticeQueue";
+import {
+  isTicketFactNotice, TICKET_FACT_REPLACEMENT_TEMPLATES, TICKET_NOTICE_POLICY, ticketFactReason, ticketFactTemplateCodes,
+} from "./ticketNoticePolicy";
 
 const MEMBER_CARE_TYPES = new Set([
   "ticket_expiring",
@@ -26,6 +29,8 @@ const MEMBER_CARE_TYPE_BY_TEMPLATE = new Map<string, string>([
   [ALIMTALK_TEMPLATES.remaining_low.code, "remaining_low"],
   [ALIMTALK_TEMPLATES.private_count_low.code, "private_count_low"],
   [ALIMTALK_TEMPLATES.private_ticket_expiring.code, "private_ticket_expiring"],
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.count.code, "remaining_low"],
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.expiry.code, "ticket_expiring"],
   [ALIMTALK_TEMPLATES.long_absence.code, "long_absence"],
 ]);
 
@@ -48,6 +53,18 @@ export async function findCompletedDuplicateForCandidate(
   windowDays: number | null,
 ): Promise<string> {
   if (hasExplicitAlimtalkTestOverride(candidate)) return "";
+  if (isTicketFactNotice(candidate.type)) {
+    const exact = await findCompletedDuplicate(dedupeKey, windowDays);
+    if (exact) return exact;
+    if (currentTicketEvidence(candidate)) {
+      for (const code of ticketFactTemplateCodes(candidate.type)) {
+        if (code === candidate.templateCode) continue;
+        const linked = await findCompletedDuplicate(alimtalkDedupeKey({ ...candidate, templateCode: code }), windowDays);
+        if (linked) return linked;
+      }
+    }
+    return findRecentMemberCareDuplicate(candidate, 14, windowDays ?? 30);
+  }
   if (MEMBER_CARE_TYPES.has(candidate.type)) {
     const recentMemberCareSend = await findRecentMemberCareDuplicate(candidate, 14);
     if (recentMemberCareSend) return recentMemberCareSend;
@@ -69,27 +86,10 @@ export async function findCompletedDuplicateForCandidate(
     const sameLessonSend = await findInstructorLessonDuplicate(candidate, windowDays);
     if (sameLessonSend) return sameLessonSend;
   }
-  if (!isTicketReminder(candidate)) return "";
-
-  const cutoffMs = windowDays == null ? 0 : Date.now() - windowDays * 24 * 60 * 60 * 1000;
-  const snap = await refs
-    .alimtalkSends()
-    .where("memberPhone", "==", candidate.memberPhone)
-    .where("templateCode", "==", candidate.templateCode)
-    .where("status", "==", "done")
-    .get();
-  for (const sendDoc of snap.docs) {
-    const send = sendDoc.data();
-    const sentMs = send.createdAt?.toMillis?.() || send.updatedAt?.toMillis?.() || 0;
-    if (windowDays != null && sentMs && sentMs < cutoffMs) continue;
-    const previousCandidate = (await refs.alimtalkCandidate(send.candidateId || sendDoc.id).get()).data();
-    if (!previousCandidate || !isTicketReminder(previousCandidate)) continue;
-    if (ticketReminderFingerprint(previousCandidate) === ticketReminderFingerprint(candidate)) return sendDoc.id;
-  }
   return "";
 }
 
-async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, windowDays: number): Promise<string> {
+async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, windowDays: number, ticketWindowDays?: number): Promise<string> {
   const queries = [];
   if (candidate.memberId) {
     queries.push(refs.alimtalkSends().where("memberId", "==", candidate.memberId).where("status", "==", "done").get());
@@ -106,15 +106,30 @@ async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, wi
   const uniqueDocuments = new Map<string, (typeof documents)[number]>();
   documents.forEach((doc) => uniqueDocuments.set(doc.id, doc));
 
-  const cutoffMs = Date.now() - windowDays * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const cutoffMs = now - windowDays * 86_400_000;
+  const ticketCutoffMs = now - (ticketWindowDays ?? windowDays) * 86_400_000;
+  const requestedReason = isTicketFactNotice(candidate.type) ? ticketFactReason(candidate.type) : null;
+  const sameReasonCodes = requestedReason && ticketWindowDays != null
+    ? new Set(TICKET_NOTICE_POLICY.types.filter(type => ticketFactReason(type) === requestedReason)
+      .flatMap(type => [...ticketFactTemplateCodes(type)])) : null;
   let latestId = "";
   let latestSentMs = -1;
   for (const sendDoc of uniqueDocuments.values()) {
     if (sendDoc.id === candidate.candidateId) continue;
     const send = sendDoc.data();
     const sentMs = send.createdAt?.toMillis?.() || send.updatedAt?.toMillis?.() || 0;
-    if (sentMs && sentMs < cutoffMs) continue;
+    const inCareWindow = !sentMs || sentMs >= cutoffMs;
+    const inTicketWindow = (!sentMs || sentMs >= ticketCutoffMs)
+      && sameReasonCodes?.has(String(send.templateCode || ""));
+    if (!inCareWindow && !inTicketWindow) continue;
     const previousCandidate = (await refs.alimtalkCandidate(send.candidateId || sendDoc.id).get()).data();
+    if (inTicketWindow && previousCandidate && isTicketFactNotice(candidate.type)
+      && isTicketFactNotice(previousCandidate.type) && previousCandidate.studioId === candidate.studioId
+      && previousCandidate.templateCode === send.templateCode
+      && ticketFactReason(previousCandidate.type) === ticketFactReason(candidate.type)
+      && sameTicketFactIssuance(candidate, previousCandidate)) return sendDoc.id;
+    if (!inCareWindow) continue;
     const previousType = String(
       previousCandidate?.type || MEMBER_CARE_TYPE_BY_TEMPLATE.get(String(send.templateCode || "")) || "",
     );
@@ -134,6 +149,23 @@ async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, wi
     }
   }
   return latestId;
+}
+
+function currentTicketEvidence(candidate: AlimtalkCandidateDoc): string {
+  return String(candidate.payload?.userTicketId || candidate.payload?.renewalCaseId || "").trim();
+}
+
+function sameTicketFactIssuance(current: AlimtalkCandidateDoc, previous: AlimtalkCandidateDoc): boolean {
+  const currentId = String(current.payload?.userTicketId || "").trim();
+  const previousId = String(previous.payload?.userTicketId || "").trim();
+  if (currentId && previousId) return currentId === previousId;
+  const currentCase = String(current.payload?.renewalCaseId || "").trim();
+  const previousCase = String(previous.payload?.renewalCaseId || "").trim();
+  if (currentCase && previousCase) return currentCase === previousCase;
+  if (currentTicketEvidence(current) || currentTicketEvidence(previous) || current.templateCode !== previous.templateCode)
+    return false;
+  const fingerprint = ticketReminderFingerprint(current);
+  return Boolean(fingerprint && fingerprint === ticketReminderFingerprint(previous));
 }
 
 export function memberCareCandidatesConflict(
@@ -261,12 +293,6 @@ function dedupeScope(candidate: AlimtalkCandidateDoc): Record<string, string> {
   return {
     ticketName: String(payload.ticketName || payload.ticket || ""),
   };
-}
-
-function isTicketReminder(candidate: AlimtalkCandidateDoc): boolean {
-  return ["ticket_expiring", "remaining_low", "private_count_low", "private_ticket_expiring"].includes(
-    String(candidate.type),
-  );
 }
 
 function ticketReminderFingerprint(candidate: AlimtalkCandidateDoc): string {

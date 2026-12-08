@@ -4,10 +4,12 @@ import { db } from "../config/firebase";
 import { solapiApiKey, solapiApiSecret, solapiPfid } from "../config/secrets";
 import { nowTimestamp } from "../utils/date";
 import { ALIMTALK_TEMPLATES } from "./templates";
+import { TICKET_FACT_REPLACEMENT_TEMPLATES } from "./ticketNoticePolicy";
 
 const SOLAPI_TEMPLATE_URL = "https://api.solapi.com/kakao/v2/templates";
 const APPROVED_STATUSES = new Set(["APPROVED"]);
 const TEMPLATE_STATUS_CACHE_MS = 10 * 60 * 1000;
+const configuredTemplates = [...Object.values(ALIMTALK_TEMPLATES), ...Object.values(TICKET_FACT_REPLACEMENT_TEMPLATES)];
 
 export interface AlimtalkTemplateState {
   templateCode: string;
@@ -65,7 +67,7 @@ export async function syncAlimtalkTemplateStatuses(): Promise<{
   let approved = 0;
   let failed = 0;
   let skipped = 0;
-  for (const template of Object.values(ALIMTALK_TEMPLATES)) {
+  for (const template of configuredTemplates) {
     const templateCode = normalizeTemplateCode(template.code);
     if (!templateCode) continue;
     if (template.status !== "approved") {
@@ -187,7 +189,7 @@ async function templateState(templateCode: string, readOnly = false): Promise<Al
     && Date.now() - syncedAt < TEMPLATE_STATUS_CACHE_MS ? state : null;
   if (state && Date.now() - syncedAt < TEMPLATE_STATUS_CACHE_MS) return state;
 
-  const template = Object.values(ALIMTALK_TEMPLATES).find((item) => normalizeTemplateCode(item.code) === normalizedTemplateCode);
+  const template = configuredTemplates.find((item) => normalizeTemplateCode(item.code) === normalizedTemplateCode);
   if (!template) return state || null;
   try {
     const remote = await fetchSolapiTemplate(normalizedTemplateCode);

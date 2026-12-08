@@ -26,6 +26,7 @@ function evaluate(file: string, dependencies: Record<string, any>, globals = {})
 const recipients = evaluate("alimtalk/testRecipients", {});
 const templates = evaluate("alimtalk/templates", {
   "../memberSignup/membershipWelcomePolicy": { MEMBERSHIP_WELCOME_TEMPLATE: { templateId: "synthetic-welcome", name: "synthetic", channelId: "synthetic" } },
+  "./ticketNoticePolicy": evaluate("alimtalk/ticketNoticePolicy", { "node:crypto": { createHash } }),
 });
 const target = recipients.primaryAlimtalkTestRecipient();
 const TEMPLATE = templates.ALIMTALK_TEMPLATES.recommended_meal_survey.code;

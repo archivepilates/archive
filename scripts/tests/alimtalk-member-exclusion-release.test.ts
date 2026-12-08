@@ -53,9 +53,17 @@ try {
 }
 const products = pure("alimtalk/recipientExclusion.ts", ["automaticMemberProductIssue", "instructorLessonSource"], outdoorPolicy);
 const renewal = pure("renewal/renewalPolicy.ts", null);
+let ticketNotice: Record<string, any> = {};
+try {
+  ticketNotice = pure("alimtalk/ticketNoticePolicy.ts", [
+    "TICKET_FACT_REPLACEMENT_TEMPLATES", "isTicketFactReplacementCode", "ticketFactExpiry",
+  ]);
+} catch (error) {
+  if (!revision) throw error;
+}
 const guard = pure("alimtalk/renewalSendGuard.ts", [
   "RENEWAL_TYPES", "renewalCandidateProfileIssue", "sameTicket", "currentTicket", "daysUntil", "dateText",
-], renewal);
+], { ...renewal, ...ticketNotice });
 let instructorBookingPolicy: Record<string, any> = {};
 try {
   instructorBookingPolicy = pure("alimtalk/instructorLessonBookingPolicy.ts", ["isInstructorLessonBooking"]);

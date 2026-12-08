@@ -69,7 +69,7 @@ export function renderCatalogRow(row) {
         <dt>운영 승인</dt><dd>개별·배치 승인은 별도 절차. 이 목록은 승인·발송 권한을 부여하지 않습니다.</dd>
         <dt>공급자 승인</dt><dd>미확인 · 최신 승인 상태 미조회</dd>
         <dt>배포·실발송</dt><dd>미검증 · 소스 연결은 운영 가동 증거가 아닙니다.</dd>
-      </dl>${fact ? `<h4>사실 안내 원문 검토</h4><p>${escape(fact.reviewedAt)} 소스 계약 검토 완료. 후속권 보유만으로 사실 안내 후보를 제외하지 않습니다. 현재 네 템플릿은 재심사 대상이 아닙니다.</p><p>알 수 없거나 본문·버튼이 변경된 템플릿만 검토 대기합니다. 발송 직전 원문 검증과 운영 승인은 별도입니다.</p><code>${escape(fact.contractFingerprint)}</code>` : ""}</section>
+      </dl>${fact ? `<h4>사실 안내 원문 검토</h4><p>${escape(fact.reviewedAt)} 소스 계약 검토 완료. 후속권 보유만으로 사실 안내 후보를 제외하지 않습니다.</p><p>승인본과 본문·버튼이 다르거나 신규 이미지 계약이 일치하지 않으면 검토 대기합니다. 발송 직전 원문 검증과 운영 승인은 별도입니다.</p><code>${escape(fact.contractFingerprint)}</code>` : ""}</section>
       <section class="catalog-source"><h3>소스 근거</h3><dl><dt>유형</dt><dd><code>${escape(row.type || "중앙 유형 없음")}</code></dd><dt>공급자 코드</dt><dd><code>${escape(row.code || "삭제된 소스 항목 · 코드 없음")}</code></dd><dt>소스 설정값</dt><dd>${escape(row.sourceConfiguredStatus || "없음")} · 공급자 현재 상태 아님</dd></dl>
       ${row.providerInventoryName && row.providerInventoryName !== row.label ? `<p>확인된 SOLAPI 이름: ${escape(row.providerInventoryName)}</p>` : ""}
       <ul>${row.sources.map((ref) => `<li><code>${escape(ref.path)}:${escape(ref.line)}<br>${escape(ref.symbol)}</code></li>`).join("")}</ul>

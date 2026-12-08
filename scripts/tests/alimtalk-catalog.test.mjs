@@ -53,9 +53,9 @@ test("purpose, target, exclusions and date-policy parity against independently c
   }
 });
 
-test("four fact-only contracts keep followup candidates without blanket template-pending or live approval", () => {
+test("four legacy and two replacement contracts preserve fact-only notices without claiming live approval", () => {
   const rows = saved.rows.filter((row) => row.factNotice);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 6);
   for (const row of rows) {
     assert.equal(row.purposeId, actual.TICKET_NOTICE_POLICY.purpose);
     assert.equal(row.factNotice.followupPurchaseExcludes, false);
@@ -106,10 +106,10 @@ test("generated data never turns static approval, history, or a send into live s
 });
 
 test("filters exclude confirmed deletions consistently while preserving current templates", () => {
-  assert.equal(saved.rows.length, 34, "audit/source history plus both holding versions remains intact");
-  assert.equal(ui.selectCatalogRows(saved).length, 19);
+  assert.equal(saved.rows.length, 36, "audit/source history and both replacement templates remain intact");
+  assert.equal(ui.selectCatalogRows(saved).length, 21);
   assert.equal(ui.selectCatalogRows(saved, { scope: "known" }).length, 19);
-  assert.equal(ui.selectCatalogRows(saved, { scope: "source" }).length, 0);
+  assert.equal(ui.selectCatalogRows(saved, { scope: "source" }).length, 2);
   assert.equal(ui.selectCatalogRows(saved, { implementation: "unconnected" }).length, 0);
   const retiredHolding = saved.rows.find((row) => row.code === "KA01TP261006054728079NtSGrYdtSQH");
   assert.equal(retiredHolding.implementation, "archived");
@@ -126,7 +126,7 @@ test("filters exclude confirmed deletions consistently while preserving current 
       for (const implementation of ["all", row.implementation])
         assert.equal(ui.selectCatalogRows(saved, { search: row.code || row.label, scope, implementation }).includes(row), visible, row.id);
   }
-  assert.equal(ui.selectCatalogRows(saved, { search: "후속 수강권" }).length, 4);
+  assert.equal(ui.selectCatalogRows(saved, { search: "후속 수강권" }).length, 6);
   assert.equal(ui.selectCatalogRows(saved, { search: "no-such-template" }).length, 0);
 });
 

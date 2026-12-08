@@ -1,5 +1,6 @@
 import type { AlimtalkCandidateType } from "../types/models";
 import { MEMBERSHIP_WELCOME_TEMPLATE } from "../memberSignup/membershipWelcomePolicy";
+import { TICKET_FACT_CHANNEL_ID, TICKET_FACT_REPLACEMENT_TEMPLATES } from "./ticketNoticePolicy";
 
 export const INSTRUCTOR_LESSON_ALIMTALK_CHANNEL_ID = "KA01PF260511123407631PSoAflYAVXs";
 export const INSTRUCTOR_LESSON_ALIMTALK_TEMPLATE_CODE = "KA01TP260825074722212ylmndmsB3V4";
@@ -201,6 +202,8 @@ export const ALIMTALK_TEMPLATE_CHANNEL_IDS: Readonly<Record<string, string>> = {
   [ALIMTALK_TEMPLATES.instructor_lesson_material.code]: INSTRUCTOR_LESSON_ALIMTALK_CHANNEL_ID,
   [ALIMTALK_TEMPLATES.recommended_meal_survey.code]: RECOMMENDED_MEAL_ALIMTALK_CHANNEL_ID,
   [ALIMTALK_TEMPLATES.recommended_meal_report.code]: RECOMMENDED_MEAL_ALIMTALK_CHANNEL_ID,
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.count.code]: TICKET_FACT_CHANNEL_ID,
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.expiry.code]: TICKET_FACT_CHANNEL_ID,
 };
 
 export const CANDIDATE_TEMPLATE_CODES: Record<SendableAlimtalkCandidateType, string> = {
@@ -225,7 +228,7 @@ export const CANDIDATE_TEMPLATE_CODES: Record<SendableAlimtalkCandidateType, str
 };
 
 export const STATIC_APPROVED_ALIMTALK_TEMPLATE_CODES: ReadonlySet<string> = new Set(
-  Object.values(ALIMTALK_TEMPLATES)
+  [...Object.values(ALIMTALK_TEMPLATES), ...Object.values(TICKET_FACT_REPLACEMENT_TEMPLATES)]
     .filter((template) => template.status === "approved")
     .map((template) => template.code),
 );
@@ -271,6 +274,8 @@ export const ALIMTALK_DEDUPE_POLICIES_BY_TEMPLATE_CODE: Record<string, AlimtalkD
     label: "프라이빗 수강권별 횟수 안내 30일",
     windowDays: 30,
   },
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.count.code]: { label: "수강권별 횟수 안내 30일", windowDays: 30 },
+  [TICKET_FACT_REPLACEMENT_TEMPLATES.expiry.code]: { label: "수강권별 기간 안내 30일", windowDays: 30 },
   [ALIMTALK_TEMPLATES.private_survey.code]: {
     label: "프라이빗 사전설문 영구 1회",
     windowDays: null,
