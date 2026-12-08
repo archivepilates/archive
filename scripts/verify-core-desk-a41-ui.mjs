@@ -456,17 +456,20 @@ async function checkDecorations(page) {
   assert.ok(heading.width > 32 && heading.height > 16 && heading.textWidth > 32 && heading.textHeight > 16 &&
     heading.clipPath === "none" && /운영 데스크/.test(heading.label),
     `Desk title is visually clipped: ${JSON.stringify(heading)}`);
-  const shapes = await page.locator(".core-desk-poster .core-desk-art i").evaluateAll(nodes => nodes.map(node => {
+  await page.waitForFunction(() => document.querySelector(".core-desk-emblem")?.naturalWidth > 0);
+  const logo = await page.locator(".core-desk-poster .core-desk-emblem").evaluate(node => {
     const item = node.getBoundingClientRect();
     const poster = node.closest(".core-desk-poster").getBoundingClientRect();
     const style = getComputedStyle(node);
-    return { width: item.width, height: item.height, borderRadius: style.borderRadius, clipPath: style.clipPath,
+    return { width: item.width, height: item.height, asset: new URL(node.src).pathname,
+      borderRadius: style.borderRadius, alt: node.getAttribute("alt"),
       contained: item.left >= poster.left && item.top >= poster.top && item.right <= poster.right && item.bottom <= poster.bottom };
-  }));
-  assert.equal(shapes.length, 2, "Expected circle and triangle only");
-  assert.ok(shapes.every(shape => shape.contained && shape.width > 0 && Math.abs(shape.width - shape.height) < 1), JSON.stringify(shapes));
-  assert.equal(shapes[0].borderRadius, "50%");
-  assert.match(shapes[1].clipPath, /^polygon\(/);
+  });
+  assert.equal(await page.locator(".core-desk-poster .core-desk-art").count(), 0);
+  assert.ok(logo.contained && logo.width >= 24 && logo.width <= 44 && Math.abs(logo.width - logo.height) < 1, JSON.stringify(logo));
+  assert.match(logo.asset, /\/icons\/archive-pilates-icon-192\.png$/);
+  assert.equal(logo.borderRadius, "50%");
+  assert.equal(logo.alt, "");
 }
 
 async function managerSmoke(page, result, label) {
