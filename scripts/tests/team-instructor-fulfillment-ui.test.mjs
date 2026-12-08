@@ -125,7 +125,8 @@ function fixture(t, config = {}) {
       if (selector === ".member-detail__header__user-grade") return [el(state.grade)];
       if (selector === 'input[placeholder="이름을 입력해주세요"]') return [fields.name];
       if (selector === 'input[placeholder="휴대폰 번호"], input[placeholder="휴대폰 번호를 입력해주세요"]') return phoneFields;
-      if (selector === ".member-form__header__user-grade") return [el("", () => [fields.grade])];
+      if (selector === ".member-form__header__user-grade, .member-form__fields__user-grade") return [
+        el("", gradeSelector => gradeSelector === 'input[placeholder="선택"]' ? [fields.grade] : [])];
       if (selector === ".el-select-dropdown__item:visible") return [{ text: "강사회원", click: async () => { fields.grade.value = "강사회원"; } }];
       if (selector === ".member-basic__user-tickets") return [owned];
       if (selector === ".ticket-issue-modal") return [dialog];

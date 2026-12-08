@@ -13,11 +13,15 @@ export function assertStudioMateRegistrationAvailable(now = Date.now()) {
   }
 }
 
-export async function getNewMemberPhoneInput(page, baseUrl) {
+function assertNewMemberPage(page, baseUrl) {
   const url = new URL(page.url());
   if (url.origin !== new URL(baseUrl).origin || url.pathname !== "/users/create" || url.search) {
     throw new Error("Unexpected StudioMate new-member form (edit pages are not registration)");
   }
+}
+
+export async function getNewMemberPhoneInput(page, baseUrl) {
+  assertNewMemberPage(page, baseUrl);
   // Count both exact variants before checking visibility or shape; neither wins an ambiguous match.
   const phone = page.locator(`input[placeholder="휴대폰 번호"], input[placeholder="${NEW_PHONE_PLACEHOLDER}"]`);
   if (await phone.count() !== 1 || !await phone.isVisible() || !await phone.isEditable()) {
@@ -32,14 +36,26 @@ export async function getNewMemberPhoneInput(page, baseUrl) {
   return phone;
 }
 
+export async function getNewMemberGradeInput(page, baseUrl) {
+  assertNewMemberPage(page, baseUrl);
+  const field = page.locator(".member-form__header__user-grade, .member-form__fields__user-grade");
+  const input = field.locator('input[placeholder="선택"]');
+  if (await field.count() !== 1 || await input.count() !== 1 || !await input.isVisible() || !await input.isEnabled()) {
+    throw new Error("StudioMate registration form identity or controls changed: expected one visible enabled grade input");
+  }
+  return input;
+}
+
 export async function assertNewMemberForm(page, { baseUrl, memberName, memberPhone }) {
   const phone = await getNewMemberPhoneInput(page, baseUrl);
+  const grade = await getNewMemberGradeInput(page, baseUrl);
   const names = page.locator('input[placeholder="이름을 입력해주세요"]');
   const save = page.getByRole("button", { name: "회원 등록 완료", exact: true });
   if (await names.count() !== 1 || await save.count() !== 1
       || !await save.isEnabled()
       || (await names.inputValue()).trim() !== memberName
-      || (await phone.inputValue()).replace(/\D/g, "") !== memberPhone) {
+      || (await phone.inputValue()).replace(/\D/g, "") !== memberPhone
+      || (await grade.inputValue()).trim() !== "강사회원") {
     throw new Error("StudioMate registration form identity or controls changed");
   }
 }

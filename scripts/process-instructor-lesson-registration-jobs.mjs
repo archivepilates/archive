@@ -15,7 +15,7 @@ import { publishHistoricalDisplayProof } from "./lib/instructor-order-display-pr
 import { sanitizeImwebFailureDetails } from "./lib/imweb-read-failure.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./lib/member-dispatch-window.mjs";
-import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
+import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
 import { processInstructorLessonCancellations } from "./lib/instructor-lesson-cancellation-worker.mjs";
 import { bookInstructorLessonPair, recheckInstructorLessonPair } from "./lib/instructor-lesson-paired-booking-browser.mjs";
 import { issuedInstructorTicketId, instructorTicketReceipt, assertExistingInstructorTicketBinding, instructorTicketResponseDiagnostics } from "./lib/instructor-ticket-issue-evidence.mjs";
@@ -378,8 +378,7 @@ async function createInstructorMember(page, ref, job) {
   await nameInput.fill(normalizeInstructorLessonName(job.memberName));
   await phoneInput.fill(normalizeInstructorLessonPhone(job.memberPhone));
 
-  const gradeField = page.locator(".member-form__header__user-grade").first();
-  const gradeInput = gradeField.locator('input[placeholder="선택"]').first();
+  const gradeInput = await getNewMemberGradeInput(page, config.baseUrl);
   await gradeInput.click();
   const gradeOptions = page.locator(".el-select-dropdown__item:visible").filter({ hasText: /^강사회원$/ });
   await gradeOptions.first().waitFor({ state: "visible", timeout: 15_000 });
