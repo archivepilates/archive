@@ -1,5 +1,6 @@
 import type { AlimtalkCandidateDoc, MemberProfileDoc } from "../types/models";
 import { refs } from "../firestore/refs";
+import { isTicketFactReplacementCode, ticketFactExpiry } from "./ticketNoticePolicy";
 import {
   isRenewalManagedTicket,
   isStarterPrivateIntroTicket,
@@ -54,6 +55,14 @@ export function renewalCandidateProfileIssue(
   if (candidate.type === "ticket_expiring") {
     if (privateTicket || !Number.isFinite(expiryDays) || expiryDays < 0 || expiryDays > 14)
       return "최신 그룹 만료일 기준에서 안내 대상 아님";
+  }
+  if (isTicketFactReplacementCode(candidate.templateCode)) {
+    const expiry = ticketFactExpiry(target, candidate.sourceDate);
+    const payload = candidate.payload || {};
+    if (!expiry || !Number.isSafeInteger(remaining) || remaining < 1
+      || payload.remainingCount !== String(remaining) || payload.expiresAt !== expiry.label
+      || payload.remainingDays !== String(expiry.days) || payload.ticketName !== target.name)
+      return "수강권 잔여횟수·만료일 최신 원본 불일치";
   }
   return "";
 }

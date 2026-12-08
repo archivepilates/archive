@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "f5c55ab657d02ffd156dec9ff952adb787d2d28a0a5bbf6d2715600f1d093eae",
+  "policyFingerprint": "203798ddcec33da6e4fe3f867ef611d5a53626828013f5b0322d90231acd6602",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
     "knownProviderCount": 19,
-    "sourceOnlyCount": 15,
+    "sourceOnlyCount": 17,
     "note": "Complete provider inventory at observedAt; not current approval or deployment evidence"
   },
   "deployment": {
@@ -30,11 +30,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/dedupe.ts",
-      "sha256": "8230f34c8a32a7aa2849ef3b1a19e322096bbf5ce349f5dfd9ef7573a2c01222"
+      "sha256": "7873c9bfeb3c6a6a3659788543786cf2c001cb247c96adaef4c77a0e207311e3"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/eligibility.ts",
-      "sha256": "d5370c57d56933559e99255492c0fa9aad9142a64aa7360358338102dd41c859"
+      "sha256": "53a85ecb0fc9400041542d57998e1d60e53e0f551d2bf08610b955f692653a79"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/longAbsencePolicy.ts",
@@ -46,7 +46,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue.ts",
-      "sha256": "cc45b2a8398089d135b50a59a508c222387168e78748c3459e50ecdbd3990ea7"
+      "sha256": "50fe0462dd9fd7e2d639b1ead7c57d73fc270fb63567e8b13df404f5cf472796"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/queueDailyAlimtalk.ts",
@@ -54,7 +54,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates.ts",
-      "sha256": "4741d1b6e139cfe8f1e2eb73f172f5c4c3ddfd16b9587374914472926f960877"
+      "sha256": "6328a5e82d43519305375f9657274e7a637a945e022032b211d8642e93daab17"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/recipientExclusion.ts",
@@ -62,11 +62,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard.ts",
-      "sha256": "75f7a911effdf22be7f1f858d386ef46c4e37ecc379bbef3c10b4a5fc77b1543"
+      "sha256": "75b6bcb85b0ebdfc60845f3e461f4865a22a44ba1fb34c7265f0cffaf2d0e2fa"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
-      "sha256": "da582eac788e1f7ecd5c80300fdd44e913b04da336b09786f995e86c7d21316b"
+      "sha256": "b5aeaa65a36394df947cb4bf11954f66cc51c01391d6172db9db929679290568"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -74,7 +74,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
-      "sha256": "01e562c43e16a05f61c823961cfdaf9077bc0add5445f159b3ecd2670a378728"
+      "sha256": "139650ebff0b772ffe507be26a6dfd9140b89e7f3e30961c2df32a5394bfa207"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/config/constants.ts",
@@ -126,7 +126,7 @@
     },
     {
       "path": "scripts/generate-alimtalk-catalog.mjs",
-      "sha256": "a167a38aae0cabb15731eab8638237f913da19d7f3103b780a935f8dfdf5e25e"
+      "sha256": "7801e2a97bfcdcf28850cacf802beb1a39ce9e0a9a80eef386a6386d256efb0e"
     },
     {
       "path": "scripts/lib/alimtalk-catalog-metadata.mjs",
@@ -188,7 +188,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -260,7 +260,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -336,7 +336,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -410,7 +410,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -500,7 +500,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -520,7 +520,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
           "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
-          "line": 15
+          "line": 100
         }
       ],
       "visibility": {
@@ -603,7 +603,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -623,7 +623,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
           "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
-          "line": 15
+          "line": 100
         }
       ],
       "visibility": {
@@ -706,7 +706,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -726,7 +726,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
           "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
-          "line": 15
+          "line": 100
         }
       ],
       "visibility": {
@@ -805,7 +805,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -902,7 +902,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -994,7 +994,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1014,7 +1014,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
           "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
-          "line": 15
+          "line": 100
         }
       ],
       "visibility": {
@@ -1085,7 +1085,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1144,7 +1144,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/privateSurvey/privateSurveyResponse.ts",
@@ -1210,7 +1210,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChart.ts",
@@ -1274,7 +1274,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/privateSurvey/privateSurveyResponse.ts",
@@ -1365,7 +1365,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1463,7 +1463,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1545,7 +1545,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1621,7 +1621,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1699,7 +1699,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1780,7 +1780,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1855,7 +1855,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templates.ts",
           "symbol": "ALIMTALK_TEMPLATES",
-          "line": 84
+          "line": 85
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/templateTargetRules.ts",
@@ -1869,6 +1869,168 @@
         "checkedAt": "2026-10-12T05:57:20.967Z",
         "httpStatus": 404,
         "errorCode": "TemplateNotFound"
+      }
+    },
+    {
+      "id": "KA01TP261204113701876R1kkBYqsw64",
+      "type": null,
+      "code": "KA01TP261204113701876R1kkBYqsw64",
+      "label": "수강권 잔여 횟수 안내",
+      "providerInventoryName": null,
+      "knownProvider": false,
+      "implementation": "source_only",
+      "sourceConfiguredStatus": "approved",
+      "purpose": "보유 수강권의 횟수·기간 사실 안내",
+      "purposeId": "ticket_facts",
+      "timing": "기준일 당일 후보",
+      "schedule": {
+        "expression": "30 11 * * *",
+        "timezone": "Asia/Seoul"
+      },
+      "targetRules": [
+        "활성 그룹 1–4회, 프라이빗·듀엣 1–3회",
+        "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내"
+      ],
+      "policy": {
+        "sourceDatePolicy": "today",
+        "targetRules": [
+          "활성 그룹 1–4회, 프라이빗·듀엣 1–3회",
+          "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내"
+        ],
+        "exclusionRules": [
+          "기존 수강권 유형·회원 제외 조건 유지",
+          "동일 수강권·동일 사유의 구·신 템플릿 30일 중복",
+          "동일 수강권의 같은 날 다른 안내가 이미 대기·처리·발송됨",
+          "필수 사실 누락 또는 최신 원본·승인 이미지 불일치"
+        ]
+      },
+      "factNotice": {
+        "purpose": "ticket_facts",
+        "followupPurchaseExcludes": false,
+        "reviewedAt": "2026-12-08",
+        "targetRule": "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내",
+        "pendingReason": "수강권 사실 안내 템플릿 검토 대기:",
+        "types": [
+          "ticket_expiring",
+          "remaining_low",
+          "private_count_low",
+          "private_ticket_expiring"
+        ],
+        "contractFingerprint": "d76e17cfcf0f12b782b94989dfe95ba539ccb34ca476c05a4d1383fbbd7911ed",
+        "reviewState": "reviewed_fact_only",
+        "changedTemplateAction": "pending_template_review"
+      },
+      "careGroup": true,
+      "providerApproval": {
+        "status": "UNKNOWN",
+        "checkedAt": null,
+        "evidence": "not_read_in_this_catalog"
+      },
+      "deployment": {
+        "status": "UNVERIFIED",
+        "checkedAt": null
+      },
+      "sources": [
+        {
+          "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
+          "symbol": "TICKET_FACT_REPLACEMENT_TEMPLATES",
+          "line": 18
+        },
+        {
+          "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
+          "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
+          "line": 100
+        },
+        {
+          "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
+          "symbol": "scheduledQueueAndSendAlimtalkDaily",
+          "line": 75
+        }
+      ],
+      "visibility": {
+        "state": "visible",
+        "basis": "not_confirmed_deleted"
+      }
+    },
+    {
+      "id": "KA01TP261204113827561r4XDTZ696kN",
+      "type": null,
+      "code": "KA01TP261204113827561r4XDTZ696kN",
+      "label": "수강권 이용 기간 안내",
+      "providerInventoryName": null,
+      "knownProvider": false,
+      "implementation": "source_only",
+      "sourceConfiguredStatus": "approved",
+      "purpose": "보유 수강권의 횟수·기간 사실 안내",
+      "purposeId": "ticket_facts",
+      "timing": "기준일 당일 후보",
+      "schedule": {
+        "expression": "30 11 * * *",
+        "timezone": "Asia/Seoul"
+      },
+      "targetRules": [
+        "활성 그룹·프라이빗·듀엣의 만료 당일~14일 전",
+        "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내"
+      ],
+      "policy": {
+        "sourceDatePolicy": "today",
+        "targetRules": [
+          "활성 그룹·프라이빗·듀엣의 만료 당일~14일 전",
+          "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내"
+        ],
+        "exclusionRules": [
+          "기존 수강권 유형·회원 제외 조건 유지",
+          "동일 수강권·동일 사유의 구·신 템플릿 30일 중복",
+          "동일 수강권의 같은 날 다른 안내가 이미 대기·처리·발송됨",
+          "필수 사실 누락 또는 최신 원본·승인 이미지 불일치"
+        ]
+      },
+      "factNotice": {
+        "purpose": "ticket_facts",
+        "followupPurchaseExcludes": false,
+        "reviewedAt": "2026-12-08",
+        "targetRule": "후속 수강권 구매 여부와 관계없이 기존권의 잔여횟수·만료 정보를 안내",
+        "pendingReason": "수강권 사실 안내 템플릿 검토 대기:",
+        "types": [
+          "ticket_expiring",
+          "remaining_low",
+          "private_count_low",
+          "private_ticket_expiring"
+        ],
+        "contractFingerprint": "d76e17cfcf0f12b782b94989dfe95ba539ccb34ca476c05a4d1383fbbd7911ed",
+        "reviewState": "reviewed_fact_only",
+        "changedTemplateAction": "pending_template_review"
+      },
+      "careGroup": true,
+      "providerApproval": {
+        "status": "UNKNOWN",
+        "checkedAt": null,
+        "evidence": "not_read_in_this_catalog"
+      },
+      "deployment": {
+        "status": "UNVERIFIED",
+        "checkedAt": null
+      },
+      "sources": [
+        {
+          "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
+          "symbol": "TICKET_FACT_REPLACEMENT_TEMPLATES",
+          "line": 18
+        },
+        {
+          "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
+          "symbol": "REVIEWED_TICKET_FACT_CONTRACTS",
+          "line": 100
+        },
+        {
+          "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
+          "symbol": "scheduledQueueAndSendAlimtalkDaily",
+          "line": 75
+        }
+      ],
+      "visibility": {
+        "state": "visible",
+        "basis": "not_confirmed_deleted"
       }
     },
     {

@@ -30,6 +30,7 @@ export async function buildCatalog() {
   const rules = reader.constant(rulesPath, "ALIMTALK_TEMPLATE_TARGET_RULES");
   const noticePolicy = reader.constant(noticePath, "TICKET_NOTICE_POLICY");
   const factContracts = reader.constant(noticePath, "REVIEWED_TICKET_FACT_CONTRACTS");
+  const replacementFacts = reader.constant(noticePath, "TICKET_FACT_REPLACEMENT_TEMPLATES");
   const timezone = reader.constant(source("config/constants"), "TIMEZONE");
   const careTypes = reader.constant(source("alimtalk/dedupe"), "MEMBER_CARE_TYPES");
   assert.ok(!careTypes.includes("reservation_open"), "Reservation-open must stay outside member-care cooldown");
@@ -94,6 +95,34 @@ export async function buildCatalog() {
       providerApproval: { status: "UNKNOWN", checkedAt: null, evidence: "not_read_in_this_catalog" },
       deployment: { status: "UNVERIFIED", checkedAt: null },
       sources: refs,
+    });
+  }
+  for (const [reason, template] of Object.entries(replacementFacts)) {
+    const count = reason === "count";
+    const targetRules = [
+      count ? "활성 그룹 1–4회, 프라이빗·듀엣 1–3회" : "활성 그룹·프라이빗·듀엣의 만료 당일~14일 전",
+      noticePolicy.targetRule,
+    ];
+    assert.ok(factContracts[template.code] && template.imageId);
+    rows.push({
+      id: template.code, type: null, code: template.code, label: template.label,
+      providerInventoryName: known.get(template.code)?.name || null, knownProvider: known.has(template.code),
+      implementation: known.has(template.code) ? "source_connected" : "source_only",
+      sourceConfiguredStatus: template.status, purpose: "보유 수강권의 횟수·기간 사실 안내", purposeId: noticePolicy.purpose,
+      timing: timingBasisLabels.today, schedule: { expression: daily.expression, timezone },
+      targetRules, policy: { sourceDatePolicy: "today", targetRules, exclusionRules: [
+        "기존 수강권 유형·회원 제외 조건 유지",
+        "동일 수강권·동일 사유의 구·신 템플릿 30일 중복",
+        "동일 수강권의 같은 날 다른 안내가 이미 대기·처리·발송됨",
+        "필수 사실 누락 또는 최신 원본·승인 이미지 불일치",
+      ] },
+      factNotice: { ...noticePolicy, reviewedAt: "2026-12-08", contractFingerprint: factContracts[template.code],
+        reviewState: "reviewed_fact_only", changedTemplateAction: "pending_template_review" },
+      careGroup: true,
+      providerApproval: { status: "UNKNOWN", checkedAt: null, evidence: "not_read_in_this_catalog" },
+      deployment: { status: "UNVERIFIED", checkedAt: null },
+      sources: [reader.reference(noticePath, "TICKET_FACT_REPLACEMENT_TEMPLATES"),
+        reader.reference(noticePath, "REVIEWED_TICKET_FACT_CONTRACTS"), daily.source],
     });
   }
   const seen = new Set(rows.map((row) => row.code));

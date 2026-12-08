@@ -34,7 +34,7 @@ import {
 import { hasExplicitAlimtalkTestOverride, isAlimtalkTestRecipient } from "./testRecipients";
 import { currentAutomaticMemberExclusionReason, currentOutdoorGroupSurveyExclusionReason } from "./recipientExclusion";
 import { db } from "../config/firebase";
-import { ticketFactTemplateIssue } from "./ticketNoticePolicy";
+import { ticketFactPayloadIssue, ticketFactTemplateIssue } from "./ticketNoticePolicy";
 import {
   isMembershipWelcomeCanaryRecipient,
   MEMBERSHIP_AUTOMATION_SETTINGS,
@@ -137,7 +137,7 @@ async function evaluateAutoSendability(candidate: AlimtalkCandidateDoc, today: s
       return `${rule.templateLabel}은 등록 ${rule.maxAgeDays}일 이내 후보만 발송`;
     }
   }
-  const payloadIssue = requiredPayloadIssue(candidate);
+  const payloadIssue = ticketFactPayloadIssue(candidate) || requiredPayloadIssue(candidate);
   if (payloadIssue) return payloadIssue;
   if (candidate.type === "reservation_open" && !(candidate.payload?.reservationWeek || candidate.payload?.weekLabel)) {
     return "예약주차 변수 없음";

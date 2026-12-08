@@ -1,5 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
-import { TICKET_NOTICE_POLICY } from "./ticketNoticePolicy";
+import {
+  TICKET_NOTICE_POLICY, ticketFactExpiry, ticketFactTemplateForPayload, type TicketFactNoticeType,
+} from "./ticketNoticePolicy";
 import { Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import type { AlimtalkCandidateDoc, BookingDoc, LectureDoc, MemberProfileDoc, RenewalCaseDoc } from "../types/models";
@@ -62,6 +64,7 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
 
   const writes: Array<Promise<unknown>> = [];
   const candidateIds: string[] = [];
+  const retainedTicketIds = new Set<string>();
   const profiles = profilesSnap.docs.map((snap) => snap.data());
   if (mode === "daily") {
     // Keep the operator renewal ledger current even if later candidate work fails.
@@ -78,12 +81,12 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
     for (const profile of profiles) {
       const automaticExclusion = automaticMemberExclusionReason(profile, activeStaffPhones);
       if (!automaticExclusion) {
-        for (const candidate of directTicketCandidates(
-          profile,
-          sourceDate,
-          memberBookings(bookingIndex, profile.memberId),
-        )) {
-          await enqueueSendableCandidate(candidate, candidateIds, writes);
+        if (!ALIMTALK_MEMBER_EXCLUSION_REASONS[profile.memberId]) {
+          for (const ticket of currentLessonProfileTickets(profile, sourceDate)) {
+            const result = await enqueueTicketFacts(profile, ticket, sourceDate, memberBookings(bookingIndex, profile.memberId));
+            for (const id of result.retainedIds) retainedTicketIds.add(id);
+            if (result.selectedId) candidateIds.push(result.selectedId);
+          }
         }
         const privateSurveyCandidate = await privateSurveyCandidateForDate(profile, sourceDate, bookingIndex);
         if (privateSurveyCandidate) {
@@ -165,7 +168,7 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
     studioId: input.studioId,
     startDate: input.startDate,
     endDate: input.endDate,
-    currentCandidateIds: new Set(candidateIds),
+    currentCandidateIds: new Set([...candidateIds, ...retainedTicketIds]),
     candidateTypes: mode === "reservation_open" ? ["reservation_open"] : DAILY_ALIMTALK_CANDIDATE_TYPES,
   });
   logger.info("rebuildAlimtalkCandidatesForRange completed", {
@@ -339,16 +342,55 @@ async function enqueueSendableCandidate(
   return true;
 }
 
-function directTicketCandidates(
-  profile: MemberProfileDoc,
-  sourceDate: string,
-  bookings: BookingDoc[],
-): AlimtalkCandidateDoc[] {
-  if (!profile.memberId || !profile.name || !profile.phone) return [];
-  if (ALIMTALK_MEMBER_EXCLUSION_REASONS[profile.memberId]) return [];
-  return currentLessonProfileTickets(profile, sourceDate)
-    .map((ticket) => directTicketCandidate(profile, ticket, sourceDate, bookings))
-    .filter((candidate): candidate is AlimtalkCandidateDoc => Boolean(candidate));
+type DirectTicket = NonNullable<MemberProfileDoc["activeTickets"]>[number];
+
+export async function planTicketFactEnqueue(
+  drafts: AlimtalkCandidateDoc[],
+  existing: Map<string, AlimtalkCandidateDoc>,
+  duplicateFor: (candidate: AlimtalkCandidateDoc) => Promise<string>,
+) {
+  const skips: Array<{ candidate: AlimtalkCandidateDoc; duplicate: string }> = [];
+  if ([...existing.values()].some(row => ["queued", "processing", "sent"].includes(row.status)
+    || row.sentAt || (row.attempts || 0) > 0)) return { selected: null, skips };
+  for (const draft of drafts) {
+    const previous = existing.get(draft.candidateId);
+    if (previous && !["candidate", "reviewed", "failed"].includes(previous.status)) continue;
+    const candidate = previous || draft;
+    const duplicate = await duplicateFor(candidate);
+    if (!duplicate) return { selected: candidate, skips };
+    if (!previous) skips.push({ candidate, duplicate });
+  }
+  return { selected: null, skips };
+}
+
+async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[]) {
+  const drafts = ticketFactCandidateOptions(profile, ticket, sourceDate, bookings);
+  if (!drafts.length) return { selectedId: "", retainedIds: [] };
+  const documents = sameKindFactTypes(ticket).map(type =>
+    refs.alimtalkCandidate(ticketFactCandidateId(profile, ticket, sourceDate, type)));
+  return db.runTransaction(async transaction => {
+    const snapshots = await transaction.getAll(...documents);
+    const existing = new Map(snapshots.flatMap(snapshot => {
+      const row = snapshot.data();
+      return row ? [[snapshot.id, row] as const] : [];
+    }));
+    const { selected, skips } = await planTicketFactEnqueue(drafts, existing, (candidate) =>
+      findCompletedDuplicateForCandidate(candidate, alimtalkDedupeKey(candidate), alimtalkDedupePolicy(candidate.templateCode).windowDays));
+    // Keep every existing ticket candidate's original template, payload and status.
+    for (const { candidate, duplicate } of skips) {
+      const policy = alimtalkDedupePolicy(candidate.templateCode);
+      transaction.create(refs.alimtalkCandidate(candidate.candidateId), {
+        ...candidate, dedupeKey: alimtalkDedupeKey(candidate), status: "skipped",
+        reasonCode: "duplicate_send_blocked", lastError: `중복 발송 차단(${policy.label}): ${duplicate}`,
+      });
+    }
+    if (selected && !existing.has(selected.candidateId)) {
+      transaction.create(refs.alimtalkCandidate(selected.candidateId), {
+        ...selected, dedupeKey: alimtalkDedupeKey(selected),
+      });
+    }
+    return { selectedId: selected?.candidateId || "", retainedIds: [...existing.keys()] };
+  });
 }
 
 export function reservationOpenRecipientsFromProfiles(
@@ -935,16 +977,21 @@ export function directTicketCandidate(
   sourceDate: string,
   bookings: BookingDoc[] = [],
 ): AlimtalkCandidateDoc | null {
-  if (!isLessonProfileTicket(ticket)) return null;
-  if (!isRenewalManagedTicket(ticket)) return null;
+  return ticketFactCandidateOptions(profile, ticket, sourceDate, bookings)[0] || null;
+}
+
+export function ticketFactCandidateOptions(
+  profile: MemberProfileDoc,
+  ticket: DirectTicket,
+  sourceDate: string,
+  bookings: BookingDoc[] = [],
+): AlimtalkCandidateDoc[] {
+  if (!isCurrentLessonProfileTicket(ticket, sourceDate)) return [];
+  if (!isRenewalManagedTicket(ticket)) return [];
   const memberId = profile.memberId;
   const memberName = profile.name;
   const memberPhone = profile.phone;
-  if (!memberId || !memberName || !memberPhone) return null;
-  const type = alimtalkTypeFromTicket(ticket, sourceDate);
-  if (!type) return null;
-  const templateCode = CANDIDATE_TEMPLATE_CODES[type];
-  if (!templateCode) return null;
+  if (!memberId || !memberName || !memberPhone) return [];
   const payload = ticketPayload(ticket, sourceDate);
   const assessment = assessRenewalTicket({ ticket, bookings, sourceDate });
   const ticketKind = renewalTicketKind(ticket);
@@ -953,22 +1000,22 @@ export function directTicketCandidate(
     ticketKind,
     renewalSourceTicketKey(profile.memberId, ticketKind, ticket),
   );
-  const candidateId = `ticket_${stableHash({
-    date: sourceDate,
-    memberId,
-    type,
-    sourceTicketKey: renewalSourceTicketKey(profile.memberId, ticketKind, ticket),
-    ticketName: payload.ticketName,
-  }).slice(0, 24)}`;
-  return {
-    candidateId,
+  const [countType, expiryType] = sameKindFactTypes(ticket);
+  const remaining = ticket.remainingCount == null ? Number.NaN : Number(ticket.remainingCount);
+  const expiry = ticketFactExpiry(ticket, sourceDate);
+  const types: TicketFactNoticeType[] = [];
+  if (!isStarterPrivateIntroTicket(ticket) && Number.isSafeInteger(remaining) && remaining >= 1
+    && remaining <= (countType === "private_count_low" ? 3 : 4)) types.push(countType);
+  if (expiry && expiry.days >= 0 && expiry.days <= 14) types.push(expiryType);
+  return types.map(type => ({
+    candidateId: ticketFactCandidateId(profile, ticket, sourceDate, type),
     studioId: profile.studioId,
     memberId,
     memberName,
     memberPhone,
     type,
     status: "candidate",
-    templateCode,
+    templateCode: ticketFactTemplateForPayload(type, payload),
     title: "수강권",
     reason: ticketReason(type, payload),
     sourceDate,
@@ -989,24 +1036,19 @@ export function directTicketCandidate(
     lastError: null,
     createdAt: nowTimestamp(),
     updatedAt: nowTimestamp(),
-  };
+  }));
 }
 
-function alimtalkTypeFromTicket(
-  ticket: NonNullable<MemberProfileDoc["activeTickets"]>[number],
-  sourceDate: string,
-): SendableAlimtalkCandidateType | null {
-  const remaining = ticket.remainingCount == null ? Number.NaN : Number(ticket.remainingCount);
-  if (!isStarterPrivateIntroTicket(ticket) && Number.isFinite(remaining) && remaining >= 0) {
-    if (isPrivateProfileTicket(ticket) && remaining <= 3) return "private_count_low";
-    if (!isPrivateProfileTicket(ticket) && remaining < 5) return "remaining_low";
-  }
-  const days = ticket.expiresAt ? Number(remainingDays(ticket.expiresAt, sourceDate)) : Number.NaN;
-  if (Number.isFinite(days) && days <= 14) {
-    if (isPrivateProfileTicket(ticket)) return "private_ticket_expiring";
-    return "ticket_expiring";
-  }
-  return null;
+function sameKindFactTypes(ticket: DirectTicket): [TicketFactNoticeType, TicketFactNoticeType] {
+  return isPrivateProfileTicket(ticket) ? ["private_count_low", "private_ticket_expiring"] : ["remaining_low", "ticket_expiring"];
+}
+
+function ticketFactCandidateId(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, type: TicketFactNoticeType): string {
+  return `ticket_${stableHash({
+    date: sourceDate, memberId: profile.memberId, type,
+    sourceTicketKey: renewalSourceTicketKey(profile.memberId, renewalTicketKind(ticket), ticket),
+    ticketName: ticket.name || "",
+  }).slice(0, 24)}`;
 }
 
 function ticketReason(type: SendableAlimtalkCandidateType, payload: Record<string, string>): string {
@@ -1286,27 +1328,15 @@ function ticketPayload(
   ticket: NonNullable<MemberProfileDoc["activeTickets"]>[number],
   sourceDate: string,
 ): Record<string, string> {
+  const expiry = ticketFactExpiry(ticket, sourceDate);
   return {
     ticketId: ticket.ticketId || "",
     userTicketId: ticket.userTicketId || "",
     ticketName: ticket.name || "",
     remainingCount: ticket.remainingCount == null ? "" : String(ticket.remainingCount),
-    expiresAt: formatKoreanDate(ticket.expiresAt),
-    remainingDays: remainingDays(ticket.expiresAt, sourceDate),
+    expiresAt: expiry?.label || "",
+    remainingDays: expiry && expiry.days >= 0 ? String(expiry.days) : "",
   };
-}
-
-function formatKoreanDate(value: NonNullable<MemberProfileDoc["activeTickets"]>[number]["expiresAt"]): string {
-  const date = value?.toDate?.();
-  if (!date) return "";
-  return new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  })
-    .format(date)
-    .replace(/\s/g, " ");
 }
 
 function formatKoreanDateText(value: string): string {
@@ -1330,21 +1360,9 @@ function daysBetweenDateStrings(startDate: string, endDate: string): number {
   return Math.floor((end - start) / (24 * 60 * 60 * 1000));
 }
 
-function remainingDays(
-  value: NonNullable<MemberProfileDoc["activeTickets"]>[number]["expiresAt"],
-  sourceDate: string,
-): string {
-  const date = value?.toDate?.();
-  if (!date) return "";
-  const expiryText = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(date);
-  const today = new Date(`${sourceDate}T00:00:00+09:00`).getTime();
-  const expiry = new Date(`${expiryText}T00:00:00+09:00`).getTime();
-  return String(Math.max(0, Math.ceil((expiry - today) / (24 * 60 * 60 * 1000))));
-}
-
 function expiryDateText(value: NonNullable<MemberProfileDoc["activeTickets"]>[number]["expiresAt"]): string {
   const date = value?.toDate?.();
-  if (!date) return "";
+  if (!date || !Number.isFinite(date.getTime())) return "";
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(date);
 }
 

@@ -138,6 +138,7 @@ function templateFixture(state) {
     }) }) } },
     '../config/secrets': Object.fromEntries(['solapiApiKey', 'solapiApiSecret', 'solapiPfid'].map(k => [k, { value: () => 'synthetic' }])),
     '../utils/date': { nowTimestamp: () => ({}) }, './templates': { ALIMTALK_TEMPLATES: { test: { code: 'T', label: 'test' } } },
+    './ticketNoticePolicy': { TICKET_FACT_REPLACEMENT_TEMPLATES: { count: { code: 'V2T', label: 'ticket count', status: 'approved' } } },
   }, { fetch: async () => { fetches++; return { ok: true, json: async () => ({ status: 'APPROVED' }) }; } });
   return { value, counts: () => ({ writes, reads, fetches }) };
 }
@@ -151,4 +152,13 @@ for (const age of [null, 0, 600_001, -10_000]) {
 test('existing sending mode still refreshes an expired template cache', async () => {
   const f = templateFixture(undefined), r = await f.value.alimtalkTemplateReadiness('T');
   assert.equal(r.approved, true); assert.equal(f.counts().writes, 1); assert.equal(f.counts().fetches, 1);
+});
+test('new ticket template follows the same read-only inspection and sending-cache contract', async () => {
+  const f = templateFixture(undefined);
+  assert.equal((await f.value.alimtalkTemplateReadiness('V2T', { readOnly: true })).retryable, true);
+  assert.equal(f.counts().fetches, 0);
+  assert.equal(f.counts().writes, 0);
+  assert.equal((await f.value.alimtalkTemplateReadiness('V2T')).approved, true);
+  assert.equal(f.counts().fetches, 1);
+  assert.equal(f.counts().writes, 1);
 });

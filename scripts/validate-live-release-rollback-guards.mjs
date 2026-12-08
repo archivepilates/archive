@@ -712,7 +712,7 @@ const guardGroups = [
           ".select(",
           '"attendanceStatus"',
           '"ticketClassType"',
-          "if (!isRenewalManagedTicket(ticket)) return null;",
+          "if (!isRenewalManagedTicket(ticket)) return [];",
           "currentLessonProfileTickets(profile, sourceDate).filter(isRenewalManagedTicket)",
           "noticePurpose: TICKET_NOTICE_POLICY.purpose",
           "!hasSameKindActiveBackup(currentOrUpcomingTickets, item.ticket, sourceDate)",

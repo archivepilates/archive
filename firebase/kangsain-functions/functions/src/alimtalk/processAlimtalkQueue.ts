@@ -35,12 +35,14 @@ import { alimtalkDedupeKey, normalizePhone } from "./dedupe";
 import { targetEligibilityIssue as autoSendabilityIssue, targetDuplicateIssue as findCompletedDuplicateForCandidate,
   privateSurveySendabilityIssue, renewalCandidateSendabilityIssue, longAbsenceCandidateSendabilityIssue,
   instructorLessonConfirmationSendabilityIssue } from "./targetValidationChecks";
-import { isAlimtalkTemplateApproved } from "./templateStatus";
+import { alimtalkTemplateReadiness, isAlimtalkTemplateApproved } from "./templateStatus";
 import { normalizeInstructorLessonManagementNumber } from "./instructorLessonManagement";
 import { genericInstructorLessonQueueBlock } from "./instructorLessonDeliveryGuard";
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
 import { currentPrivateLessonReportRevision } from "../privateLessonChart/privateLessonReportRevision";
-import { TICKET_NOTICE_POLICY } from "./ticketNoticePolicy";
+import {
+  TICKET_NOTICE_POLICY, isTicketFactReplacementCode, ticketFactPayloadIssue, ticketFactReplacementVariables, ticketFactTemplateIssue,
+} from "./ticketNoticePolicy";
 import { alimtalkApprovalClaimIssue } from "./approvalStore";
 import {
   RECOMMENDED_MEAL_DRAFT_COLLECTION,
@@ -1249,7 +1251,11 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
   if (!to) throw new Error("member phone is empty");
   if (!candidate.templateCode) throw new Error("templateCode is empty");
   // Membership dispatch already checked the full uncached provider contract before its durable claim.
-  if (candidate.type !== "membership_welcome" && !(await isAlimtalkTemplateApproved(candidate.templateCode)))
+  if (isTicketFactReplacementCode(candidate.templateCode)) {
+    const readiness = await alimtalkTemplateReadiness(candidate.templateCode);
+    const issue = ticketFactTemplateIssue(candidate, readiness.state) || ticketFactPayloadIssue(candidate);
+    if (!readiness.approved || issue) throw new Error(issue || TICKET_NOTICE_POLICY.pendingReason + " 승인 원문 확인 필요");
+  } else if (candidate.type !== "membership_welcome" && !(await isAlimtalkTemplateApproved(candidate.templateCode)))
     throw new Error(`template is not approved: ${candidate.templateCode}`);
 
   const variables = await templateVariables(candidate);
@@ -1325,6 +1331,7 @@ function solapiAuthHeader(): string {
 
 async function templateVariables(candidate: AlimtalkCandidateDoc): Promise<Record<string, string>> {
   if (candidate.type === "membership_welcome") return { "#{이름}": candidate.memberName };
+  if (isTicketFactReplacementCode(candidate.templateCode)) return ticketFactReplacementVariables(candidate);
   const payload = candidate.payload || {};
   const memberName = String(payload.memberName || candidate.memberName || "");
   const surveyId = String(payload.surveyId || payload.responseId || "");
@@ -1342,9 +1349,9 @@ async function templateVariables(candidate: AlimtalkCandidateDoc): Promise<Recor
     "#{수업일시}": String(payload.lessonDateTime || payload.lessonDate || ""),
     "#{강사명}": String(payload.staffName || payload.instructorName || ""),
     "#{예약주차}": String(payload.reservationWeek || payload.weekLabel || ""),
-    "#{남은일수}": String(payload.remainingDays || ""),
+    "#{남은일수}": String(payload.remainingDays ?? ""),
     "#{수강권명}": String(payload.ticketName || payload.ticket || ""),
-    "#{잔여횟수}": String(payload.remainingCount || ""),
+    "#{잔여횟수}": String(payload.remainingCount ?? ""),
     "#{만료일}": String(payload.expiresAt || payload.expiryDate || payload.expireDate || ""),
     "#{미방문일수}": String(payload.absenceDays || payload.daysSinceLastVisit || ""),
     "#{마지막출석일}": String(payload.lastAttendanceDateText || payload.lastAttendanceDate || ""),
