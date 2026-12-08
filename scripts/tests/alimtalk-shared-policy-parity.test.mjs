@@ -8,12 +8,73 @@ const require = createRequire(new URL('../../firebase/kangsain-functions/functio
 const ts = require('typescript');
 const root = new URL('../../', import.meta.url);
 const base = '49f617ec76973b25cb2cf3e33bee156ea79cd527';
+const preTransition = '9ab522c2168f0a1e7378b3d26db7b953e436a0ae';
+const pairedBooking = '665b1bfbd2a9ec8db9b56a12de39f844bc7332ec';
+const boundedRecovery = 'd018232e8a930e6d47efd8d1e14b7e13b2131978';
+const reservationApproval = 'bff89d53acadaace4eb9a91e4c070cb936c04da3';
 const prefix = 'firebase/kangsain-functions/functions/src/alimtalk/';
 const read = file => readFileSync(new URL(file, root), 'utf8');
-const before = file => execFileSync('git', ['show', `${base}:${file}`], { cwd: root, encoding: 'utf8' });
+const atRevision = (revision, file) => execFileSync('git', ['show', `${revision}:${file}`], { cwd: root, encoding: 'utf8' });
+const before = file => atRevision(base, file);
 const ast = (text, file) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 const functions = source => new Map(source.statements.filter(ts.isFunctionDeclaration)
   .map(statement => [statement.name.text, statement.body.getText(source)]));
+const digest = text => createHash('sha256').update(text).digest('hex');
+function replaceOnce(source, from, to) {
+  assert.equal(source.split(from).length - 1, 1, `Expected exact reviewed change: ${from.split('\n')[0]}`);
+  return source.replace(from, to);
+}
+function pinBodies(expected, revision, file, names) {
+  const reviewed = functions(ast(atRevision(revision, file), file));
+  for (const name of names) {
+    assert.ok(reviewed.has(name), `${revision}: ${name}`);
+    expected[name] = digest(reviewed.get(name));
+  }
+}
+
+// Pin exact changed declarations for the 2026-12-08 ticket transition. All other
+// declarations still have to match the previously reviewed source in order.
+const ticketTransition = {
+  'dedupe.ts': {
+    'import ./ticketNoticePolicy': 'fb828dafe5f168cccd6b13da8c8b290cb339c8bff1c9975292297dd0667c1600',
+    MEMBER_CARE_TYPE_BY_TEMPLATE: '99f1c6c04e437be603282ce808723e81b38ab616cd4e91d4f5633f50106870c4',
+    findCompletedDuplicateForCandidate: '4a986be62d575488e1d1823c860d4c1b7e2fff3b24f85abba5d873a67ca652b5',
+    findRecentMemberCareDuplicate: 'eac50e7c278a165cf59344b256540fc8a6a4304fbb982789e8d28ca4d4176cba',
+    currentTicketEvidence: 'bc39e1c0acf128e0f4039cfcdf9ba7daf21f10162a4eb34548e2d1722bb37415',
+    sameTicketFactIssuance: '0d56df668a59dcfc43cca9c700bde8a5835178841c8002ca44ff1c2004798956',
+    isTicketReminder: null,
+  },
+  'templates.ts': {
+    'import ./ticketNoticePolicy': '0851b962f20b70a30915d0b01c250a5b91deb6e0d30ff559b2399863e8f6766d',
+    ALIMTALK_TEMPLATE_CHANNEL_IDS: '5390469b033010afddbc25835f46c0eca4d45ed06f7a325be4889fe4a819dfc4',
+    STATIC_APPROVED_ALIMTALK_TEMPLATE_CODES: '591a5fdc6ece023c7a41d1bb08487d3137abe06c12e199095f705e95458250dd',
+    ALIMTALK_DEDUPE_POLICIES_BY_TEMPLATE_CODE: 'c9a28e521f9507f25b76ca9070887b1f68017b30e90b5ad7e57f9322c75bd2bd',
+  },
+  'renewalSendGuard.ts': {
+    'import ./ticketNoticePolicy': '9d03b50ee369556b3776b1ff62a25052bde1aa5d68845c32c57061d9e356f723',
+    renewalCandidateProfileIssue: 'e29c2a86e3f58d58570461b724e2470bad1f7b1a46806f02c306b4556447115c',
+  },
+};
+function statementHashes(source, file) {
+  const parsed = ast(source, file);
+  const entries = parsed.statements.map(node => [ts.isImportDeclaration(node) ? `import ${node.moduleSpecifier.text}`
+    : ts.isVariableStatement(node) ? node.declarationList.declarations.map(item => item.name.getText(parsed)).join(',')
+      : node.name.getText(parsed), digest(node.getText(parsed))]);
+  const result = new Map(entries);
+  assert.equal(result.size, entries.length, file);
+  return result;
+}
+function previousTicketPolicy(name) {
+  const file = prefix + name;
+  const expected = atRevision(preTransition, file);
+  const prior = statementHashes(expected, file);
+  const current = statementHashes(read(file), file);
+  const changes = ticketTransition[name];
+  const unmodified = table => [...table].filter(([key]) => !Object.hasOwn(changes, key));
+  assert.deepEqual(unmodified(current), unmodified(prior));
+  for (const [key, hash] of Object.entries(changes)) assert.equal(current.get(key) ?? null, hash, key);
+  return expected;
+}
 const welcomePreflightBranches = [
   `      if (err instanceof MembershipWelcomePreflightError) {
         const recorded = await deferMembershipWelcomePreflight({ db, timestamp: nowTimestamp }, claimed, err);
@@ -44,13 +105,10 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
     if (name === 'processAlimtalkQueue.ts') {
       // Reviewed releases 8088b868 (allocation preflight) and b4cc07b6 (one test exception).
       // Pin only their changed bodies; keep every other original execution hash intact.
-      const reviewedSource = execFileSync('git', ['show', `b4cc07b6039022fb363facaae1e66e77c1fe204d:${file}`], { cwd: root, encoding: 'utf8' });
-      const reviewed = functions(ast(reviewedSource, file));
-      for (const key of ['processAlimtalkQueue', 'processAlimtalkCandidateOutcome', 'claimCandidate',
-        'sendSolapiAlimtalk', 'sendSolapiMessage', 'skipBlockedInstructorAllocation']) {
-        assert.ok(reviewed.has(key));
-        expected[key] = createHash('sha256').update(reviewed.get(key)).digest('hex');
-      }
+      pinBodies(expected, 'b4cc07b6039022fb363facaae1e66e77c1fe204d', file,
+        ['processAlimtalkQueue', 'processAlimtalkCandidateOutcome', 'claimCandidate', 'sendSolapiAlimtalk', 'skipBlockedInstructorAllocation']);
+      expected.sendSolapiMessage = '7c7f4f0848503853f6d8ec3ac8cc4af5337f931b54d42b564d2ef0ceb440a1cd';
+      expected.templateVariables = 'b7957ad3a41ed5f0c6094dcb5c4aa3d98378c4d9a7376115e82ebceb25cc1e0c';
     }
     if (name === 'instructorLessonSampleApproval.ts') {
       // Normalize only the approved D-1 timing copy; retain all execution-body hashes.
@@ -67,12 +125,15 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
       assert.equal(sourceCheck.split(teamCall).length - 1, 1);
       current.set('instructorLessonCandidateSourceIssue', sourceCheck.replace(teamCall,
         'instructorLessonManagementNumberFor({ title: lecture.title, lessonDate })'));
-      // The already-released preflight recovery changed only these three bodies.
-      const reviewedSource = execFileSync('git', ['show', `15ccdd571d27dc96434a5334aba3ed7bd887ab34:${file}`], { cwd: root, encoding: 'utf8' });
-      const reviewed = functions(ast(reviewedSource, file));
-      for (const key of ['canRecoverBlockedInstructorLessonSample', 'prepareInstructorLessonSampleApproval', 'remindPendingInstructorLessonApprovals']) {
-        assert.ok(reviewed.has(key));
-        expected[key] = createHash('sha256').update(reviewed.get(key)).digest('hex');
+      pinBodies(expected, '15ccdd571d27dc96434a5334aba3ed7bd887ab34', file, ['canRecoverBlockedInstructorLessonSample']);
+      pinBodies(expected, pairedBooking, file, ['prepareInstructorLessonSampleApprovals', 'sendApprovedInstructorLessonCandidate',
+        'instructorLessonGroupSourceIssue', 'pairedBookingMaterialIssue']);
+      pinBodies(expected, boundedRecovery, file, ['prepareInstructorLessonSampleApproval', 'remindPendingInstructorLessonApprovals',
+        'manualInstructorD1TimeIssue', 'manualApprovalState', 'mayRecoverUnsentManualSample', 'manualInstructorD1ApprovalProof',
+        'prepareManualInstructorD1Sample', 'getManualInstructorD1Approval', 'dispatchManualInstructorD1']);
+      for (const key of ['approveInstructorLessonAlimtalkBatchHandler', 'sendApprovedInstructorLessonAlimtalks']) {
+        const reviewed = functions(ast(atRevision(boundedRecovery, file), file)).get(key);
+        expected[key] = digest(reviewed.replaceAll('14:00', '18:00'));
       }
     }
     assert.deepEqual(Object.fromEntries([...current].map(([key, body]) => [key, createHash('sha256').update(body).digest('hex')])), expected);
@@ -86,12 +147,16 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
     assert.equal(names.get('findCompletedDuplicateForCandidate'), 'targetDuplicateIssue');
   });
 }
-test('eligibility preserves previous rules apart from the reviewed outdoor guard and optional template-read mode', () => {
+test('eligibility preserves previous rules outside the exact reviewed source and template guards', () => {
   const file = prefix + 'eligibility.ts';
   const old = functions(ast(before(file), file)).get('autoSendabilityIssue');
-  const current = functions(ast(read(file), file)).get('evaluateAutoSendability')
-    .replace('  // A test override does not turn an outdoor booking into a regular group lesson.\n  const outdoorIssue = await currentOutdoorGroupSurveyExclusionReason(candidate);\n  if (outdoorIssue) return outdoorIssue;\n', '')
-    .replace('alimtalkTemplateReadiness(candidate.templateCode, options)', 'alimtalkTemplateReadiness(candidate.templateCode)');
+  const currentBodies = functions(ast(read(file), file));
+  const reviewedReservation = functions(ast(atRevision(reservationApproval, file), file));
+  assert.equal(currentBodies.get('inspectReservationOpenSendabilityIssue'), reviewedReservation.get('inspectReservationOpenSendabilityIssue'));
+  let current = currentBodies.get('evaluateAutoSendability');
+  current = replaceOnce(current, '  // A test override does not turn an outdoor booking into a regular group lesson.\n  const outdoorIssue = await currentOutdoorGroupSurveyExclusionReason(candidate);\n  if (outdoorIssue) return outdoorIssue;\n', '');
+  current = replaceOnce(current, 'options.verifiedReservationTemplate\n      ? { approved: true, retryable: false, state: options.verifiedReservationTemplate }\n      : await alimtalkTemplateReadiness(candidate.templateCode, options)', 'await alimtalkTemplateReadiness(candidate.templateCode)');
+  current = replaceOnce(current, 'ticketFactPayloadIssue(candidate) || requiredPayloadIssue(candidate)', 'requiredPayloadIssue(candidate)');
   assert.equal(current, old);
   const checks = read(prefix + 'targetValidationChecks.ts');
   assert.match(checks, /options\.readOnly \? inspectAutoSendabilityIssue\(candidate, today\) : autoSendabilityIssue\(candidate, today\)/);
@@ -99,13 +164,13 @@ test('eligibility preserves previous rules apart from the reviewed outdoor guard
 });
 for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'recipientExclusion.ts', 'testRecipients.ts',
   'privateSurveySendGuard.ts', 'renewalSendGuard.ts', 'longAbsenceSendGuard.ts', 'approvalStore.ts']) {
-  test(`${name}: existing policy is preserved outside the reviewed outdoor exclusion`, () => {
+  test(`${name}: existing policy is preserved outside exact reviewed changes`, () => {
     if (name === 'templates.ts') {
       const file = prefix + name;
       const metadata = new Set(['RESERVATION_OPEN_ALIMTALK_TEMPLATE', 'PRIVATE_SURVEY_NONWELCOME_CONTRACT',
         'PRIVATE_LESSON_REPORT_NONWELCOME_CONTRACT']);
       const seen = new Set();
-      const current = ast(read(file), file);
+      const current = ast(previousTicketPolicy(name), file);
       const policyStatements = current.statements.filter(statement => {
         if (!ts.isVariableStatement(statement)) return true;
         const declarations = statement.declarationList.declarations;
@@ -122,7 +187,7 @@ for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'reci
       assert.deepEqual(policyStatements.map(node => node.getText(current)), baseline.statements.map(node => node.getText(baseline)));
       return;
     }
-    let current = read(prefix + name);
+    let current = Object.hasOwn(ticketTransition, name) ? previousTicketPolicy(name) : read(prefix + name);
     if (name === 'templateTargetRules.ts') {
       current = current.replace('      "예약에 연결된 수강권이 야외수업이 아님",\n', '')
         .replace('      "야외수업 예약 (출석 이력에서도 제외)",\n', '');
@@ -137,6 +202,10 @@ for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'reci
       current = current.replace('  isStarterPrivateIntroTicket,\n', '').replace(exception, '');
     }
     if (name === 'recipientExclusion.ts') {
+      const file = prefix + name;
+      const key = 'currentAutomaticMemberExclusionReason';
+      current = replaceOnce(current, functions(ast(atRevision(reservationApproval, file), file)).get(key),
+        functions(ast(atRevision(`${reservationApproval}^`, file), file)).get(key));
       const parsed = ast(current, prefix + name);
       const added = parsed.statements.find(node => ts.isFunctionDeclaration(node)
         && node.name.text === 'currentOutdoorGroupSurveyExclusionReason');
