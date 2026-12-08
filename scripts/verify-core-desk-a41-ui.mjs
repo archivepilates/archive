@@ -115,7 +115,12 @@ function mockSdk(origin, bundle) {
       if (name === "getCoreAirConditioners") return { data: { checkedAt: fixture.date + "T03:00:00Z", devices: [] } };
       if (manager) {
         if (name === "getParkingDashboard") return { data: { vehicles: [], jobs: [], config: null } };
-        if (name === "getInstructorLessonRegistrationDashboard") return { data: { counts: {}, items: [], schedule: { items: [] } } };
+        if (name === "getInstructorLessonRegistrationDashboard") return { data: {
+          counts: { completed: 1 }, items: [],
+          schedule: { items: [{ date: "2027-01-09", courseKind: "standard", capacity: 10,
+            occupiedCount: 6, externalRosterCount: 5, internalStaffCount: 1, remainingSeats: 4,
+            roster: [{ memberName: "QA 내부 테스트", internalStaff: true }] }] },
+        } };
         if (["getInstagramContentDashboard", "getVideoWatchDashboard", "getStudioMateReferralDashboard", "getInstructorEvaluationQuiz"].includes(name)) {
           return { data: { ok: true, items: [], campaigns: [], queues: [], quiz: null, staff: [] } };
         }
@@ -381,6 +386,49 @@ async function matrixCheck(page, result, label) {
       assert.equal(await page.getByText("재등록 관리", { exact: true }).isVisible(), false);
     }
   }
+  if (role === "manager" && ["/", "/core/", "/instructor-lessons/"].includes(route)) {
+    const lesson = route === "/instructor-lessons/";
+    const tools = page.locator(lesson ? ".instructor-tool-grid.compact" : ".core-desk-tools .external-tool-grid");
+    await tools.waitFor();
+    const quickGrid = await tools.evaluate(grid => ({
+      cols: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+      raised: [...grid.querySelectorAll("a")].map(a => ({
+        height: a.getBoundingClientRect().height,
+        shadow: getComputedStyle(a).boxShadow,
+      })),
+    }));
+    assert.equal(quickGrid.cols, width >= 896 ? 4 : 2);
+    assert.equal(quickGrid.raised.length, 4);
+    assert.ok(quickGrid.raised.every(a => a.height >= 44 && a.shadow !== "none"));
+    const focus = tools.locator("a").first();
+    await page.keyboard.press("Tab");
+    await focus.focus();
+    assert.equal(await focus.evaluate(a => getComputedStyle(a).outlineColor), "rgb(43, 98, 170)");
+    await focus.blur();
+    if (lesson) {
+      assert.equal(await page.locator(".instructor-annual-program").evaluate(el => getComputedStyle(el).borderTopColor), "rgb(216, 210, 198)");
+      const card = page.locator(".instructor-seat-item").first();
+      await card.getByText("잔여 4석", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "수강 명단 보기" }).click();
+      await page.locator("#instructorLessonScheduleDetail").getByText("QA 내부 테스트").waitFor();
+      await card.locator("button").click();
+      await page.locator("#instructorLessonScheduleDetail").getByText("QA 내부 테스트").waitFor({ state: "hidden" });
+      const complete = page.locator('[data-instructor-registration-filter="completed"]');
+      await complete.click();
+      assert.equal(await complete.getAttribute("aria-pressed"), "true");
+      await page.locator(".instructor-registration-panel > summary").click();
+      await page.locator("#instructorLessonCourseKind").selectOption("waitlist");
+      await page.locator("#instructorLessonPaymentMethod").waitFor({ state: "hidden" });
+      await page.locator("#instructorLessonCourseKind").selectOption("standard");
+      await page.locator("#instructorLessonPaymentMethod").waitFor({ state: "visible" });
+      await page.locator(".instructor-registration-panel > summary").click();
+      await page.locator('[data-instructor-registration-filter="active"]').click();
+    } else {
+      assert.equal(await page.locator(".core-desk-toolbar").evaluate(el => getComputedStyle(el).borderBottomColor), "rgb(216, 210, 198)");
+      assert.equal(await page.locator(".core-desk-poster").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(239, 75, 35)");
+    }
+    await page.evaluate(() => scrollTo(0, 0));
+  }
   if (role === "manager" || (width === 390 && (role === "signed-out" || instructorRoutes.has(route)))) {
     result.screenshot = await snapshot(page, label);
   }
@@ -408,17 +456,20 @@ async function checkDecorations(page) {
   assert.ok(heading.width > 32 && heading.height > 16 && heading.textWidth > 32 && heading.textHeight > 16 &&
     heading.clipPath === "none" && /운영 데스크/.test(heading.label),
     `Desk title is visually clipped: ${JSON.stringify(heading)}`);
-  const shapes = await page.locator(".core-desk-poster .core-desk-art i").evaluateAll(nodes => nodes.map(node => {
+  await page.waitForFunction(() => document.querySelector(".core-desk-emblem")?.naturalWidth > 0);
+  const logo = await page.locator(".core-desk-poster .core-desk-emblem").evaluate(node => {
     const item = node.getBoundingClientRect();
     const poster = node.closest(".core-desk-poster").getBoundingClientRect();
     const style = getComputedStyle(node);
-    return { width: item.width, height: item.height, borderRadius: style.borderRadius, clipPath: style.clipPath,
+    return { width: item.width, height: item.height, asset: new URL(node.src).pathname,
+      borderRadius: style.borderRadius, alt: node.getAttribute("alt"),
       contained: item.left >= poster.left && item.top >= poster.top && item.right <= poster.right && item.bottom <= poster.bottom };
-  }));
-  assert.equal(shapes.length, 2, "Expected circle and triangle only");
-  assert.ok(shapes.every(shape => shape.contained && shape.width > 0 && Math.abs(shape.width - shape.height) < 1), JSON.stringify(shapes));
-  assert.equal(shapes[0].borderRadius, "50%");
-  assert.match(shapes[1].clipPath, /^polygon\(/);
+  });
+  assert.equal(await page.locator(".core-desk-poster .core-desk-art").count(), 0);
+  assert.ok(logo.contained && logo.width >= 24 && logo.width <= 44 && Math.abs(logo.width - logo.height) < 1, JSON.stringify(logo));
+  assert.match(logo.asset, /\/icons\/archive-pilates-icon-192\.png$/);
+  assert.equal(logo.borderRadius, "50%");
+  assert.equal(logo.alt, "");
 }
 
 async function managerSmoke(page, result, label) {

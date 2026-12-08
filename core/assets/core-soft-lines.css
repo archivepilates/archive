@@ -1,0 +1,144 @@
+/* Phase 1: only the home and instructor-lesson documents opt in. */
+html[data-core-soft-lines] {
+  --core-soft-line: #d8d2c6;
+  --core-tool-bed: #eee7d9;
+  --core-tool-highlight: #fffaf0;
+  --core-tool-shadow: #c9bfad;
+  --core-tool-ink: #201e19;
+  --core-tool-focus: #2b62aa;
+}
+
+[data-core-soft-lines] .core-desk-home :is(.core-desk-toolbar, .core-desk-followup > section) {
+  border-color: var(--core-soft-line);
+  border-width: 1px;
+}
+
+[data-core-soft-lines] .core-desk-poster time { border-top-color: #80331f; }
+[data-core-soft-lines] .core-desk-home .core-desk-signals { box-shadow: none; }
+
+[data-core-soft-lines] .core-desk-home .core-desk-tools {
+  display: block;
+  border: 0;
+}
+
+[data-core-soft-lines] .core-desk-home .core-desk-tools h2 {
+  padding: 9px 0 6px;
+}
+
+[data-core-soft-lines] :is(.core-desk-home .external-tool-grid, .instructor-lessons-page .instructor-tool-grid.compact) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  padding: 9px;
+  min-width: 0;
+  border: 1px solid var(--core-soft-line);
+  border-radius: 7px;
+  background: var(--core-tool-bed);
+}
+
+[data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 48px;
+  padding: 8px 9px;
+  color: var(--core-tool-ink);
+  border: 1px solid #cdc3b3;
+  border-block-start-color: #fff9ee;
+  border-inline-start-color: #fcf7ed;
+  border-radius: 7px;
+  background: linear-gradient(150deg, #f5efe3, var(--core-tool-bed) 80%);
+  box-shadow: 3px 4px 6px var(--core-tool-shadow), -3px -3px 6px var(--core-tool-highlight);
+  transition: none;
+  text-decoration: none;
+}
+
+[data-core-soft-lines] .core-desk-home .external-tool-arrow {
+  color: #95331b;
+  min-width: 15px;
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-tool-link small {
+  opacity: 1;
+  color: #575044;
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-tool-link[target="_blank"]::after {
+  content: "↗" / "";
+  color: #95331b;
+  flex: none;
+}
+
+[data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link):active {
+  background: var(--core-tool-bed);
+  border-color: #cfc4b3;
+  box-shadow: inset 3px 3px 6px var(--core-tool-shadow), inset -3px -3px 6px var(--core-tool-highlight);
+}
+
+[data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link):focus-visible {
+  outline: 3px solid var(--core-tool-focus);
+  outline-offset: 2px;
+  text-decoration: underline;
+}
+
+[data-core-soft-lines] .main.instructor-lessons-page {
+  background: var(--core-canvas, #f6f2e9);
+}
+[data-core-soft-lines] .instructor-lessons-page .topbar h1 {
+  font-size: 2rem;
+  line-height: 1.1;
+  letter-spacing: 0;
+}
+[data-core-soft-lines] .instructor-lessons-page .topbar {
+  border-color: var(--core-soft-line);
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-tool-grid {
+  margin-block: 0 16px;
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-annual-program {
+  padding: 12px;
+  background: #eee8dc;
+  border-color: var(--core-soft-line);
+}
+[data-core-soft-lines] .instructor-lessons-page :is(
+  .instructor-registration-history, .instructor-seat-item, .instructor-registration-panel,
+  .instructor-registration-flow, .instructor-registration-kpis .metric
+) {
+  border-color: var(--core-soft-line);
+  box-shadow: none;
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-registration-history > .panel-header {
+  border-color: var(--core-soft-line);
+}
+[data-core-soft-lines] .instructor-lessons-page .instructor-registration-panel .primary-action:not(:disabled) {
+  color: var(--core-tool-ink);
+  background: #ef4b23;
+  border-color: #ef4b23;
+}
+
+@media (min-width: 56rem) {
+  [data-core-soft-lines] .instructor-lessons-page .topbar h1 {
+    font-size: 2.5rem;
+  }
+
+  [data-core-soft-lines] :is(.core-desk-home .external-tool-grid, .instructor-lessons-page .instructor-tool-grid.compact) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link):hover:not(:active) {
+    background: #f8f1e4;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link) {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  [data-core-soft-lines] :is(.core-desk-home .external-tool-link, .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link):focus-visible {
+    outline-color: Highlight;
+  }
+}
