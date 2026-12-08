@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import "./instructor-lesson-internal-roster.test";
 import {
   buildInstructorLessonScheduleSummaries,
   type InstructorLessonScheduleSummary,
