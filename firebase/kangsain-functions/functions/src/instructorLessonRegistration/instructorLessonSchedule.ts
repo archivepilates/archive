@@ -14,6 +14,8 @@ export type InstructorLessonScheduleRosterRow = {
   memberName: string;
   registrationId?: string;
   issuedTicketVerified: boolean;
+  internalStaff?: true;
+  canCancel?: boolean;
 };
 
 export type InstructorLessonScheduleSummary = {
@@ -41,6 +43,8 @@ export type InstructorLessonScheduleSummary = {
   lessonTime?: string;
   lessonTopic?: string;
   metadataSource?: string;
+  internalStaffCount?: number;
+  externalRosterCount?: number;
 };
 
 export function isInstructorLessonSyntheticTest(item: SourceRecord): boolean {
@@ -68,6 +72,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
   ticketHolders?: SourceRecord[];
   registrations?: SourceRecord[];
   defaultCapacity?: number;
+  officialDates?: readonly string[];
 }): InstructorLessonScheduleSummary[] {
   const startDate = dateKey(input.startDate);
   const endDate = dateKey(input.endDate);
@@ -86,6 +91,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
   );
   const lectureIds = new Set(lectures.map((item) => cleanText(item.lectureId || item.id)).filter(Boolean));
   const dates = new Set(lectures.map((item) => dateKey(item.date)).filter(Boolean));
+  for (const date of input.officialDates || []) if (inRange(date, startDate, endDate)) dates.add(date);
 
   const bookingMembers: ScheduleMembers = new Map();
   const canonicalOccurrences = new Map<string, SourceRecord>();

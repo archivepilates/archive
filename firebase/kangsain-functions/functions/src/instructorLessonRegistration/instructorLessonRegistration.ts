@@ -14,6 +14,8 @@ import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrati
 import {
   historicalDisplayBinding, historicalDisplayOrderNumber, readHistoricalDisplayProof,
 } from "./historicalReviewDisplay";
+import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, officialStaffRoundDates,
+  projectInstructorInternalRoster } from "./instructorLessonInternalRoster";
 import {
   buildInstructorLessonRegistrationCounts,
   buildInstructorLessonScheduleSummaries,
@@ -297,7 +299,7 @@ export async function getInstructorLessonRegistrationDashboardHandler(
   const registrations = db.collection(REGISTRATIONS).where("studioId", "==", staff.studioId);
   const [snapshot, schedule] = await Promise.all([
     registrations.orderBy("updatedAt", "desc").limit(MAX_DASHBOARD_QUERY_ITEMS).get(),
-    loadInstructorLessonSchedule(staff.studioId),
+    loadInstructorLessonSchedule(staff.studioId, true),
   ]);
   const productionRows = snapshot.docs
     .map((doc) => ({ id: doc.id, data: doc.data() }))
@@ -360,41 +362,47 @@ async function loadHistoricalDisplayProjection(
   }
 }
 
-async function loadInstructorLessonSchedule(studioId: string): Promise<Record<string, unknown>> {
+async function loadInstructorLessonSchedule(studioId: string, includeInternal = false): Promise<Record<string, unknown>> {
   const { startDate, endDate } = instructorLessonScheduleDateRange();
-  const [lecturesSnapshot, bookingsSnapshot, holdersSnapshot, registrationsSnapshot] = await Promise.all([
-    db
-      .collection("lectures")
-      .where("studioId", "==", studioId)
-      .where("date", ">=", startDate)
-      .where("date", "<=", endDate)
-      .get(),
-    db
-      .collection("bookings")
-      .where("studioId", "==", studioId)
-      .where("ticketName", "in", [TICKET_NAME, "Team 강사레슨"])
-      .where("lectureDate", ">=", startDate)
-      .where("lectureDate", "<=", endDate)
-      .get(),
+  const withStaff = includeInternal && studioId === INTERNAL_ROSTER_POLICY.studioId && startDate <= "2027-12-31";
+  const officialDates = withStaff ? officialStaffRoundDates(startDate) : [];
+  const extraDates = officialDates.filter(date => date > endDate);
+  const extraDateSet = new Set(extraDates);
+  const lectures = db.collection("lectures").where("studioId", "==", studioId);
+  const bookings = db.collection("bookings").where("studioId", "==", studioId)
+    .where("ticketName", "in", [TICKET_NAME, "Team 강사레슨"]);
+  const registrations = db.collection(REGISTRATIONS);
+  // Read only the published Saturday dates beyond the existing dashboard window.
+  const [lecturesSnapshot, bookingsSnapshot, holdersSnapshot, registrationsSnapshot, extraLectures, extraBookings, extraRegistrations, staff] = await Promise.all([
+    lectures.where("date", ">=", startDate).where("date", "<=", endDate).get(),
+    bookings.where("lectureDate", ">=", startDate).where("lectureDate", "<=", endDate).get(),
     db
       .collection("memberProfiles")
       .where("studioId", "==", studioId)
       .where("activeTicketNames", "array-contains", TICKET_NAME)
       .get(),
-    db.collection(REGISTRATIONS).where("lessonDate", ">=", startDate).where("lessonDate", "<=", endDate).get(),
+    registrations.where("lessonDate", ">=", startDate).where("lessonDate", "<=", endDate).get(),
+    extraDates.length ? lectures.where("date", "in", extraDates).get() : null,
+    extraDates.length ? bookings.where("lectureDate", "in", extraDates).get() : null,
+    extraDates.length ? registrations.where("lessonDate", "in", extraDates).get() : null,
+    withStaff ? loadInternalRosterStaff(studioId) : null,
   ]);
-  const registrationRows = registrationsSnapshot.docs
+  const lectureRows = [...lecturesSnapshot.docs, ...(extraLectures?.docs || [])]
+    .map((doc) => ({ id: doc.id, ...doc.data() }));
+  const registrationRows = [...registrationsSnapshot.docs, ...(extraRegistrations?.docs || [])]
     .map((doc) => ({ id: doc.id, ...doc.data() } as Record<string, any>))
     .filter((item) => cleanText(item.studioId, 80) === studioId);
+  const scheduleEnd = extraDates.at(-1) || endDate;
   const items = buildInstructorLessonScheduleSummaries({
     startDate,
-    endDate,
+    endDate: scheduleEnd,
     defaultCapacity: INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
-    lectures: lecturesSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
-    bookings: bookingsSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+    officialDates,
+    lectures: lectureRows,
+    bookings: [...bookingsSnapshot.docs, ...(extraBookings?.docs || [])].map((doc) => ({ id: doc.id, ...doc.data() })),
     ticketHolders: holdersSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
     registrations: registrationRows,
-  }).map((item) => ({ ...item, roster: item.roster?.map((row) => {
+  }).filter(item => item.date <= endDate || extraDateSet.has(item.date)).map((item) => ({ ...item, roster: item.roster?.map((row) => {
     const registration = registrationRows.find((r) => row.registrationId === r.id);
     const cancellation = registration?.cancellation;
     return { ...row, canCancel: item.courseKind !== "team" && /^[1-9]\d{0,15}$/.test(row.memberId || "")
@@ -405,10 +413,23 @@ async function loadInstructorLessonSchedule(studioId: string): Promise<Record<st
   }) }));
   return {
     startDate,
-    endDate,
+    endDate: scheduleEnd,
     defaultCapacity: INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
-    items,
+    ...(withStaff && !staff ? { internalRosterStatus: "identity_unverified" } : {}),
+    items: withStaff ? projectInstructorInternalRoster({ items, staff, lectures: lectureRows, officialDates }) : items,
   };
+}
+
+async function loadInternalRosterStaff(studioId: string) {
+  const { staffId, memberId } = INTERNAL_ROSTER_POLICY;
+  const memberFields = ["name", "studioId", "phone", "memberId", "studiomateMemberId"];
+  const [staff, exact] = await db.getAll(db.doc(`staffs/${staffId}`), db.doc(`memberProfiles/${memberId}`),
+    { fieldMask: [...memberFields, "active", "role", "studiomateStaffId"] });
+  if (!staff.exists) return null;
+  // Excel profiles keep their document key even after a native member ID is verified.
+  const linked = exact.exists ? null : await db.collection("memberProfiles")
+    .where("studiomateMemberId", "==", memberId).select(...memberFields).limit(2).get();
+  return internalStaffIdentity(studioId, staff.data(), exact.data() || (linked?.size === 1 ? linked.docs[0].data() : undefined));
 }
 
 export async function operatorQueueInstructorLessonCancellationHandler(request: CallableRequest): Promise<Record<string, unknown>> {

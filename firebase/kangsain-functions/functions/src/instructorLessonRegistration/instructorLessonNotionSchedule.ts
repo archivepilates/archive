@@ -12,6 +12,10 @@ const PROGRAM_2027_DATES = new Set([
   "2027-06-27", "2027-07-24", "2027-07-25", "2027-08-28", "2027-08-29",
   "2027-09-25", "2027-09-26", "2027-11-27", "2027-11-28",
 ]);
+export function officialInstructorProgramDates(): readonly string[] {
+  return [...PROGRAM_2027_DATES];
+}
+
 type Block = Record<string, any>;
 export type NotionLessonSchedule = InstructorLessonConfirmationSchedule & {
   sourcePageId: string;
