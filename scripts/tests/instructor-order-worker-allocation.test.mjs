@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { beforeEach, test } from 'node:test';
 import { assessInstructorOrder, createInstructorOrderAttendeeResolution, orderLedgerId, orderFingerprint } from '../lib/imweb-instructor-order-policy.mjs';
 import { verifyInstructorPaidOrder } from '../lib/imweb-instructor-order-source.mjs';
-import { assertExistingInstructorTicketBinding } from '../lib/instructor-ticket-issue-evidence.mjs';
+import { assertExistingInstructorTicketBinding, isStudioMateInstructorTicketIssueResponse } from '../lib/instructor-ticket-issue-evidence.mjs';
 import { assertOrderContactBinding, buildOrderContactBinding } from '../lib/instructor-signup-order-identity.mjs';
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred, MemberDispatchDeferredError } from '../lib/member-dispatch-window.mjs';
 import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput } from '../lib/studiomate-registration-flow.mjs';
@@ -320,7 +320,7 @@ function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fill
   };
   return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
     assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
-    isInstructorMemberGrade, URL };
+    isInstructorMemberGrade, isStudioMateInstructorTicketIssueResponse, URL };
 }
 
 for (const [label, phoneFields, allowed] of [
