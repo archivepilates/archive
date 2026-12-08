@@ -46,6 +46,7 @@ export type InstructorLessonScheduleSummary = {
   internalStaffCount?: number;
   externalRosterCount?: number;
   promotionIncludesInternalStaff?: boolean;
+  promotionOccupancy?: number;
 };
 
 export function isInstructorLessonSyntheticTest(item: SourceRecord): boolean {
@@ -293,7 +294,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
       waitlistCount: waitlist.length,
       waitlistPromotionCapacity: !isTeam && metadata.metadataSource !== "conflict"
         ? Math.max(0, standardPromotionCapacity(dateLectures, defaultCapacity) - promotionMembers.size) : 0,
-      ...(staff ? { promotionIncludesInternalStaff } : {}),
+      ...(staff ? { promotionIncludesInternalStaff, promotionOccupancy: promotionMembers.size } : {}),
       waitlist,
     } satisfies InstructorLessonScheduleSummary;
   });

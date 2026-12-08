@@ -8,6 +8,8 @@ import { parseRegistrationInput, instructorLessonRegistrationId } from "../../fi
 import { sameInstructorCourse, teamIntakeFields } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonTeamIntake";
 import { instructorLessonWaitlistFields, isInstructorLessonWaitlist } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonWaitlist";
 import { buildInstructorLessonScheduleSummaries } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonSchedule";
+import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday,
+  officialStaffRoundDates, projectInstructorInternalRoster } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalRoster";
 import { cancellationBlocksRegistration } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonCancellationPolicy";
 import { instructorLessonTicketConfirmationIssue, queueInstructorLessonConfirmationOnTicketVerifiedHandler } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonConfirmation";
 import { deriveInstructorLessonRegistrationState, hasVerifiedPairedInstructorBooking } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistrationState";
@@ -19,7 +21,8 @@ const requireFunctions = createRequire(path.resolve("firebase/kangsain-functions
 const ts = requireFunctions("typescript");
 const source = fs.readFileSync("firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistration.ts", "utf8");
 const tree = ts.createSourceFile("registration.ts", source, ts.ScriptTarget.ES2022, true);
-const names = new Set(["operatorCreateInstructorLessonRegistrationHandler", "assertSameRegistration", "cleanText", "normalizePhone", "step"]);
+const names = new Set(["operatorCreateInstructorLessonRegistrationHandler", "loadInternalRosterStaff",
+  "assertSameRegistration", "cleanText", "normalizePhone", "step"]);
 const declarations = tree.statements.filter((node: any) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
 assert.equal(declarations.length, names.size);
 const compiled = ts.transpileModule(declarations.map((d: any) => d.getText(tree)).join("\n"), {
@@ -29,24 +32,29 @@ const input = { courseKind: "waitlist", memberName: "Fake Member", memberPhone: 
   paymentMethod: "none", paymentConfirmed: false, seatConfirmed: false };
 const paid = { ...input, courseKind: "standard", paymentMethod: "card", paymentConfirmed: true, seatConfirmed: true };
 
-function fixture() {
+function fixture(lessonDate = input.lessonDate) {
   const rows = new Map<string, any>(), writes: string[] = [];
   let chain = Promise.resolve();
   const snapshot = (key: string) => ({ exists: rows.has(key), data: () => rows.has(key) ? structuredClone(rows.get(key)) : undefined });
   const query = (name: string, filters: any[] = []): any => ({ collection: name, filters,
-    where: (...filter: any[]) => query(name, [...filters, filter]) });
+    where: (...filter: any[]) => query(name, [...filters, filter]),
+    select: () => query(name, filters), limit: () => query(name, filters) });
   const db = {
     collection: (name: string) => ({ ...query(name), doc: (id: string) => ({ path: `${name}/${id}`,
       get: async () => snapshot(`${name}/${id}`) }) }),
+    doc: (path: string) => ({ path }),
     runTransaction: (fn: any) => {
       const run = chain.then(async () => {
         const staged = new Map<string, any>();
-        const result = await fn({ get: async (r: any) => r.path
-          ? snapshot(r.path)
-          : { docs: [...rows].filter(([key, data]) => key.startsWith(`${r.collection}/`)
+        const result = await fn({ get: async (r: any) => {
+          if (r.path) return snapshot(r.path);
+          const docs = [...rows].filter(([key, data]) => key.startsWith(`${r.collection}/`)
             && r.filters.every(([field, op, value]: any[]) => op === "==" ? data[field] === value
               : op === "in" ? value.includes(data[field]) : data[field]?.includes(value)))
-            .map(([key, data]) => ({ id: key.split("/").pop(), data: () => structuredClone(data) })) },
+            .map(([key, data]) => ({ id: key.split("/").pop(), data: () => structuredClone(data) }));
+          return { docs, size: docs.length };
+        },
+        getAll: async (...refs: any[]) => refs.filter(ref => ref.path).map(ref => snapshot(ref.path)),
         set: (r: any, value: any) => staged.set(r.path, structuredClone(value)) });
         for (const [key, value] of staged) { rows.set(key, value); writes.push(key); }
         return result;
@@ -54,11 +62,18 @@ function fixture() {
       chain = run.then(() => undefined, () => undefined); return run;
     },
   };
-  class FakeError extends Error {}
+  class FakeError extends Error { constructor(code: string, message: string) { super(message || code); } }
+  class FixtureDate extends Date { static now() { return Date.parse("2026-12-08T07:00:00Z"); } }
   const handler = vm.runInNewContext(`${compiled}\noperatorCreateInstructorLessonRegistrationHandler`, {
-    exports: {}, db, parseRegistrationInput, instructorLessonRegistrationId, sameInstructorCourse, teamIntakeFields,
+    exports: {}, db, instructorLessonRegistrationId, sameInstructorCourse, teamIntakeFields,
+    parseRegistrationInput: (data: any) => lessonDate !== input.lessonDate && data.lessonDate === lessonDate
+      ? { ...parseRegistrationInput({ ...data, lessonDate: input.lessonDate }), lessonDate }
+      : parseRegistrationInput(data),
+    Date: FixtureDate,
     instructorLessonWaitlistFields, isInstructorLessonWaitlist, cancellationBlocksRegistration,
     buildInstructorLessonScheduleSummaries,
+    INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday, officialStaffRoundDates,
+    projectInstructorInternalRoster,
     manager: async (r: any) => { if (r.role !== "manager") throw Error("fake permission denied");
       return { studioId: "5330", staffId: "fake-manager", name: "Fake Manager" }; },
     nowTimestamp: () => "2099-10-01T00:00:00.000Z", AppError: FakeError,
@@ -66,8 +81,8 @@ function fixture() {
     TICKET_NAME: "강사레슨 (2T)", isInstructorLesson: () => false,
   });
   const call = (data: any, role = "manager") => handler({ data, role });
-  const addLesson = (patch = {}) => rows.set("lectures/lesson-a", { studioId: "5330", date: input.lessonDate,
-    title: "강사레슨", startAt: `${input.lessonDate}T13:00:00+09:00`, capacity: 1, ...patch });
+  const addLesson = (patch = {}) => rows.set("lectures/lesson-a", { studioId: "5330", date: lessonDate,
+    title: "강사레슨", startAt: `${lessonDate}T13:00:00+09:00`, capacity: 1, ...patch });
   return { rows, writes, call, addLesson };
 }
 
@@ -149,6 +164,36 @@ test("existing booked waiters and team lessons cannot take the standard reservat
   f.addLesson({ title: "Team 강사레슨", capacity: 2 });
   await assert.rejects(f.call(request));
   assert.equal(f.writes.length, 1);
+});
+
+test("server reserves the verified internal Saturday seat inside the same promotion transaction", async () => {
+  const lessonDate = "2027-01-09", f = fixture(lessonDate);
+  const { staffId, memberId, studioId } = INTERNAL_ROSTER_POLICY;
+  const staffPhone = "01000000333", staffName = "Synthetic instructor";
+  const addWaiter = (memberPhone: string) => f.call({ ...input, lessonDate, memberPhone });
+  const [a, b, staffWaiter] = await Promise.all([addWaiter("01000000001"), addWaiter("01000000002"), addWaiter(staffPhone)]);
+  const promote = (id: string) => f.call({ waitlistRegistrationId: id, lessonDate, paymentMethod: "card",
+    paymentConfirmed: true, seatConfirmed: true, bookingPolicy: "same_group_pair_v1", bookingDailyLimitAcknowledged: false });
+  f.addLesson({ status: "open", capacity: 10 });
+  for (let i = 0; i < 9; i++) f.rows.set(`bookings/outside-${i}`, {
+    studioId, lectureDate: lessonDate, lectureId: "lesson-a", startTime: "13:00",
+    appStatus: "reserved", ticketName: "강사레슨 (2T)", memberId: `${50000 + i}`,
+    memberPhone: `0100000040${i}`, memberName: `Outside ${i}`,
+  });
+  await assert.rejects(promote(a.registrationId), /잔여석/); // Missing internal proof.
+  f.rows.set(`staffs/${staffId}`, { studioId, studiomateStaffId: staffId, role: "instructor", active: true, name: staffName, phone: staffPhone });
+  f.rows.set("memberProfiles/excel_staff_fixture", {
+    studioId, memberId: "excel_staff_fixture", studiomateMemberId: memberId, name: staffName, phone: staffPhone,
+  });
+  const before = f.writes.length;
+  await assert.rejects(promote(a.registrationId), /잔여석/);
+  assert.equal(f.writes.length, before);
+  f.rows.delete("bookings/outside-8");
+  await assert.rejects(promote(staffWaiter.registrationId), /잔여석/); // Staff cannot take a second seat from the waitlist.
+  const results = await Promise.allSettled([promote(a.registrationId), promote(b.registrationId)]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1,
+    results.map(result => result.status === "rejected" ? String(result.reason) : "accepted").join(", "));
+  assert.equal(f.writes.filter(key => key.startsWith("studiomateInstructorLessonJobs/")).length, 1);
 });
 
 test("a stray issuance job or insufficient permission blocks waitlist writes", async () => {

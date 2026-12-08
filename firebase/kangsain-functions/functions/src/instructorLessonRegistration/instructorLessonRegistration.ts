@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Transaction } from "firebase-admin/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { db } from "../config/firebase";
 import { requireManager, requireStaff } from "../security/authGuards";
@@ -14,7 +15,7 @@ import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrati
 import {
   historicalDisplayBinding, historicalDisplayOrderNumber, readHistoricalDisplayProof,
 } from "./historicalReviewDisplay";
-import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, officialStaffRoundDates,
+import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday, officialStaffRoundDates,
   projectInstructorInternalRoster } from "./instructorLessonInternalRoster";
 import {
   buildInstructorLessonRegistrationCounts,
@@ -141,11 +142,20 @@ export async function operatorCreateInstructorLessonRegistrationHandler(
         transaction.get(db.collection(REGISTRATIONS).where("lessonDate", "==", lessonDate)),
       ]);
       const rows = (snapshot: typeof dayLectures) => snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      const [schedule] = buildInstructorLessonScheduleSummaries({
-        startDate: lessonDate, endDate: lessonDate, lectures: rows(dayLectures), bookings: rows(dayBookings),
+      const lectures = rows(dayLectures);
+      const mayReserveInternal = staff.studioId === INTERNAL_ROSTER_POLICY.studioId && isProgramSaturday(lessonDate);
+      const officialDates = mayReserveInternal ? officialStaffRoundDates(lessonDate) : [];
+      const internalStaff = mayReserveInternal && isInternalStaffRound({ date: lessonDate }, lectures, officialDates)
+        ? await loadInternalRosterStaff(staff.studioId, transaction) : null;
+      const schedules = buildInstructorLessonScheduleSummaries({
+        startDate: lessonDate, endDate: lessonDate, lectures, bookings: rows(dayBookings),
         ticketHolders: rows(holders), registrations: rows(dayRegistrations)
           .filter(row => (row as Record<string, unknown>).studioId === staff.studioId),
+        ...(internalStaff ? { promotionStaffIdentity: internalStaff } : {}),
       });
+      const [schedule] = mayReserveInternal
+        ? projectInstructorInternalRoster({ items: schedules, staff: internalStaff, lectures, officialDates })
+        : schedules;
       const waitlist = schedule?.waitlist.filter(row => row.registrationId === registrationId);
       if (!schedule?.startAt || Date.parse(schedule.startAt) <= Date.now() || schedule.waitlistPromotionCapacity < 1
         || waitlist?.length !== 1 || waitlist[0].alreadyOnRoster) {
@@ -421,15 +431,16 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
   };
 }
 
-async function loadInternalRosterStaff(studioId: string) {
+async function loadInternalRosterStaff(studioId: string, transaction?: Transaction) {
   const { staffId, memberId } = INTERNAL_ROSTER_POLICY;
   const memberFields = ["name", "studioId", "phone", "memberId", "studiomateMemberId"];
-  const [staff, exact] = await db.getAll(db.doc(`staffs/${staffId}`), db.doc(`memberProfiles/${memberId}`),
+  const [staff, exact] = await (transaction || db).getAll(db.doc(`staffs/${staffId}`), db.doc(`memberProfiles/${memberId}`),
     { fieldMask: [...memberFields, "active", "role", "studiomateStaffId"] });
   if (!staff.exists) return null;
   // Excel profiles keep their document key even after a native member ID is verified.
-  const linked = exact.exists ? null : await db.collection("memberProfiles")
-    .where("studiomateMemberId", "==", memberId).select(...memberFields).limit(2).get();
+  const aliasQuery = db.collection("memberProfiles").where("studiomateMemberId", "==", memberId)
+    .select(...memberFields).limit(2);
+  const linked = exact.exists ? null : await (transaction ? transaction.get(aliasQuery) : aliasQuery.get());
   return internalStaffIdentity(studioId, staff.data(), exact.data() || (linked?.size === 1 ? linked.docs[0].data() : undefined));
 }
 

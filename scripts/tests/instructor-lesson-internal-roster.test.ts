@@ -70,15 +70,17 @@ test("new verified regular Saturday is included; teams, out-of-scope dates and m
   assert.equal(projected.find(row => row.date === futureNew)?.internalStaffCount, 1);
   assert.deepEqual(projected.find(row => row.date === saturday), items.find(row => row.date === saturday));
   assert.deepEqual(projected.find(row => row.date === inactive.date), items.find(row => row.date === inactive.date));
-  assert.equal(projectInstructorInternalRoster({ items, staff: null, lectures, officialDates }), items);
+  const unknown = projectInstructorInternalRoster({ items, staff: null, lectures, officialDates });
+  assert.equal(unknown.find(row => row.date === futureNew)?.waitlistPromotionCapacity, 0);
+  assert.equal(unknown.some(row => row.internalStaffCount), false);
 });
 
 test("phone matches with a conflicting native ID and unverified same-name rows fail closed", () => {
   const [item] = buildInstructorLessonScheduleSummaries({ startDate: saturday, endDate,
     ticketHolders: [holder({ ...profile, memberId: "99111" }, saturday)] });
-  assert.equal(projectInstructorInternalRoster({ items: [item], staff, lectures: [], officialDates })[0], item);
+  assert.deepEqual(projectInstructorInternalRoster({ items: [item], staff, lectures: [], officialDates })[0], { ...item, waitlistPromotionCapacity: 0 });
   const missingId = { ...item, roster: [{ memberId: null, memberKey: "no-proof", memberName: profile.name, issuedTicketVerified: false }] };
-  assert.equal(projectInstructorInternalRoster({ items: [missingId], staff, lectures: [], officialDates })[0], missingId);
+  assert.deepEqual(projectInstructorInternalRoster({ items: [missingId], staff, lectures: [], officialDates })[0], { ...missingId, waitlistPromotionCapacity: 0 });
 });
 
 test("promotion uses all reserved members, not only the visible issued-pass roster", () => {
@@ -101,6 +103,9 @@ test("promotion uses all reserved members, not only the visible issued-pass rost
   assert.equal(nineOutside[0].waitlistPromotionCapacity, 1);
   const [full] = projectInstructorInternalRoster({ items: nineOutside, staff, lectures, officialDates });
   assert.equal(full.waitlistPromotionCapacity, 0, "nine outside reservations plus one planned staff seat");
+  assert.equal(full.externalRosterCount, 9);
+  assert.equal(full.occupiedCount, 10);
+  assert.equal(full.remainingSeats, 0);
   assert.equal(full.promotionIncludesInternalStaff, undefined);
   const [oneLeft] = projectInstructorInternalRoster({ items: source([...outside.slice(0, 8), profile]),
     staff, lectures, officialDates });
