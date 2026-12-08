@@ -130,7 +130,8 @@ test("schedule uses actual title paragraphs after card heads and preserves seat 
   a.api.renderInstructorLessonSchedule();
   const html = a.element("instructorLessonScheduleList").innerHTML;
   const cards = [...html.matchAll(/<article class="instructor-seat-item is-(?:team|standard)">([\s\S]*?)<\/article>/g)].map(m => m[1]);
-  assert.equal(cards.length, 4);
+  assert.equal(cards.length, 3);
+  assert.doesNotMatch(html, /data-instructor-schedule-date="2026-12-06"/);
   cards.forEach((card, index) => {
     const item = a.data.schedule.items[index];
     assert.match(card, new RegExp(`data-instructor-schedule-date="${item.date}"`));
@@ -150,7 +151,7 @@ test("schedule uses actual title paragraphs after card heads and preserves seat 
       assert.ok(card.slice(headEnd).trimStart().startsWith('<p class="instructor-seat-method">'));
     } else assert.doesNotMatch(card, /instructor-seat-method|ARCHIVE METHOD/);
   });
-  assert.equal(a.element("instructorLessonScheduleSummary").textContent, "4개 일정 · 정규 잔여 26석 · 팀레슨 확정 2명");
+  assert.equal(a.element("instructorLessonScheduleSummary").textContent, "3개 일정 · 정규 잔여 16석 · 팀레슨 확정 2명");
   assert.equal(JSON.stringify(a.data), before, "rendering must not mutate identities/counts");
 });
 
@@ -160,6 +161,7 @@ test("each selected roster retains date, member links, cancellation IDs and butt
     a.api.select(item.date);
     a.api.renderInstructorLessonSchedule();
     const html = a.element("instructorLessonScheduleDetail").innerHTML;
+    if (item.occupiedCount === 0) { assert.equal(html, ""); continue; }
     assert.ok(html.startsWith(`<h3>${item.date === "2026-11-21" ? "팀레슨 · " : ""}${a.api.instructorLessonScheduleDateLabel(item.date)} · 1명</h3>`));
     assert.ok(html.includes(`data-instructor-cancel-date="${item.date}"`));
     assert.ok(html.includes(`data-instructor-cancel-key="${item.roster[0].memberKey}"`));
@@ -270,7 +272,7 @@ test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 withou
           assert.match(await page.locator("#instructorLessonRegistrationList").innerText(), /신규 등록 테스트/);
           assert.equal(await page.locator(".instructor-roster-method").textContent(), titles.get("2026-11-28"));
           assert.equal(await page.locator("[data-instructor-cancel-key]").count(), 1);
-          assert.equal(await page.locator("[data-instructor-schedule-date]").count(), 4);
+          assert.equal(await page.locator("[data-instructor-schedule-date]").count(), 3);
           const report = await page.evaluate(() => {
             const issues = [];
             const epsilon = 1;
@@ -321,7 +323,7 @@ test("offline actual-renderer HTML and real CORE CSS fit 320/390/768/1440 withou
           assert.ok(report.textLines > 50, "nonblank actual rendered content");
           assert.ok(report.scrollWidth <= width, JSON.stringify(report));
           assert.deepEqual(report.issues, [], "no overflowing, hidden, clipped or overlapping text");
-          assert.equal(report.buttons.length, 6);
+          assert.equal(report.buttons.length, 5);
           for (const button of report.buttons) assert.ok(button.height >= 44 && button.width >= 44, JSON.stringify(button));
           t.diagnostic(`${width}px: ${report.textLines} text lines, ${report.buttons.length} buttons >=44px; ${width}.png`);
         });

@@ -680,8 +680,32 @@ kbd {
   gap: 10px;
 }
 
-.instructor-seat-list > .empty-state {
+.instructor-seat-list > .empty-state,
+.instructor-seat-waitlist-only {
   grid-column: 1 / -1;
+}
+
+.instructor-seat-waitlist-only {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.instructor-seat-waitlist-only h3 {
+  font-size: 0.9rem;
+  margin: 0 0 8px;
+}
+
+.instructor-seat-waitlist-only ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.instructor-seat-waitlist-only .secondary-action {
+  min-height: 44px;
 }
 
 .instructor-seat-item {

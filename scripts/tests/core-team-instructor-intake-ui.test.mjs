@@ -304,6 +304,7 @@ test("offline actual HTML/renderers/CSS: Team and standard at 320/390/768/1440",
             assert.match(await card.innerText(), /외부 예약·접수\s+1/);
             assert.match(await card.innerText(), /내부 수강 1명/);
             assert.equal(await card.getByRole("img", { name: "외부 1명, 내부 수강 1명, 정원 10명" }).count(), 1);
+            assert.match(await page.locator("#instructorLessonScheduleDetail h3").innerText(), /외부 1명$/);
             const row = page.locator(".instructor-lesson-roster-row").filter({ hasText: "합성 내부 강사" });
             assert.equal(await row.count(), 1);
             assert.match(await row.innerText(), /내부 수강/);
