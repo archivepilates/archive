@@ -14,6 +14,7 @@ test("terminal queue outcome is not hidden by stale approval and only a confirme
   }
   assert.equal(resolvePrivateReportDelivery({ ...base, candidate: { ...skip, lastError: "중복 발송 차단" } })?.status, "blocked");
   assert.equal(resolvePrivateReportDelivery({ ...base, candidate: { status: "failed" } })?.status, "failed");
+  assert.equal(resolvePrivateReportDelivery({ ...base, candidate: { status: "candidate" } })?.status, "retry_available");
 });
 test("acceptance and actual provider delivery are distinct; exact recipient, template and final result are required", () => {
   const target = { type: "ATA", messageId: "synthetic", to: "01000000001", kakaoOptions: { templateId: "fixture" },

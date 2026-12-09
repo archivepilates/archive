@@ -25,7 +25,7 @@ export function resolvePrivateReportDelivery(input: {
   switch (input.candidate?.status) {
     case "queued": return { status: "queued" };
     case "processing": return { status: "processing" };
-    case "candidate": return { status: "queued", reason: "알림톡 템플릿 승인 대기 중이에요." };
+    case "candidate": return { status: "retry_available", reason: "알림톡 템플릿 승인 대기 중이에요. 승인 후 발송을 다시 요청해 주세요." };
     case "skipped": return privateReportInternalExclusionSkip(input.candidate)
       ? { status: "retry_available", reason: "이전 요청은 수신 제외로 미발송됐어요. 지금은 다시 요청할 수 있어요." }
       : { status: "blocked", reason: "발송 조건을 충족하지 않아 보내지 않았어요. 운영자에게 확인해 주세요." };

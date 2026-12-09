@@ -707,7 +707,7 @@ async function approvePrivateLessonReportFromChart(
       tx.get(refs.alimtalkCandidate(candidateId)), tx.get(refs.alimtalkSend(candidateId)),
     ]);
     const existing = existingSnap.data();
-    if (sendSnap.exists || ["queued", "processing", "sent", "candidate"].includes(existing?.status || "")) {
+    if (sendSnap.exists || ["queued", "processing", "sent"].includes(existing?.status || "")) {
       throw new Error("이미 발송 요청 기록이 있어요. 다시 보내지 않고 상태를 확인해 주세요.");
     }
     if (existing && ["failed", "skipped"].includes(existing.status) && !privateReportInternalExclusionSkip(existing)) {
