@@ -13,6 +13,7 @@ const HOME = '/Users/archivepilates';
 export const PRIVATE_ROOT = HOME + '/archive-automation/operations/team-lesson-videos-261120';
 export const METHOD10_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-lesson-videos-261128-29';
 export const METHOD10_CD_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-lesson-videos-cd-261129';
+export const METHOD10_B_PAID_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-b-paid-20261209';
 export const RELEASE_TARGETS = Object.freeze(Object.fromEntries(Object.entries({
   classroom: { site: 'archive-pilates-home', resource: '/assets/imweb-my-classroom-20260723a.js',
     source: 'official-home/assets/imweb-my-classroom-20260723a.js' },
@@ -62,8 +63,9 @@ export function oneFileManifest(files, resource, baseHash, newHash) {
 // This store never overwrites an existing intent on entry, nor follows nested symlinks.
 export function privateReleaseStore(target, io = fs, { privateRoot = PRIVATE_ROOT } = {}) {
   if (!Object.hasOwn(RELEASE_TARGETS, target)) throw Error('Unknown store target');
-  if (![PRIVATE_ROOT, HOME + '/archive-automation/operations/team-lesson-videos-261121',
-    METHOD10_PRIVATE_ROOT, METHOD10_CD_PRIVATE_ROOT].includes(privateRoot)) {
+  const knownRoot = [PRIVATE_ROOT, HOME + '/archive-automation/operations/team-lesson-videos-261121',
+    METHOD10_PRIVATE_ROOT, METHOD10_CD_PRIVATE_ROOT].includes(privateRoot);
+  if (!knownRoot && !(target === 'classroom' && privateRoot === METHOD10_B_PAID_PRIVATE_ROOT)) {
     throw Error('Unknown Team release ledger');
   }
   const file = path.join(privateRoot, `${target}-release.json`);
