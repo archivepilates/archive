@@ -7,10 +7,12 @@ import { createRequire } from "node:module";
 import { parseRegistrationInput, instructorLessonRegistrationId } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistration";
 import { sameInstructorCourse, teamIntakeFields } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonTeamIntake";
 import { instructorLessonWaitlistFields, isInstructorLessonWaitlist } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonWaitlist";
-import { buildInstructorLessonScheduleSummaries } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonSchedule";
+import { buildInstructorLessonScheduleSummaries, INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonSchedule";
+import { hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim, ROUND_CORRECTION_POLICY } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection";
 import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday,
   officialStaffRoundDates, projectInstructorInternalRoster } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalRoster";
-import { cancellationBlocksRegistration } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonCancellationPolicy";
+import { cancellationBlocksRegistration, INSTRUCTOR_CANCELLATIONS, instructorCancellationId,
+  parseInstructorCancellation } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonCancellationPolicy";
 import { instructorLessonTicketConfirmationIssue, queueInstructorLessonConfirmationOnTicketVerifiedHandler } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonConfirmation";
 import { deriveInstructorLessonRegistrationState, hasVerifiedPairedInstructorBooking } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistrationState";
 import { isInstructorLessonWaitlist as runtimeWaitlist, deriveInstructorLessonRegistrationState as runtimeState }
@@ -22,7 +24,7 @@ const ts = requireFunctions("typescript");
 const source = fs.readFileSync("firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistration.ts", "utf8");
 const tree = ts.createSourceFile("registration.ts", source, ts.ScriptTarget.ES2022, true);
 const names = new Set(["operatorCreateInstructorLessonRegistrationHandler", "loadInternalRosterStaff",
-  "assertSameRegistration", "cleanText", "normalizePhone", "step"]);
+  "operatorQueueInstructorLessonCancellationHandler", "assertSameRegistration", "cleanText", "normalizePhone", "step"]);
 const declarations = tree.statements.filter((node: any) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
 assert.equal(declarations.length, names.size);
 const compiled = ts.transpileModule(declarations.map((d: any) => d.getText(tree)).join("\n"), {
@@ -32,30 +34,49 @@ const input = { courseKind: "waitlist", memberName: "Fake Member", memberPhone: 
   paymentMethod: "none", paymentConfirmed: false, seatConfirmed: false };
 const paid = { ...input, courseKind: "standard", paymentMethod: "card", paymentConfirmed: true, seatConfirmed: true };
 
+function correctedRegistration(toLessonDate = input.lessonDate) {
+  const studioId = "5330", fromLessonDate = "2099-11-01", memberPhone = "01000000003", memberId = "501";
+  const registrationId = instructorLessonRegistrationId(studioId, memberPhone, fromLessonDate);
+  const orderNo = "209901010000001", itemNo = orderNo + "-001", ticketId = "601";
+  return { registrationId, studioId, memberPhone, memberName: "Corrected attendee",
+    lessonDate: fromLessonDate, status: "action_required", externalOrderReviewRequired: true,
+    source: { type: "imweb_paid_order", sourceId: orderNo, itemNo },
+    externalOrder: { orderNo, itemNo, lessonDate: fromLessonDate, registrationId },
+    evidence: { studiomateMemberId: memberId, ticketId },
+    steps: { member: { status: "verified" }, ticket: { status: "verified" }, confirmation: { status: "verified" } },
+    roundCorrection: { policy: ROUND_CORRECTION_POLICY, status: "verified", registrationId, studioId, orderNo, itemNo,
+      fromLessonDate, toLessonDate, sourceFingerprint: "a".repeat(64), memberId, ticketId, verifiedAt: "2026-12-08T06:50:00.000Z" } };
+}
+
 function fixture(lessonDate = input.lessonDate) {
   const rows = new Map<string, any>(), writes: string[] = [];
+  let beforeTransaction: (() => void) | undefined;
   let chain = Promise.resolve();
   const snapshot = (key: string) => ({ exists: rows.has(key), data: () => rows.has(key) ? structuredClone(rows.get(key)) : undefined });
-  const query = (name: string, filters: any[] = []): any => ({ collection: name, filters,
-    where: (...filter: any[]) => query(name, [...filters, filter]),
-    select: () => query(name, filters), limit: () => query(name, filters) });
+  const query = (name: string, filters: any[] = [], cap = Infinity): any => ({ collection: name, filters, cap,
+    where: (...filter: any[]) => query(name, [...filters, filter], cap),
+    select: () => query(name, filters, cap), limit: (n: number) => query(name, filters, n) });
+  const doc = (path: string) => ({ path, get: async () => snapshot(path) });
   const db = {
-    collection: (name: string) => ({ ...query(name), doc: (id: string) => ({ path: `${name}/${id}`,
-      get: async () => snapshot(`${name}/${id}`) }) }),
-    doc: (path: string) => ({ path }),
+    collection: (name: string) => ({ ...query(name), doc: (id: string) => doc(`${name}/${id}`) }),
+    doc,
     runTransaction: (fn: any) => {
       const run = chain.then(async () => {
+        if (beforeTransaction) { const hook = beforeTransaction; beforeTransaction = undefined; hook(); }
         const staged = new Map<string, any>();
         const result = await fn({ get: async (r: any) => {
           if (r.path) return snapshot(r.path);
           const docs = [...rows].filter(([key, data]) => key.startsWith(`${r.collection}/`)
-            && r.filters.every(([field, op, value]: any[]) => op === "==" ? data[field] === value
-              : op === "in" ? value.includes(data[field]) : data[field]?.includes(value)))
+            && r.filters.every(([field, op, value]: any[]) => {
+              const actual = field.split(".").reduce((parent: any, key: string) => parent?.[key], data);
+              return op === "==" ? actual === value : op === "in" ? value.includes(actual) : actual?.includes(value);
+            })).slice(0, r.cap)
             .map(([key, data]) => ({ id: key.split("/").pop(), data: () => structuredClone(data) }));
           return { docs, size: docs.length };
         },
         getAll: async (...refs: any[]) => refs.filter(ref => ref.path).map(ref => snapshot(ref.path)),
-        set: (r: any, value: any) => staged.set(r.path, structuredClone(value)) });
+        set: (r: any, value: any) => staged.set(r.path, structuredClone(value)),
+        create: (r: any, value: any) => staged.set(r.path, structuredClone(value)) });
         for (const [key, value] of staged) { rows.set(key, value); writes.push(key); }
         return result;
       });
@@ -64,14 +85,19 @@ function fixture(lessonDate = input.lessonDate) {
   };
   class FakeError extends Error { constructor(code: string, message: string) { super(message || code); } }
   class FixtureDate extends Date { static now() { return Date.parse("2026-12-08T07:00:00Z"); } }
-  const handler = vm.runInNewContext(`${compiled}\noperatorCreateInstructorLessonRegistrationHandler`, {
+  const [handler, cancel] = vm.runInNewContext(`${compiled}\n[operatorCreateInstructorLessonRegistrationHandler, operatorQueueInstructorLessonCancellationHandler]`, {
     exports: {}, db, instructorLessonRegistrationId, sameInstructorCourse, teamIntakeFields,
     parseRegistrationInput: (data: any) => lessonDate !== input.lessonDate && data.lessonDate === lessonDate
       ? { ...parseRegistrationInput({ ...data, lessonDate: input.lessonDate }), lessonDate }
       : parseRegistrationInput(data),
     Date: FixtureDate,
     instructorLessonWaitlistFields, isInstructorLessonWaitlist, cancellationBlocksRegistration,
-    buildInstructorLessonScheduleSummaries,
+    buildInstructorLessonScheduleSummaries, hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim,
+    INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT, INSTRUCTOR_CANCELLATIONS, instructorCancellationId,
+    parseInstructorCancellation, todayKst: () => "2026-12-08",
+    loadInstructorLessonSchedule: async () => ({ items: [{ date: lessonDate, roster: [{
+      memberId: "501", memberName: "Corrected attendee", canCancel: true,
+    }] }] }),
     INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday, officialStaffRoundDates,
     projectInstructorInternalRoster,
     manager: async (r: any) => { if (r.role !== "manager") throw Error("fake permission denied");
@@ -83,7 +109,8 @@ function fixture(lessonDate = input.lessonDate) {
   const call = (data: any, role = "manager") => handler({ data, role });
   const addLesson = (patch = {}) => rows.set("lectures/lesson-a", { studioId: "5330", date: lessonDate,
     title: "강사레슨", startAt: `${lessonDate}T13:00:00+09:00`, capacity: 1, ...patch });
-  return { rows, writes, call, addLesson };
+  return { rows, writes, call, addLesson, beforeTransaction: (hook: () => void) => { beforeTransaction = hook; },
+    cancel: (role = "manager") => cancel({ role, data: { memberId: "501", lessonDate, confirmed: true, reason: "Synthetic request" } }) };
 }
 
 test("waitlist parse requires no payment and retains false checks", () => {
@@ -104,6 +131,50 @@ test("real handler writes one canonical waitlist and no downstream job", async (
   assert.deepEqual(row.operatorChecks, { paymentConfirmed: false, seatConfirmed: false });
   assert.ok(Object.values(row.steps).every((s: any) => s.status === "not_required"));
   assert.equal(row.ticketName, "");
+});
+
+test("real paid intake cannot reuse an already corrected destination for the same member", async () => {
+  const f = fixture();
+  f.rows.set("instructorLessonRegistrations/prior", { studioId: "5330", memberPhone: input.memberPhone,
+    roundCorrection: { policy: ROUND_CORRECTION_POLICY, status: "verified", toLessonDate: input.lessonDate } });
+  await assert.rejects(f.call(paid), /회차를 정정한 수강권/);
+  assert.equal(f.writes.length, 0);
+  const other = await f.call({ ...paid, memberPhone: "01000000002" });
+  assert.equal(other.status, "queued");
+});
+
+test("promotion cannot take the tenth seat reserved by a source registration for a different date", async () => {
+  const f = fixture(), correction = correctedRegistration();
+  const waiter = await f.call(input);
+  f.addLesson({ capacity: 10 });
+  for (let i = 0; i < 9; i++) f.rows.set(`bookings/other-${i}`, {
+    studioId: "5330", lectureDate: input.lessonDate, lectureId: "lesson-a", startTime: "13:00",
+    appStatus: "reserved", ticketName: "강사레슨 (2T)", memberId: `${5000 + i}`,
+  });
+  f.rows.set(`instructorLessonRegistrations/${correction.registrationId}`, correction);
+  const request = { waitlistRegistrationId: waiter.registrationId, lessonDate: input.lessonDate,
+    paymentMethod: "card", paymentConfirmed: true, seatConfirmed: true, bookingPolicy: "same_group_pair_v1",
+    bookingDailyLimitAcknowledged: false };
+  await assert.rejects(f.call(request), /잔여석/);
+  assert.equal(f.writes.length, 1);
+  f.rows.set("memberProfiles/501", { studioId: "5330", memberId: "501", name: correction.memberName,
+    activeTicketNames: ["강사레슨 (2T)"], activeTickets: [{ name: "강사레슨 (2T)", availableFrom: input.lessonDate }] });
+  await assert.rejects(f.call(request), /잔여석/);
+  f.rows.delete("bookings/other-8");
+  assert.equal((await f.call(request)).status, "queued");
+});
+
+test("cancellation rejects destination corrections added after roster read, including source_changed, without writes", async () => {
+  for (const status of ["verified", "source_changed"]) {
+    const f = fixture(), correction = correctedRegistration();
+    correction.roundCorrection.status = status;
+    f.rows.set("memberProfiles/501", { studioId: "5330", phone: correction.memberPhone, name: correction.memberName });
+    await assert.rejects(f.cancel("instructor"), /permission denied/);
+    f.beforeTransaction(() => f.rows.set(`instructorLessonRegistrations/${correction.registrationId}`, correction));
+    await assert.rejects(f.cancel(), /회차를 정정한 수강권/);
+    assert.equal(f.writes.length, 0);
+    assert.deepEqual(f.rows.get(`instructorLessonRegistrations/${correction.registrationId}`), correction);
+  }
 });
 
 test("concurrent normalized-phone duplicates do not change the original position", async () => {

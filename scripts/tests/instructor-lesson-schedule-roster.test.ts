@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import "./instructor-lesson-internal-roster.test";
+import { hasInstructorRoundCorrectionClaim } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection";
 import {
   buildInstructorLessonScheduleSummaries,
   type InstructorLessonScheduleSummary,
@@ -60,6 +61,108 @@ function rosterOf(summary: InstructorLessonScheduleSummary) {
   }
   return summary.roster;
 }
+
+const correctionNow = Date.parse("2026-09-18T00:10:00.000Z");
+function correctionRow(to = range.endDate) {
+  const registrationId = "ilr_0123456789abcdef01234567";
+  const orderNo = "209901010000001";
+  const itemNo = orderNo + "-001";
+  const memberId = "123";
+  const ticketId = "456";
+  return { ...registration(1, "action_required"), id: registrationId, registrationId, studioId: "5330",
+    externalOrderReviewRequired: true, source: { type: "imweb_paid_order", sourceId: orderNo, itemNo },
+    externalOrder: { orderNo, itemNo, lessonDate: date, registrationId },
+    evidence: { studiomateMemberId: memberId, ticketId },
+    steps: { member: { status: "verified" }, ticket: { status: "verified" }, confirmation: { status: "verified" } },
+    roundCorrection: { policy: "imweb_instructor_round_correction_v1", status: "verified", registrationId,
+      studioId: "5330", orderNo, itemNo, fromLessonDate: date, toLessonDate: to,
+      sourceFingerprint: "a".repeat(64), memberId, ticketId, verifiedAt: "2026-09-18T00:00:00.000Z" } };
+}
+
+test("only fresh exchange evidence excludes the old registration, never an independent booking or holder", () => {
+  const to = range.endDate;
+  const oldRow = correctionRow();
+  const { memberId } = oldRow.roundCorrection;
+  function read(row = oldRow, bookings: ReturnType<typeof booking>[] = [], now = correctionNow) {
+    return buildInstructorLessonScheduleSummaries({ ...range, studioId: "5330", now, officialDates: [date, to],
+      lectures: [{ id: "old-slot", date, title: "강사레슨", startAt: date + "T13:00:00+09:00" }],
+      registrations: [row], bookings, ticketHolders: [{ ...holder(1, to), memberId }] });
+  }
+  const [before, after] = read();
+  assert.equal(before.occupiedCount, 0);
+  assert.equal(before.verifiedRegistrationCount, 0);
+  assert.equal(before.waitlistPromotionCapacity, 10);
+  assert.equal(after.occupiedCount, 1);
+  assert.equal(after.roster?.[0]?.memberId, memberId);
+  assert.equal(after.roster?.[0]?.canCancel, false);
+  assert.equal(after.roster?.[0]?.issuedTicketVerified, true);
+  assert.equal(after.roster?.[0]?.registrationId, undefined);
+  assert.equal(read(oldRow, [booking(1)])[0].occupiedCount, 1);
+  assert.equal(read(oldRow, [], correctionNow + 46 * 60_000)[0].occupiedCount, 1);
+  const [oldWithNative] = buildInstructorLessonScheduleSummaries({ ...range, studioId: "5330", now: correctionNow,
+    registrations: [oldRow], bookings: [{ ...booking(1), memberId }], ticketHolders: [holder(2)] });
+  assert.equal(oldWithNative.occupiedCount, 2);
+  assert.ok(oldWithNative.roster?.some(row => row.memberId === memberId));
+  const [oldWithHolder] = buildInstructorLessonScheduleSummaries({ ...range, studioId: "5330", now: correctionNow,
+    registrations: [oldRow], ticketHolders: [{ ...holder(1), memberId }] });
+  assert.equal(oldWithHolder.ticketHolderCount, 1);
+  assert.equal(oldWithHolder.occupiedCount, 1);
+  for (const patch of [{ ticketId: "678" }, { status: "source_changed" }, { registrationId: "wrong" },
+    { toLessonDate: "2026-02-31" }, { fromLessonDate: to }, { sourceFingerprint: "unverified" }]) {
+    const stale = { ...oldRow, roundCorrection: { ...oldRow.roundCorrection, ...patch } };
+    assert.equal(read(stale)[0].occupiedCount, 1);
+  }
+  const customer = { studioId: "5330", lessonDate: to, memberPhone: oldRow.memberPhone };
+  const normalize = (value: unknown) => String(value).replace(/\D/g, "");
+  assert.equal(hasInstructorRoundCorrectionClaim([oldRow], customer, normalize), true);
+  assert.equal(hasInstructorRoundCorrectionClaim([oldRow], { ...customer, memberPhone: "01011112222" }, normalize), false);
+  assert.equal(hasInstructorRoundCorrectionClaim([oldRow], { ...customer, lessonDate: date }, normalize), false);
+  assert.equal(hasInstructorRoundCorrectionClaim([{ ...oldRow, roundCorrection: { ...oldRow.roundCorrection, status: "source_changed" } }], customer, normalize), true);
+});
+
+test("a destination-only correction takes the last seat before and after its native mirror arrives", () => {
+  const to = range.endDate;
+  const oldRow = correctionRow();
+  const { memberId } = oldRow.roundCorrection;
+  const bookings = Array.from({ length: 9 }, (_, i) => ({ ...booking(i + 2), lectureDate: to }));
+  const input = { startDate: to, endDate: to, studioId: "5330", now: correctionNow,
+    lectures: [{ date: to, title: "강사레슨", startAt: to + "T13:00:00+09:00" }],
+    registrations: [], correctionRegistrations: [oldRow, oldRow], bookings };
+  const [pending] = buildInstructorLessonScheduleSummaries(input);
+  assert.equal(pending.countSource, "bookings");
+  assert.equal(pending.occupiedCount, 10);
+  assert.equal(pending.waitlistPromotionCapacity, 0);
+  assert.equal(pending.registrationCount, 0);
+  assert.equal(pending.ticketHolderCount, 0);
+  assert.equal(pending.roster?.length, 10);
+  const unmirrored = pending.roster?.find(row => row.memberId === memberId);
+  assert.equal(unmirrored?.issuedTicketVerified, false);
+  assert.equal(unmirrored?.canCancel, false);
+  assert.equal(unmirrored?.registrationId, undefined);
+
+  const [mirrored] = buildInstructorLessonScheduleSummaries({ ...input,
+    bookings: [...bookings, { ...booking(1), lectureDate: to, memberId, memberPhone: "" }],
+    ticketHolders: [{ ...holder(1, to), memberId, phone: "" }] });
+  assert.equal(mirrored.countSource, "bookings");
+  assert.equal(mirrored.occupiedCount, 10);
+  assert.equal(mirrored.waitlistPromotionCapacity, 0);
+  assert.equal(mirrored.roster?.length, 10);
+  const confirmed = mirrored.roster?.find(row => row.memberId === memberId);
+  assert.equal(confirmed?.memberKey, unmirrored?.memberKey);
+  assert.equal(confirmed?.issuedTicketVerified, true);
+  assert.equal(confirmed?.canCancel, false);
+  assert.equal(confirmed?.registrationId, undefined);
+
+  const [stale] = buildInstructorLessonScheduleSummaries({ ...input, now: correctionNow + 46 * 60_000 });
+  assert.equal(stale.waitlistPromotionCapacity, 0);
+  const [changed] = buildInstructorLessonScheduleSummaries({ ...input,
+    correctionRegistrations: [{ ...oldRow, roundCorrection: { ...oldRow.roundCorrection, status: "source_changed" } }] });
+  assert.equal(changed.waitlistPromotionCapacity, 0);
+  assert.equal(changed.roster?.find(row => row.memberId === memberId)?.canCancel, false);
+  const [differentStudio] = buildInstructorLessonScheduleSummaries({ ...input, studioId: "another-studio" });
+  assert.equal(differentStudio.waitlistPromotionCapacity, 1);
+  assert.equal(differentStudio.roster?.some(row => row.memberId === memberId), false);
+});
 
 test("ten ticket holders produce ten roster rows even with nine registrations and eleven bookings", () => {
   const ticketHolders = Array.from({ length: 10 }, (_, index) => holder(index));

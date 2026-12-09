@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { buildInstructorLessonScheduleSummaries } from "./instructorLessonSchedule";
+import { buildInstructorLessonScheduleSummaries, INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT } from "./instructorLessonSchedule";
 import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrationState";
+import { hasInstructorRoundCorrectionClaim } from "./instructorLessonRoundCorrection";
 
 const ID = /^ilr_[a-f0-9]{24}$/;
 const ORIGINS = new Set(["https://in.archivepilates.com", "https://archive-pilates.web.app"]);
@@ -18,7 +19,7 @@ function millis(value: any): number {
 }
 
 function tokenBasis(row: Row): string {
-  const phone = String(row.memberPhone || "").replace(/\D/g, "").replace(/^82/, "0");
+  const phone = normalizePhone(row.memberPhone);
   const date = String(row.lessonDate || "");
   const stamp = millis(row.waitlistedAt || row.waitlistHistory?.registeredAt);
   const canonicalId = "ilr_" + createHash("sha256").update(`5330|${phone}|${date}`).digest("hex").slice(0, 24);
@@ -27,6 +28,10 @@ function tokenBasis(row: Row): string {
     !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date ||
     !Number.isFinite(stamp) || stamp <= 0) throw new WaitlistPublicError(403, "수강대기 링크를 확인해 주세요.");
   return JSON.stringify(["instructor_waitlist_v1", row.studioId, row.registrationId, phone, date, stamp]);
+}
+
+function normalizePhone(value: unknown): string {
+  return String(value || "").replace(/\D/g, "").replace(/^82/, "0");
 }
 
 export function instructorWaitlistToken(row: Row, secret: string): string {
@@ -111,6 +116,14 @@ export function createInstructorWaitlistApi({ db, secret, now = Date.now }: Depe
             throw new WaitlistPublicError(409, "이미 처리되었거나 대기기간이 종료된 접수입니다. 센터로 문의해 주세요.");
           return state;
         }
+        const corrections = await tx.get(db.collection("instructorLessonRegistrations")
+          .where("roundCorrection.toLessonDate", "==", row.lessonDate).limit(INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT));
+        if (corrections.size >= INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT)
+          throw new WaitlistPublicError(503, "대기 상태를 확인하지 못했습니다. 센터로 문의해 주세요.");
+        const correctionRegistrations = corrections.docs.map((doc: any) => ({ ...doc.data(), id: doc.id }));
+        if (hasInstructorRoundCorrectionClaim(correctionRegistrations,
+          { studioId: row.studioId, lessonDate: row.lessonDate, memberPhone: normalizePhone(row.memberPhone) }, normalizePhone))
+          throw new WaitlistPublicError(409, "대기 상태를 확인하지 못했습니다. 센터로 문의해 주세요.");
         if (body.action === "cancel") {
           const job = await tx.get(db.collection("studiomateInstructorLessonJobs").doc(id));
           if (job.exists) throw new WaitlistPublicError(409, "처리 이력이 있어 직접 취소할 수 없습니다. 센터로 문의해 주세요.");
@@ -126,6 +139,7 @@ export function createInstructorWaitlistApi({ db, secret, now = Date.now }: Depe
           .where("lessonDate", "==", row.lessonDate).limit(501));
         if (day.size >= 501) throw new WaitlistPublicError(503, "대기순번을 확인하지 못했습니다. 센터로 문의해 주세요.");
         const schedule = buildInstructorLessonScheduleSummaries({ startDate: row.lessonDate, endDate: row.lessonDate,
+          studioId: row.studioId, now: current, correctionRegistrations,
           registrations: day.docs.map((doc: any) => ({ ...doc.data(), registrationId: doc.id })) });
         const entry = schedule[0]?.waitlist.find(waiter => waiter.registrationId === id);
         if (!entry) throw new WaitlistPublicError(409, "대기 상태를 확인하지 못했습니다. 센터로 문의해 주세요.");

@@ -43,9 +43,18 @@ const policy = evaluate("instructorLessonRegistration/instructorLessonCancellati
 });
 const teamIntake = evaluate("instructorLessonRegistration/instructorLessonTeamIntake", { "../utils/errors": { AppError } });
 const waitlist = evaluate("instructorLessonRegistration/instructorLessonWaitlist", {});
+const correction = evaluate("instructorLessonRegistration/instructorLessonRoundCorrection", {});
 const schedule = evaluate("instructorLessonRegistration/instructorLessonSchedule", {
   "node:crypto": crypto, "./instructorLessonTeamIntake": teamIntake, "./instructorLessonWaitlist": waitlist,
+  "./instructorLessonRoundCorrection": correction,
 });
+const notion = evaluate("instructorLessonRegistration/instructorLessonNotionSchedule", {
+  "node:crypto": crypto, "../config/secrets": {}, "../utils/errors": { AppError },
+});
+const internalRoster = evaluate("instructorLessonRegistration/instructorLessonInternalRoster", {
+  "node:crypto": crypto, "./instructorLessonSchedule": schedule, "./instructorLessonNotionSchedule": notion,
+});
+const historicDisplay = evaluate("instructorLessonRegistration/historicalReviewDisplay", { "node:crypto": crypto });
 
 test("Team intake writes only one canonical registration, deduplicates concurrently and rejects changed payload", async () => {
   const f = fixture();
@@ -259,6 +268,8 @@ function fixture() {
     },
     "./instructorLessonCancellationPolicy": policy, "./instructorLessonSchedule": schedule,
     "./instructorLessonRegistrationState": evaluate("instructorLessonRegistration/instructorLessonRegistrationState", {}),
+    "./instructorLessonRoundCorrection": correction, "./instructorLessonInternalRoster": internalRoster,
+    "./historicalReviewDisplay": historicDisplay,
     "./instructorLessonWaitlist": waitlist,
     "./instructorLessonTeamIntake": teamIntake,
   });
