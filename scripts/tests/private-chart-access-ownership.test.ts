@@ -53,6 +53,7 @@ function runtime(documents: Record<string, any>, previous: Record<string, any> =
     cleanEditableReportText: (value: any) => value || "",
     lessonTimeText: () => "20:00",
     latestPrivateSurveyForBooking: async () => null,
+    chartReportDelivery: async () => null,
     mediaFilesForReport: () => [],
     renderPrivateLessonReportMessagePage: (text: string) => text,
     ensureLegacySentReportSnapshot: async (row: any) => row,

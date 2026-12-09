@@ -532,3 +532,28 @@ test("save area stays below the form when a phone viewport shrinks during typing
   assert.equal(model.posts.length, 0);
   await cleanErrors(page, model);
 });
+
+test("a stale queued approval with an actual exclusion shows terminal status beside the action", async ({ page }) => {
+  const model = await fixture(page, { report: { status: "queued", delivery: {
+    status: "blocked", reason: "수신 제외 설정으로 알림톡을 보내지 않아요.",
+  } } });
+  await text(page.locator("[data-report-delivery]"), "미발송");
+  await text(page.locator("[data-report-delivery]"), "수신 제외 설정");
+  await disabled(page.getByRole("button", { name: "발송할 수 없음" }));
+  const refresh = page.getByRole("button", { name: "발송 상태 확인" });
+  model.source.report.delivery = { status: "retry_available", reason: "이전 요청은 미발송됐어요." };
+  await refresh.click();
+  await disabled(page.getByRole("button", { name: "발송 다시 요청" }), false);
+  assert.equal(model.posts.length, 0, "GET status checks never re-send");
+});
+
+test("provider acceptance remains pending until a separate delivery readback", async ({ page }) => {
+  const model = await fixture(page, { report: { status: "sent", sent: true, delivery: { status: "submitted" } } });
+  await text(page.locator("[data-report-delivery]"), "전달 확인 중");
+  await disabled(page.getByRole("button", { name: "전달 확인 중" }));
+  model.source.report.delivery = { status: "delivered", at: "2026-12-09T06:00:00Z" };
+  await page.getByRole("button", { name: "발송 상태 확인" }).click();
+  await text(page.locator("[data-report-delivery]"), "카카오 전달 완료");
+  await disabled(page.getByRole("button", { name: "전달 완료", exact: true }));
+  assert.equal(model.posts.length, 0);
+});

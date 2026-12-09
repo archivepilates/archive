@@ -499,6 +499,18 @@
       gap: 8px;
     }
 
+    .report-delivery {
+      display: grid;
+      gap: 4px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      overflow-wrap: anywhere;
+    }
+    .report-delivery[hidden] { display: none; }
+    .report-delivery [data-delivery-detail] { margin: 0; }
+
     .secondary {
       background: var(--surface);
       color: var(--text);
@@ -604,6 +616,7 @@
       refreshTimer: null,
       refreshAttempts: 0,
       uncertainWrite: false,
+      submittingReport: false,
       statusRefreshNeeded: false,
       previewRefreshNeeded: false,
     };
@@ -907,8 +920,9 @@
       const report = data.report || {};
       const status = String(report.status || "");
       const sent = Boolean(report.sent) || status === "sent";
-      const approved = ["approved", "queued"].includes(status);
-      const processing = status === "processing";
+      const deliveryStatus = report.delivery?.status;
+      const approved = deliveryStatus ? deliveryStatus === "queued" : ["approved", "queued"].includes(status);
+      const processing = deliveryStatus ? deliveryStatus === "processing" : status === "processing";
       const ready = Boolean(report.url);
       const submitted = data.postStatus === "submitted" || Boolean(report.postSubmitted);
       if (!submitted) {
@@ -920,7 +934,7 @@
       const previewUrl = ready ? cacheBustedUrl(report.canonicalUrl || report.url) : "";
       const message = ready
         ? sent
-          ? "회원 리포트 알림톡 발송이 완료되었습니다. 발송 후에는 기록을 수정할 수 없습니다."
+          ? "회원 리포트가 발송 요청된 상태입니다. 아래에서 실제 전달 결과를 확인해 주세요."
           : processing
             ? "회원 리포트 알림톡을 발송하고 있습니다. 처리 결과가 확인될 때까지 잠시 기다려 주세요."
           : approved
@@ -937,9 +951,14 @@
         ${sent && editor ? '<p class="unsaved-report-note" data-testid="unsaved-report-note">미저장 리포트 초안입니다. 아래 수정 내용은 회원에게 발송되지 않았습니다.</p>' : ""}
         ${canEditReport || editor ? reportEditHtml(report) : ""}
         ${ready ? `<iframe class="report-frame" title="회원용 리포트 미리보기" src="${escapeAttr(previewUrl)}"></iframe>` : ""}
+        <div class="report-delivery" data-report-delivery role="status" aria-live="polite" aria-atomic="true" ${!ready ? "hidden" : ""}>
+          <strong data-delivery-label></strong>
+          <p data-delivery-detail></p>
+        </div>
         <div class="button-row">
           ${!ready ? `<button type="button" data-convert-report ${sent || processing ? "disabled" : ""}>리포트 생성 다시 시도</button>` : ""}
-          ${ready ? `<button class="secondary" type="button" data-open-report>리포트 새 창으로 보기</button>` : `<button class="secondary" type="button" data-refresh-report>리포트 상태 새로고침</button>`}
+          ${ready ? `<button class="secondary" type="button" data-open-report>리포트 새 창으로 보기</button>` : ""}
+          <button class="secondary" type="button" data-refresh-report>${ready ? "발송 상태 확인" : "리포트 상태 새로고침"}</button>
           ${ready ? `<button type="button" data-approve-report>${sent ? "발송 완료" : processing ? "발송 처리 중" : approved ? "발송 대기 중" : "검토 완료 · 회원에게 발송"}</button>` : ""}
         </div>`;
       const nextFrame = nextPanel.querySelector("iframe");
@@ -953,6 +972,7 @@
       const retained = new Set();
       for (const [index, child] of Array.from(nextPanel.children).entries()) {
         const current = child.classList.contains("report-edit") ? editor
+          : child.hasAttribute("data-report-delivery") ? reportPanel.querySelector("[data-report-delivery]")
           : child.tagName === "IFRAME" && !state.previewRefreshNeeded && preview?.dataset.sourceUrl === child.dataset.sourceUrl
             && preview?.reportSource === child.reportSource ? preview
           : null;
@@ -973,7 +993,10 @@
       const openButton = reportPanel.querySelector("[data-open-report]");
       if (openButton) openButton.addEventListener("click", () => window.open(report.url, "_blank", "noopener"));
       const refreshButton = reportPanel.querySelector("[data-refresh-report]");
-      if (refreshButton) refreshButton.addEventListener("click", () => refreshReportSafely());
+      if (refreshButton) refreshButton.addEventListener("click", () => {
+        state.refreshAttempts = 0;
+        void refreshReportSafely({ fresh: true });
+      });
       const approveButton = reportPanel.querySelector("[data-approve-report]");
       if (approveButton) approveButton.addEventListener("click", approveReport);
       if (!sent && !restoredReportDraft && reportPanel.querySelector("#reportSummaryEdit")) {
@@ -1021,12 +1044,45 @@
         normalize(nextInput?.value) !== normalize(report.nextDirection);
     }
 
+    function updateReportDeliveryNotice(report) {
+      const notice = reportPanel.querySelector("[data-report-delivery]");
+      if (!notice) return;
+      notice.hidden = !report.url;
+      const delivery = report.delivery || {};
+      const effective = state.submittingReport ? "requesting" : state.uncertainWrite ? "unknown" :
+        delivery.status || (report.sent || report.status === "sent" ? "legacy_sent" : report.status);
+      const labels = {
+        requesting: "발송 요청 중", approved: "발송 대기 중", queued: "발송 대기 중",
+        processing: "발송 처리 중", blocked: "미발송", retry_available: "미발송",
+        failed: "발송 실패", submitted: "카카오 발송 접수 · 전달 확인 중",
+        delivered: "카카오 전달 완료", unknown: "발송 결과 확인 필요", legacy_sent: "발송 완료",
+      };
+      const label = labels[effective] || "발송 전";
+      let detail = effective === "requesting" ? "요청 결과를 확인하고 있어요." :
+        state.uncertainWrite ? "다시 보내지 말고 발송 상태를 확인해 주세요. 입력 내용은 남아 있어요." :
+        delivery.reason || "";
+      if (delivery.at && ["delivered", "submitted", "failed"].includes(effective)) {
+        const time = new Date(delivery.at);
+        if (Number.isFinite(time.getTime())) detail = [
+          new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(time),
+          detail,
+        ].filter(Boolean).join(" · ");
+      }
+      for (const [selector, value] of [["[data-delivery-label]", label], ["[data-delivery-detail]", detail]]) {
+        const el = notice.querySelector(selector);
+        if (el && el.textContent !== value) el.textContent = value;
+      }
+    }
+
     function syncInteractionState() {
       const report = state.data?.report || {};
       const status = String(report.status || "");
       const sent = Boolean(state.data?.locked || report.sent || status === "sent");
-      const processing = status === "processing";
-      const awaitingSend = ["approved", "queued"].includes(status);
+      const delivery = report.delivery?.status;
+      const processing = delivery ? delivery === "processing" : status === "processing";
+      const awaitingSend = delivery ? delivery === "queued" : ["approved", "queued"].includes(status);
+      const cannotSend = ["blocked", "failed", "unknown", "submitted", "delivered"].includes(delivery) || state.uncertainWrite;
+      updateReportDeliveryNotice(report);
       const busy = state.loading || state.uploading > 0;
       submitButton.disabled = sent || processing || busy;
       const mediaInput = mediaPanel.querySelector("#mediaFiles");
@@ -1039,9 +1095,13 @@
       const approveButton = reportPanel.querySelector("[data-approve-report]");
       if (!approveButton) return;
       const changed = reportTextChanged();
-      approveButton.disabled = sent || processing || busy || (awaitingSend && !changed);
-      approveButton.textContent = sent
-        ? "발송 완료"
+      approveButton.disabled = sent || cannotSend || processing || busy || (awaitingSend && !changed);
+      approveButton.textContent = delivery === "delivered" ? "전달 완료"
+        : delivery === "submitted" ? "전달 확인 중"
+        : cannotSend && !sent ? (delivery === "blocked" ? "발송할 수 없음" : "발송 결과 확인 필요")
+        : state.submittingReport ? "발송 요청 중"
+        : delivery === "retry_available" ? "발송 다시 요청"
+        : sent ? "발송 완료"
         : processing
           ? "발송 처리 중"
           : state.uploading > 0
@@ -1412,7 +1472,10 @@
     }
 
     function needsStatusRefresh() {
-      return !isReportLocked() && (state.uncertainWrite || state.statusRefreshNeeded || ["approved", "queued", "processing"].includes(state.data?.report?.status));
+      const delivery = state.data?.report?.delivery?.status;
+      return delivery === "submitted" || !isReportLocked() &&
+        (state.uncertainWrite || state.statusRefreshNeeded ||
+         (delivery ? ["queued", "processing"].includes(delivery) : ["approved", "queued", "processing"].includes(state.data?.report?.status)));
     }
 
     function scheduleStatusRefresh() {
@@ -1435,7 +1498,7 @@
     function resumeStatusRefresh() {
       clearTimeout(state.refreshTimer);
       if (document.visibilityState !== "visible" || state.view === "today" || !state.data) return;
-      if (isReportLocked()) return;
+      if (isReportLocked() && state.data?.report?.delivery?.status !== "submitted") return;
       state.refreshAttempts = 0;
       if (!state.loading) void refreshReportSafely();
       else scheduleStatusRefresh();
@@ -1453,6 +1516,8 @@
         if (!state.data) render(data);
         else {
           state.data = data;
+          if (["queued", "processing", "submitted", "delivered", "blocked", "failed", "retry_available"].includes(data.report?.delivery?.status) ||
+              (!data.report?.delivery && ["approved", "queued", "processing", "sent"].includes(data.report?.status))) state.uncertainWrite = false;
           renderWorkflowSteps(data);
           // Keep answer controls, selected files and in-flight upload progress in place.
           const files = mediaPanel.querySelector("[data-media-files]");
@@ -1469,7 +1534,9 @@
         if (isReportLocked()) {
           removeDraft();
           state.uncertainWrite = false;
-          setStatus("회원 리포트 알림톡 발송이 완료되었습니다.", false);
+          if (!data.report?.delivery || data.report.delivery.status === "delivered") {
+            setStatus("회원 리포트 알림톡 발송이 완료되었습니다.", false);
+          }
         }
         return data;
       })();
@@ -1498,6 +1565,12 @@
     }
 
     function sourceStatusText() {
+      const delivery = state.data?.report?.delivery?.status;
+      if (delivery === "delivered") return "전달 완료";
+      if (delivery === "submitted") return "카카오 발송 접수 · 전달 확인 중";
+      if (delivery === "blocked" || delivery === "retry_available") return "미발송";
+      if (delivery === "failed") return "발송 실패";
+      if (delivery === "unknown") return "발송 결과 확인 필요";
       if (isReportLocked()) return "발송 완료";
       if (state.data?.report?.status === "processing") return "발송 처리 중";
       if (["approved", "queued"].includes(state.data?.report?.status)) return "발송 대기 중";
@@ -1598,10 +1671,13 @@
         return;
       }
       const currentStatus = String(state.data?.report?.status || "");
-      if (["approved", "queued"].includes(currentStatus) && !reportTextChanged()) {
+      const delivery = state.data?.report?.delivery?.status;
+      if (["blocked", "failed", "unknown", "submitted", "delivered"].includes(delivery) || state.uncertainWrite) return;
+      if ((delivery ? delivery === "queued" : ["approved", "queued"].includes(currentStatus)) && !reportTextChanged()) {
         setStatus("이미 발송 대기 중입니다. 문장을 수정한 경우에만 다시 승인할 수 있습니다.", false);
         return;
       }
+      state.submittingReport = true;
       beginMutation();
       setStatus("발송 승인 처리 중입니다.", false);
       const button = reportPanel.querySelector("[data-approve-report]");
@@ -1624,6 +1700,7 @@
       } catch (error) {
         await reconcileMutationError(error);
       } finally {
+        state.submittingReport = false;
         state.loading = false;
         syncInteractionState();
         scheduleStatusRefresh();
