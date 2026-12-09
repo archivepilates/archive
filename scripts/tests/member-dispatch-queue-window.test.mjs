@@ -96,7 +96,7 @@ function harness(at = DAY) {
         h.fetches.push({ url, options });
         assert.equal(options?.method, "POST", "provider evidence is mocked independently");
         if (h.transportError) throw h.transportError;
-        return { ok: true, json: async () => ({ messageList: [{ messageId: "synthetic-message" }] }) };
+        return { ok: true, json: async () => h.providerResult ?? ({ messageList: [{ messageId: "synthetic-message" }] }) };
       },
       require: id => {
         if (id === "node:crypto") return require(id);
@@ -179,7 +179,8 @@ function harness(at = DAY) {
     "../config/secrets": { solapiApiKey: secret, solapiApiSecret: secret, solapiPfid: secret },
     "../firestore/refs": { refs }, "../utils/errors": { errorMessage: e => e.message },
     "../utils/date": { nowTimestamp: stamp, todayKst: () => new Clock(h.clock + 9 * 3600000).toISOString().slice(0, 10) },
-    "../utils/shortLinks": {}, "./templates": { ALIMTALK_TEMPLATE_CHANNEL_IDS: {}, alimtalkDedupePolicy: () => ({ label: "synthetic", windowDays: 7 }) },
+    "../utils/shortLinks": {}, "./templates": { ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-absence" } },
+      ALIMTALK_TEMPLATE_CHANNEL_IDS: {}, alimtalkDedupePolicy: () => ({ label: "synthetic", windowDays: 7 }) },
     "./eligibility": { isRetryableTemplateStatusIssue: () => false },
     "./dedupe": { normalizePhone: value => value, alimtalkDedupeKey: c => c.candidateId }, "./targetValidationChecks": sourceChecks,
     "./ticketExpiryIdentity": { isTicketExpiryNotice: type => type === "ticket_expiring" || type === "private_ticket_expiring" },
@@ -199,10 +200,15 @@ function harness(at = DAY) {
     const source = { studioId: "5330", memberId: "100", ticketId: "200", sourceVersion: "b".repeat(64),
       observedAt: new Clock(h.clock - 1000).toISOString(), identityVerified: true, noticeStatus: "ready", noticeEligibleHoldIds: ["hold"] };
     const holdingSourceId = holding.holdingSourceId(source);
-    const id = kind === "holding" ? holding.candidateKey(source, "hold") : kind === "welcome" ? "welcome" : "generic";
+    const sourceDate = new Clock(h.clock + 9 * 3600000).toISOString().slice(0, 10);
+    const id = kind === "holding" ? holding.candidateKey(source, "hold") : kind === "welcome" ? "welcome"
+      : kind === "absence" ? `long_absence_100_${sourceDate}` : "generic";
     const candidate = { candidateId: id, studioId: "5330", memberId: "100", memberPhone: "01000000100", memberName: "Synthetic Member",
-      type: kind === "holding" ? "manual_review" : kind === "welcome" ? "membership_welcome" : "reservation_open",
-      templateCode: kind === "holding" ? holding.HOLDING_NOTICE_TEMPLATE_CODE : kind === "welcome" ? "synthetic-welcome" : "synthetic-generic",
+      type: kind === "holding" ? "manual_review" : kind === "welcome" ? "membership_welcome"
+        : kind === "absence" ? "long_absence" : "reservation_open",
+      templateCode: kind === "holding" ? holding.HOLDING_NOTICE_TEMPLATE_CODE : kind === "welcome" ? "synthetic-welcome"
+        : kind === "absence" ? "synthetic-absence" : "synthetic-generic",
+      sourceDate,
       status: "queued", attempts: 0, maxAttempts: kind === "generic" ? 2 : 1, dedupeKey: id, sourceActionKey: id,
       queuedBy: "operator", reviewedByUid: "synthetic-operator", reviewedAt: stamp(), createdAt: new Stamp(h.clock - 10000), updatedAt: stamp(),
       payload: kind === "holding" ? { holdingNotice: true, holdingSourceId, holdingSourceVersion: source.sourceVersion, holdId: "hold", variables: { "#{이름}": "Synthetic Member" } }
@@ -220,6 +226,75 @@ function harness(at = DAY) {
   h.claims = family => [...h.db.rows].filter(([path]) => path.startsWith(`${family === "holding" ? "holdingNoticeClaims" : "membershipWelcomeClaims"}/`));
   return Object.assign(h, { queue, runtime, window, holding, welcome, deps, mealTestWindow, recipients });
 }
+
+test("cloud queue, single-candidate and direct sender never transport long absence without native readback", async () => {
+  const h = harness(), id = h.seed("absence"), other = h.seed();
+  assert.equal((await h.queue.processAlimtalkCandidate(id)).status, "deferred");
+  await assert.rejects(() => h.queue.sendSolapiAlimtalk(h.row(id)), /long_absence_native_holding_reader_required/);
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.row(id).status, "queued");
+  assert.equal(h.row(other).status, "sent");
+  assert.equal(h.fetches.length, 1);
+  assert.ok(!h.db.rows.has(`alimtalkSends/${id}`));
+});
+
+for (const [mode, expected, reason] of [
+  ["held", "skipped", "long_absence_native_holding_active"],
+  ["throw", "deferred", "long_absence_native_holding_unverified"],
+  ["unverified", "deferred", "long_absence_native_holding_unverified"],
+  ["old", "deferred", "long_absence_native_holding_unverified"],
+  ["future", "deferred", "long_absence_native_holding_unverified"],
+  ["slow", "deferred", "long_absence_native_holding_unverified"],
+  ["changed_approval", "deferred", "long_absence_native_holding_unverified"],
+  ["intent_unavailable", "deferred", "long_absence_native_holding_unverified"],
+]) test(`Mac last-mile holding guard: ${mode} cannot consume an attempt or start provider transport`, async () => {
+  const h = harness(), id = h.seed("absence");
+  const result = await h.queue.processLongAbsenceWithNativeHolding(id, async member => {
+    assert.deepEqual(JSON.parse(JSON.stringify(member)), {
+      studioId: "5330", memberId: "100", memberName: "Synthetic Member", memberPhone: "01000000100",
+    });
+    if (mode === "throw") throw Error("private native error");
+    const observedAt = new Date(h.clock + (mode === "old" ? -1 : mode === "future" ? 1 : 0)).toISOString();
+    if (mode === "changed_approval") h.approvalIssue = "synthetic_approval_changed";
+    if (mode === "intent_unavailable") h.db.failNextTransaction = true;
+    if (mode === "slow") h.clock += 31_000;
+    return { status: mode === "held" ? "holding" : mode === "unverified" ? "unverified" : "clear", observedAt };
+  });
+  assert.equal(result.status, expected);
+  assert.equal(h.row(id).reasonCode, reason);
+  assert.equal(h.row(id).attempts, 0);
+  assert.equal(h.row(id).longAbsenceTransportStartedAt, undefined);
+  assert.equal(h.fetches.length, 0);
+  assert.ok(!h.db.rows.has(`alimtalkSends/${id}`));
+});
+
+test("Mac native proof and lease are rechecked before one transport; uncertain outcomes never replay", async () => {
+  for (const outcome of ["accepted", "timeout", "unclear_receipt"]) {
+    const h = harness(), id = h.seed("absence");
+    if (outcome === "timeout") h.transportError = Error("synthetic timeout");
+    if (outcome === "unclear_receipt") h.providerResult = {};
+    const reader = async () => ({ status: "clear", observedAt: new Date(h.clock).toISOString() });
+    assert.equal((await h.queue.processLongAbsenceWithNativeHolding(id, reader)).status, outcome === "accepted" ? "sent" : "failed");
+    assert.ok(h.row(id).longAbsenceTransportStartedAt);
+    h.db.patch(`alimtalkCandidates/${id}`, { status: "queued" });
+    assert.equal((await h.queue.processLongAbsenceWithNativeHolding(id, reader)).status, "not_claimed");
+    assert.equal(h.fetches.length, 1);
+  }
+});
+
+test("Mac gate rejects a replaced target and a KST time-window crossing during native read", async () => {
+  for (const change of ["different_recipient", "closing_time"]) {
+    const h = harness("2026-10-22T13:59:59.000Z"), id = h.seed("absence");
+    const result = await h.queue.processLongAbsenceWithNativeHolding(id, async () => {
+      if (change === "different_recipient") h.db.patch(`alimtalkCandidates/${id}`, { memberPhone: "01000001999" });
+      else h.clock += 1000;
+      return { status: "clear", observedAt: new Date(h.clock).toISOString() };
+    });
+    assert.equal(result.status, "deferred");
+    assert.equal(h.fetches.length, 0);
+    assert.equal(h.row(id).attempts, 0);
+  }
+});
 
 test("one approved meal test passes real queue transport guards once at night without opening ordinary sends", async () => {
   const h = harness("2026-10-28T16:00:00Z"), p = h.mealTestWindow;

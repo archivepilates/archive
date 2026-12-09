@@ -29,7 +29,7 @@ import { errorMessage } from "../utils/errors";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { stableHash } from "../utils/hash";
 import { ensureShortLink } from "../utils/shortLinks";
-import { ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
+import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
 import { isRetryableTemplateStatusIssue } from "./eligibility";
 import { alimtalkDedupeKey, normalizePhone } from "./dedupe";
 import { claimTicketExpiryTransport, TicketExpiryTransportBlocked } from "./ticketExpiryTransport";
@@ -60,7 +60,30 @@ import {
 const SOLAPI_SEND_URL = "https://api.solapi.com/messages/v4/send-many/detail";
 const PROCESSING_STALE_MS = 10 * 60 * 1000;
 const RECOMMENDED_MEAL_ALREADY_SENT = "추천식단 이미 발송 완료";
-type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string; ticketExpiryQueueGuarded?: boolean };
+type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string;
+  ticketExpiryQueueGuarded?: boolean; longAbsenceTransportStartedAt?: unknown };
+
+type NativeHoldingReader = (member: Pick<AlimtalkCandidateDoc, "memberId" | "memberName" | "memberPhone" | "studioId">) =>
+  Promise<{ status: "clear" | "holding" | "unverified"; observedAt?: string }>;
+class LongAbsenceHoldingBlock extends Error {}
+const NATIVE_HOLDING_MAX_AGE_MS = 30_000;
+const HOLDING_READER_REQUIRED = "long_absence_native_holding_reader_required";
+const HOLDING_ACTIVE = "long_absence_native_holding_active";
+const HOLDING_UNVERIFIED = "long_absence_native_holding_unverified";
+
+function needsNativeHolding(candidate: unknown): boolean {
+  const row = candidate as Partial<AlimtalkCandidateDoc> | undefined;
+  const template = ALIMTALK_TEMPLATES?.long_absence?.code;
+  return row?.type === "long_absence" || Boolean(template && row?.templateCode === template);
+}
+
+function validLongAbsenceNativeTarget(candidate: AlimtalkCandidateDoc): boolean {
+  return candidate.type === "long_absence" && candidate.templateCode === ALIMTALK_TEMPLATES?.long_absence?.code
+    && candidate.studioId === "5330" && /^[1-9]\d{0,15}$/.test(candidate.memberId)
+    && /^010\d{8}$/.test(normalizePhone(candidate.memberPhone))
+    && Boolean(candidate.memberName?.trim()) && candidate.sourceDate === todayKst()
+    && candidate.candidateId === `long_absence_${candidate.memberId}_${candidate.sourceDate}`;
+}
 
 export class InstructorOrderAttendeePreflightError extends Error {}
 
@@ -89,6 +112,7 @@ export async function processAlimtalkQueue(): Promise<{
   }
   const candidates = await selectHoldingQueueCandidates(
     refs.alimtalkCandidates().where("status", "in", ["queued", "processing"]),
+    (candidate) => !needsNativeHolding(candidate),
   );
 
   let processed = 0;
@@ -99,6 +123,7 @@ export async function processAlimtalkQueue(): Promise<{
   let holdingProcessed = false;
 
   for (const candidateSnap of candidates) {
+    if (needsNativeHolding(candidateSnap.data())) continue;
     const window = memberDispatchWindow();
     if (!window.allowed) {
       await deferMemberDispatchCandidate(candidateSnap.data(), window);
@@ -446,14 +471,27 @@ export async function processAlimtalkCandidate(candidateId: string): Promise<Ali
   }
 }
 
-async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc | undefined): Promise<AlimtalkCandidateProcessResult> {
+// Internal Mac runtime only. No callable accepts native evidence or a reader from its request.
+export async function processLongAbsenceWithNativeHolding(candidateId: string, readNative: NativeHoldingReader): Promise<AlimtalkCandidateProcessResult> {
+  if (!/^long_absence_[1-9]\d{0,15}_\d{4}-\d{2}-\d{2}$/.test(candidateId) || typeof readNative !== "function")
+    return { processed: false, status: "not_claimed", lastError: HOLDING_UNVERIFIED };
+  const candidate = (await refs.alimtalkCandidate(candidateId).get()).data();
+  if (!candidate || candidate.candidateId !== candidateId || !validLongAbsenceNativeTarget(candidate))
+    return { processed: false, status: "not_claimed", lastError: HOLDING_UNVERIFIED };
+  return processAlimtalkCandidateOutcome(candidate, readNative);
+}
+
+async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc | undefined,
+  readNative?: NativeHoldingReader): Promise<AlimtalkCandidateProcessResult> {
   if (!candidate) return { processed: false, status: "not_found", lastError: "알림톡 후보가 없습니다" };
+  if (needsNativeHolding(candidate) && !readNative)
+    return { processed: false, status: "deferred", lastError: HOLDING_READER_REQUIRED };
   const window = await candidateDispatchWindow(candidate);
   if (!window.allowed) {
     await deferMemberDispatchCandidate(candidate, window);
     return { processed: false, status: "deferred", lastError: window.reason, nextEligibleAt: window.nextAllowedAt };
   }
-  const claimed = await claimCandidate(candidate);
+  const claimed = await claimCandidate(candidate, readNative);
   if (!claimed && !(await candidateDispatchWindow(candidate)).allowed) {
     const deferred = await candidateDispatchWindow(candidate);
     return { processed: false, status: "deferred", lastError: deferred.reason, nextEligibleAt: deferred.nextAllowedAt };
@@ -630,7 +668,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
       );
       return { processed: true, status: "skipped", lastError: mealReportIssue };
     }
-    const result = await sendSolapiAlimtalk(claimed);
+    const result = await sendSolapiAlimtalk(claimed, readNative);
     const attempts = (claimed.attempts || 0) + 1;
     await refs.alimtalkCandidate(claimed.candidateId).set(
       {
@@ -678,6 +716,11 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     });
     return { processed: true, status: "sent", solapiMessageId: result.messageId };
   } catch (err) {
+    if (err instanceof LongAbsenceHoldingBlock) {
+      const recorded = await settleBlockedLongAbsence(claimed, err.message).catch(() => false);
+      return { processed: true, status: recorded && err.message === HOLDING_ACTIVE ? "skipped" : "deferred",
+        lastError: recorded ? err.message : "long_absence_native_holding_review_unconfirmed" };
+    }
     if (err instanceof TicketExpiryTransportBlocked) {
       await reviewBlockedTicketExpiry(claimed, err);
       return { processed: true, status: "deferred", lastError: err.message };
@@ -752,6 +795,30 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     });
     return { processed: true, status: "failed", lastError: message };
   }
+}
+
+async function settleBlockedLongAbsence(candidate: DispatchCandidate, reason: string): Promise<boolean> {
+  return db.runTransaction(async tx => {
+    const ref = refs.alimtalkCandidate(candidate.candidateId);
+    const current = (await tx.get(ref)).data() as DispatchCandidate | undefined;
+    if (!sameLongAbsenceLease(current, candidate)) return false;
+    if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return false;
+    tx.update(ref, { status: reason === HOLDING_ACTIVE ? "skipped" : "reviewed", queuedBy: null,
+      queueLeaseId: null, reasonCode: reason, updatedAt: nowTimestamp(),
+      lastError: reason === HOLDING_ACTIVE ? "StudioMate 원본의 수강권 정지기간에 포함되어 발송 제외"
+        : "StudioMate 원본 정지기간 확인 불가. 문자·알림톡 전송 여부와 별개로 확인 필요" });
+    return true;
+  });
+}
+
+function sameLongAbsenceLease(current: DispatchCandidate | undefined, candidate: DispatchCandidate): current is DispatchCandidate {
+  return Boolean(current && current.status === "processing" && current.attempts === 0
+    && /^[a-f0-9]{32}$/.test(candidate.queueLeaseId || "") && candidate.queueLeaseId === current.queueLeaseId
+    && current.candidateId === candidate.candidateId
+    && stableHash([current.studioId, current.memberId, current.memberName, current.memberPhone,
+      current.type, current.templateCode, current.sourceDate, current.payload]) ===
+      stableHash([candidate.studioId, candidate.memberId, candidate.memberName, candidate.memberPhone,
+        candidate.type, candidate.templateCode, candidate.sourceDate, candidate.payload]));
 }
 
 async function reviewBlockedTicketExpiry(candidate: DispatchCandidate, issue: TicketExpiryTransportBlocked) {
@@ -1156,12 +1223,18 @@ async function processClaimedHoldingNotice(candidate: AlimtalkCandidateDoc): Pro
   }
 }
 
-export async function claimCandidate(candidate: AlimtalkCandidateDoc): Promise<AlimtalkCandidateDoc | null> {
+export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader): Promise<AlimtalkCandidateDoc | null> {
   return db.runTransaction(async (tx) => {
     const ref = refs.alimtalkCandidate(candidate.candidateId);
     const snap = await tx.get(ref);
     const current = snap.data();
     if (!current) return null;
+    if (readNative && !validLongAbsenceNativeTarget(current)) return null;
+    if (needsNativeHolding(current)) {
+      if (!readNative || !validLongAbsenceNativeTarget(current) || current.status !== "queued"
+        || current.attempts !== 0 || (current as DispatchCandidate).longAbsenceTransportStartedAt != null
+        || (await tx.get(refs.alimtalkSend(current.candidateId))).exists) return null;
+    }
     const window = await candidateDispatchWindow(current, ref => tx.get(ref));
     if (!window.allowed) {
       if (current.status === "queued") tx.update(db.doc(ref.path), quietHoursPatch(window));
@@ -1265,8 +1338,13 @@ function isStaleProcessing(candidate: AlimtalkCandidateDoc): boolean {
 
 export async function sendSolapiAlimtalk(
   candidate: AlimtalkCandidateDoc,
+  readNative?: NativeHoldingReader,
 ): Promise<{ messageId: string; variables: Record<string, string> }> {
   await assertCandidateDispatchAllowed(candidate);
+  if (needsNativeHolding(candidate)) {
+    if (!readNative || !validLongAbsenceNativeTarget(candidate)) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
+    return sendSolapiMessage(candidate, readNative);
+  }
   if (isHoldingNoticeCandidate(candidate)) return sendHoldingNotice(candidate);
   if (candidate.type === "membership_welcome" || candidate.templateCode === MEMBERSHIP_WELCOME_TEMPLATE.templateId) {
     return sendMembershipWelcome(candidate, () => sendSolapiMessage(candidate));
@@ -1274,7 +1352,8 @@ export async function sendSolapiAlimtalk(
   return sendSolapiMessage(candidate);
 }
 
-async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ messageId: string; variables: Record<string, string> }> {
+async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader): Promise<{ messageId: string; variables: Record<string, string> }> {
+  if (needsNativeHolding(candidate) && !readNative) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
   const to = normalizePhone(candidate.memberPhone);
   if (!to) throw new Error("member phone is empty");
   if (!candidate.templateCode) throw new Error("templateCode is empty");
@@ -1333,8 +1412,10 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
       throw error;
     }
   }
+  if (needsNativeHolding(candidate)) await assertLongAbsenceNativeTransport(candidate, readNative);
   try {
-    const response = await fetch(SOLAPI_SEND_URL, options);
+    const response = await fetch(SOLAPI_SEND_URL, candidate.type === "long_absence"
+      ? { ...options, signal: AbortSignal.timeout(20_000) } : options);
     const result = (await response.json().catch(() => ({}))) as SolapiSendResponse;
     if (!response.ok) {
       throw new Error(result.errorMessage || result.message || `SOLAPI ${response.status}`);
@@ -1342,6 +1423,8 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
     if (Array.isArray(result.failedMessageList) && result.failedMessageList.length) {
       throw new Error(result.failedMessageList[0]?.statusMessage || "SOLAPI rejected message");
     }
+    if (candidate.type === "long_absence" && (result.messageList?.length !== 1 || !result.messageList[0]?.messageId))
+      throw new Error("long_absence_provider_receipt_unverified");
     return {
       messageId: result.messageList?.[0]?.messageId || result.groupInfo?.groupId || "",
       variables,
@@ -1349,10 +1432,53 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
   } catch (error) {
     // A typed error from an invoked provider is no longer proof that no POST occurred.
     if (error instanceof TicketExpiryTransportBlocked || isMemberDispatchDeferred(error) || error instanceof MemberDispatchRequestBlockedError
-      || error instanceof InstructorOrderAttendeePreflightError)
+      || error instanceof InstructorOrderAttendeePreflightError || error instanceof LongAbsenceHoldingBlock)
       throw new Error("member_dispatch_error_after_transport_started", { cause: error });
     throw error;
   }
+}
+
+async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, readNative?: NativeHoldingReader): Promise<void> {
+  if (!readNative || !validLongAbsenceNativeTarget(candidate) || !candidate.queueLeaseId)
+    throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  const began = Date.now();
+  let result: Awaited<ReturnType<NativeHoldingReader>>;
+  try {
+    result = await readNative({ studioId: candidate.studioId, memberId: candidate.memberId,
+      memberName: candidate.memberName, memberPhone: normalizePhone(candidate.memberPhone) });
+  } catch {
+    throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  }
+  const observed = Date.parse(result?.observedAt || "");
+  const checkFresh = () => {
+    const now = Date.now();
+    if (!validLongAbsenceNativeTarget(candidate) || !Number.isFinite(observed) || observed < began
+      || observed > now || now - observed > NATIVE_HOLDING_MAX_AGE_MS) throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  };
+  checkFresh();
+  if (result.status === "holding") throw new LongAbsenceHoldingBlock(HOLDING_ACTIVE);
+  if (result.status !== "clear") throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  try {
+    await db.runTransaction(async tx => {
+      const ref = refs.alimtalkCandidate(candidate.candidateId);
+      const current = (await tx.get(ref)).data() as DispatchCandidate | undefined;
+      const send = await tx.get(refs.alimtalkSend(candidate.candidateId));
+      if (!sameLongAbsenceLease(current, candidate) || send.exists || current.longAbsenceTransportStartedAt != null
+        || await alimtalkApprovalClaimIssue(tx, current)) throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+      checkFresh();
+      assertMemberDispatchAllowed();
+      tx.update(ref, {
+        longAbsenceNativeCheckedAt: new Date(observed).toISOString(),
+        longAbsenceTransportStartedAt: nowTimestamp(),
+        updatedAt: nowTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (error instanceof LongAbsenceHoldingBlock || isMemberDispatchDeferred(error)) throw error;
+    throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  }
+  checkFresh();
+  assertMemberDispatchAllowed();
 }
 
 function solapiAuthHeader(): string {

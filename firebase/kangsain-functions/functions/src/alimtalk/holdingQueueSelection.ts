@@ -16,6 +16,7 @@ const NON_HOLDING_LIMIT = 20;
 
 export async function selectHoldingQueueCandidates<Snapshot extends CandidateSnapshot>(
   query: CandidateQuery<Snapshot>,
+  include: (candidate: unknown) => boolean = () => true,
 ): Promise<Snapshot[]> {
   const nonHolding: Snapshot[] = [];
   let holding: Snapshot | undefined;
@@ -25,7 +26,9 @@ export async function selectHoldingQueueCandidates<Snapshot extends CandidateSna
   while (nonHolding.length < NON_HOLDING_LIMIT) {
     const page = await (cursor ? query.startAfter(cursor) : query).limit(PAGE_SIZE).get();
     for (const snapshot of page.docs) {
-      if (isHoldingNoticeCandidate(snapshot.data())) {
+      const data = snapshot.data();
+      if (!include(data)) continue;
+      if (isHoldingNoticeCandidate(data)) {
         holding ??= snapshot;
       } else {
         nonHolding.push(snapshot);
