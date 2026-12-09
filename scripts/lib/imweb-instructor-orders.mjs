@@ -11,7 +11,8 @@ import { imwebRequestFailure, isTransientReadFailure, sanitizeImwebFailureDetail
 import { observeAutomationRun, sendAutomationHealthEmail } from './automation-failure-notifications.mjs';
 import { formatOperationsReport } from './operations-email-format.mjs';
 import { classifyInstructorOrderHealthHolds } from './instructor-order-health-holds.mjs';
-import { hasInstructorRoundCorrectionClaim, verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
+import { freshInstructorRoundCorrection, hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim,
+  verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
 
 const emailContext = { area: '강사레슨', title: '홈페이지 자동접수', link: 'https://core.archivepilates.com/instructor-lessons/' };
 
@@ -111,7 +112,7 @@ export function registrationDocument(input, now) {
   };
 }
 
-export function activeIdentities(registrations, holders, date, bookings, lectures) {
+export function activeIdentities(registrations, holders, date, bookings, lectures, corrections = []) {
   const members = new Set();
   const cancelledPhones = new Set(registrations.docs.map(doc => doc.data()).filter(d => d.studioId === policy.studioId
     && d.lessonDate === date && d.status === 'cancelled' && d.cancellation?.nativeVerified === true)
@@ -120,7 +121,7 @@ export function activeIdentities(registrations, holders, date, bookings, lecture
     if (!cancelledPhones.has(phone)) members.add(phone || `id:${id}`); };
   for (const doc of registrations.docs) {
     const d = doc.data();
-    if (isInstructorLessonWaitlist(d) || verifiedInstructorRoundCorrection(d)) continue;
+    if (isInstructorLessonWaitlist(d) || freshInstructorRoundCorrection(d)) continue;
     if (d.studioId === policy.studioId && !['cancelled', 'canceled', 'rejected'].includes(d.status)
       && !d.newMemberSimulation && d.source?.type !== 'imweb_order_review') add(d, doc.id);
   }
@@ -138,6 +139,10 @@ export function activeIdentities(registrations, holders, date, bookings, lecture
     const d = doc.data();
     if (d.studioId !== policy.studioId || /cancel|delete|취소|삭제/i.test(String(d.status || d.reservationStatus || ''))) continue;
     if (d.ticketName === '강사레슨 (2T)' || lectureIds.has(String(d.lectureId || '')) || /강사\s*레슨/.test(d.lectureTitle || d.lessonTitle || '')) add(d, doc.id);
+  }
+  for (const row of corrections) {
+    const correction = instructorRoundCorrectionSeatClaim(row);
+    if (correction?.toLessonDate === date && row.studioId === policy.studioId) add(row, correction.memberId);
   }
   return members;
 }
@@ -180,6 +185,13 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
         && Object.entries(correction).every(([key, value]) => old.roundCorrection[key] === value)
         && correction.toLessonDate === input.lessonDate && correction.orderNo === input.orderNo
         && correction.itemNo === input.itemNo && old.paymentAmount === input.paidAmount && !registration.exists && !job.exists) {
+        // Keep the original evidence immutable. Only the next exact source observation advances.
+        const elapsed = now.getTime() - Date.parse(correction.sourceObservedAt ?? correction.verifiedAt);
+        if (elapsed >= policy.intervalMs) {
+          const sourceObservedAt = now.toISOString();
+          tx.update(retainedRef, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
+          tx.update(ledgerRef, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
+        }
         return { status: 'unchanged', orderNo: input.orderNo, roundCorrectionVerified: true };
       }
       const reason = '기존 강사레슨 회차 정정 이후 주문·접수 근거 변경: 신규 처리 보류';
@@ -249,9 +261,10 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
         tx.get(db.collection('memberProfiles').where('studioId', '==', policy.studioId).where('activeTicketNames', 'array-contains', '강사레슨 (2T)')),
         tx.get(db.collection('bookings').where('studioId', '==', policy.studioId).where('lectureDate', '==', input.lessonDate)),
         tx.get(db.collection('lectures').where('studioId', '==', policy.studioId).where('date', '==', input.lessonDate)),
-        tx.get(db.collection('instructorLessonRegistrations').where('roundCorrection.toLessonDate', '==', input.lessonDate)),
+        tx.get(db.collection('instructorLessonRegistrations').where('roundCorrection.toLessonDate', '==', input.lessonDate).limit(101)),
       ]);
-      if (hasInstructorRoundCorrectionClaim(corrected.docs.map(doc => doc.data()), { studioId: policy.studioId,
+      const correctionRows = corrected.docs.map(d => d.data());
+      if (hasInstructorRoundCorrectionClaim(correctionRows, { studioId: policy.studioId,
         lessonDate: input.lessonDate, memberPhone: input.memberPhone }, normalizeInstructorLessonPhone)) {
         const conflict = '회차 정정된 동일 수강자·수강일: 기존 발급권 검토';
         tx.set(ledgerRef, { orderNo: input.orderNo, fingerprint, status: 'duplicate', reason: conflict, updatedAt: now }, { merge: true });
@@ -266,7 +279,7 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
         slots.set(String(start), (slots.get(String(start)) || 0) + d.capacity);
       }
       const capacity = slots.size ? Math.min(policy.capacity, Math.max(...slots.values())) : policy.capacity;
-      const members = activeIdentities(registrations, holders, input.lessonDate, bookingRows, lectures);
+      const members = activeIdentities(registrations, holders, input.lessonDate, bookingRows, lectures, correctionRows);
       if (!members.has(input.memberPhone) && members.size >= capacity) reason = `강사레슨 정원 ${capacity}명 도달: 반배정·정원 운영자 확인`;
     }
     if (registration.exists && !promotableReview) {
@@ -328,6 +341,8 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     const fingerprints = state.fingerprints || {};
     const issues = state.issues || {};
     const watch = Object.fromEntries(Object.entries(state.watch || {}).filter(([, until]) => until > Date.now()));
+    const corrections = Object.fromEntries(Object.entries(state.corrections || {}).filter(([no, until]) =>
+      /^\d{15}$/.test(no) && until > Date.now() && Boolean(watch[no])));
     if (!orderNo) {
       const listed = new Set(orders.map(o => String(o.orderNo)));
       for (const no of Object.keys(watch)) if (!listed.has(no)) orders.push(readImwebOrder(no, read));
@@ -335,6 +350,7 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     const items = [];
     for (const order of orders) {
       if (!orderNo && fingerprints[order.orderNo] === orderFingerprint(order)
+        && !corrections[order.orderNo]
         && !needsPaymentMethodReassessment(issues[order.orderNo])
         && !/복수 상품·인원|다인 주문|실제 수강자/.test(issues[order.orderNo] || '')) {
         const issue = issues[order.orderNo];
@@ -350,7 +366,10 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
       else if (resolvedPaymentMethodIssue(item)) delete issues[item.orderNo];
       fingerprints[order.orderNo] = orderFingerprint(fresh);
       const assessment = assessInstructorOrder(fresh);
-      if (assessment.lessonDate) watch[order.orderNo] = Date.parse(`${assessment.lessonDate}T23:59:59+09:00`) + 86400000;
+      if (assessment.lessonDate) {
+        watch[order.orderNo] = Date.parse(`${assessment.lessonDate}T23:59:59+09:00`) + 86400000;
+        if (item.roundCorrectionVerified === true) corrections[order.orderNo] = watch[order.orderNo];
+      }
     }
     const observedDisplay = [];
     const { actionableIssues, historicalHolds } = orderNo
@@ -362,7 +381,8 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     const historicalMemoReviewCount = Object.values(historicalHolds).reduce((count, hold) => count + hold.memoReviews, 0);
     const result = { ok: Object.keys(actionableIssues).length === 0, mode: 'apply', scanned: orders.length, items,
       issues, actionableIssues, historicalHolds, historicalHoldCount, historicalMemoReviewCount, finishedAt: new Date().toISOString() };
-    const next = { attemptedAt: Date.now(), fingerprints, watch, issues, result };
+    const next = { attemptedAt: Date.now(), fingerprints, watch, issues,
+      ...(Object.keys(corrections).length ? { corrections } : {}), result };
     await writeFile(`${file}.tmp`, JSON.stringify(next), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
     await publish(observedDisplay);

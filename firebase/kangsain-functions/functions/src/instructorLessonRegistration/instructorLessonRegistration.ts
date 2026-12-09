@@ -12,7 +12,7 @@ import { INSTRUCTOR_CANCELLATIONS, assertInstructorCancellationIdle, cancellatio
   instructorCancellationId, parseInstructorCancellation } from "./instructorLessonCancellationPolicy";
 import { isInstructorLessonWaitlist, instructorLessonWaitlistFields } from "./instructorLessonWaitlist";
 import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrationState";
-import { hasInstructorRoundCorrectionClaim } from "./instructorLessonRoundCorrection";
+import { hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim } from "./instructorLessonRoundCorrection";
 import {
   historicalDisplayBinding, historicalDisplayOrderNumber, readHistoricalDisplayProof,
 } from "./historicalReviewDisplay";
@@ -22,6 +22,7 @@ import {
   buildInstructorLessonRegistrationCounts,
   buildInstructorLessonScheduleSummaries,
   INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
+  INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT,
   instructorLessonScheduleDateRange,
   isInstructorLessonSyntheticTest,
   isInstructorLesson,
@@ -126,7 +127,10 @@ export async function operatorCreateInstructorLessonRegistrationHandler(
       throw new AppError("INVALID_ARGUMENT", "취소 요청·이력이 있는 접수입니다. 기존 수강권과 취소 결과를 먼저 확인하세요.");
     }
     const corrected = await transaction.get(db.collection(REGISTRATIONS)
-      .where("roundCorrection.toLessonDate", "==", input.lessonDate).limit(101));
+      .where("roundCorrection.toLessonDate", "==", input.lessonDate).limit(INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT));
+    if (corrected.size >= INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT) {
+      throw new AppError("INVALID_ARGUMENT", "회차 정정 내역을 모두 확인해야 합니다.");
+    }
     if (hasInstructorRoundCorrectionClaim(corrected.docs.map(doc => doc.data()),
       { studioId: staff.studioId, lessonDate: input.lessonDate, memberPhone: input.memberPhone }, normalizePhone)) {
       throw new AppError("INVALID_ARGUMENT", "회차를 정정한 수강권입니다. 새로 접수하지 말고 연결된 수강권을 확인하세요.");
@@ -155,9 +159,11 @@ export async function operatorCreateInstructorLessonRegistrationHandler(
       const internalStaff = mayReserveInternal && isInternalStaffRound({ date: lessonDate }, lectures, officialDates)
         ? await loadInternalRosterStaff(staff.studioId, transaction) : null;
       const schedules = buildInstructorLessonScheduleSummaries({
-        startDate: lessonDate, endDate: lessonDate, lectures, bookings: rows(dayBookings),
+        startDate: lessonDate, endDate: lessonDate, studioId: staff.studioId, now: Date.now(),
+        lectures, bookings: rows(dayBookings),
         ticketHolders: rows(holders), registrations: rows(dayRegistrations)
           .filter(row => (row as Record<string, unknown>).studioId === staff.studioId),
+        correctionRegistrations: rows(corrected),
         ...(internalStaff ? { promotionStaffIdentity: internalStaff } : {}),
       });
       const [schedule] = mayReserveInternal
@@ -390,7 +396,8 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
     .where("ticketName", "in", [TICKET_NAME, "Team 강사레슨"]);
   const registrations = db.collection(REGISTRATIONS);
   // Read only the published Saturday dates beyond the existing dashboard window.
-  const [lecturesSnapshot, bookingsSnapshot, holdersSnapshot, registrationsSnapshot, extraLectures, extraBookings, extraRegistrations, staff] = await Promise.all([
+  const [lecturesSnapshot, bookingsSnapshot, holdersSnapshot, registrationsSnapshot, extraLectures, extraBookings,
+    extraRegistrations, corrections, extraCorrections, staff] = await Promise.all([
     lectures.where("date", ">=", startDate).where("date", "<=", endDate).get(),
     bookings.where("lectureDate", ">=", startDate).where("lectureDate", "<=", endDate).get(),
     db
@@ -402,8 +409,16 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
     extraDates.length ? lectures.where("date", "in", extraDates).get() : null,
     extraDates.length ? bookings.where("lectureDate", "in", extraDates).get() : null,
     extraDates.length ? registrations.where("lessonDate", "in", extraDates).get() : null,
+    registrations.where("roundCorrection.toLessonDate", ">=", startDate).where("roundCorrection.toLessonDate", "<=", endDate)
+      .limit(INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT).get(),
+    extraDates.length ? registrations.where("roundCorrection.toLessonDate", "in", extraDates)
+      .limit(INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT).get() : null,
     withStaff ? loadInternalRosterStaff(studioId) : null,
   ]);
+  if (corrections.size >= INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT
+    || (extraCorrections?.size ?? 0) >= INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT) {
+    throw new AppError("INVALID_ARGUMENT", "회차 정정 내역을 모두 확인해야 합니다.");
+  }
   const lectureRows = [...lecturesSnapshot.docs, ...(extraLectures?.docs || [])]
     .map((doc) => ({ id: doc.id, ...doc.data() }));
   const registrationRows = [...registrationsSnapshot.docs, ...(extraRegistrations?.docs || [])]
@@ -413,6 +428,7 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
   const items = buildInstructorLessonScheduleSummaries({
     startDate,
     endDate: scheduleEnd,
+    studioId,
     defaultCapacity: INSTRUCTOR_LESSON_DEFAULT_CAPACITY,
     officialDates,
     ...(staff ? { promotionStaffIdentity: staff } : {}),
@@ -420,10 +436,11 @@ async function loadInstructorLessonSchedule(studioId: string, includeInternal = 
     bookings: [...bookingsSnapshot.docs, ...(extraBookings?.docs || [])].map((doc) => ({ id: doc.id, ...doc.data() })),
     ticketHolders: holdersSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
     registrations: registrationRows,
+    correctionRegistrations: [...corrections.docs, ...(extraCorrections?.docs || [])].map(doc => ({ id: doc.id, ...doc.data() })),
   }).filter(item => item.date <= endDate || extraDateSet.has(item.date)).map((item) => ({ ...item, roster: item.roster?.map((row) => {
     const registration = registrationRows.find((r) => row.registrationId === r.id);
     const cancellation = registration?.cancellation;
-    return { ...row, canCancel: item.courseKind !== "team" && /^[1-9]\d{0,15}$/.test(row.memberId || "")
+    return { ...row, canCancel: row.canCancel !== false && item.courseKind !== "team" && /^[1-9]\d{0,15}$/.test(row.memberId || "")
       && row.issuedTicketVerified === true
       && !cancellation && !cancellationBlocksRegistration(registration),
       ...(cancellation ? { cancellation: { jobId: cancellation.jobId, status: cancellation.status,
@@ -487,10 +504,18 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
   const registrationJobRef = db.doc(`${STUDIOMATE_JOBS}/${registrationId}`);
   return db.runTransaction(async (tx) => {
     const eformRef = db.doc(`eformsignInstructorMemberJobs/${registrationId}`);
-    const [existing, freshProfile, registration, job, eform] = await Promise.all([
+    const [existing, freshProfile, registration, job, eform, corrections] = await Promise.all([
       tx.get(cancellationRef), tx.get(profileRef), tx.get(registrationRef), tx.get(registrationJobRef), tx.get(eformRef),
+      tx.get(db.collection(REGISTRATIONS).where("roundCorrection.toLessonDate", "==", input.lessonDate)
+        .limit(INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT)),
     ]);
     if (existing.exists) return { ok: true, jobId, status: existing.data()?.status, duplicate: true };
+    if (corrections.size >= INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT || corrections.docs.some(doc => {
+      const claim = instructorRoundCorrectionSeatClaim(doc.data());
+      return claim?.studioId === staff.studioId && claim.toLessonDate === input.lessonDate && claim.memberId === input.memberId;
+    })) {
+      throw new AppError("INVALID_ARGUMENT", "회차를 정정한 수강권입니다. 연결된 수강권을 먼저 확인하세요.");
+    }
     const current = freshProfile.data() || {};
     if (current.studioId !== staff.studioId || normalizePhone(current.phone) !== phone
       || cleanText(current.name || current.memberName, 40) !== name) throw new AppError("INVALID_ARGUMENT", "회원 원본이 변경됐습니다.");

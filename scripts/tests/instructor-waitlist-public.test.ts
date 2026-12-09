@@ -4,6 +4,7 @@ import test from "node:test";
 import { createInstructorWaitlistApi, instructorWaitlistToken, instructorWaitlistLinks }
   from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonWaitlistPublic";
 import { instructorLessonWaitlistFields } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonWaitlist";
+import { ROUND_CORRECTION_POLICY } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection";
 
 const SECRET = "synthetic-private-key-for-test-only";
 const NOW = Date.parse("2099-10-01T01:00:00Z");
@@ -30,8 +31,11 @@ function fixture(initial = [waiter()], options: any = {}) {
           reads.push(ref);
           if (ref.name === "studiomateInstructorLessonJobs") return { exists: !!options.job, data: () => options.job };
           if (ref.filters) {
-            const values = [...rows.values()].filter(row => ref.filters.every(([k, v]: any[]) => row[k] === v));
-            return { size: options.overflow ? 501 : values.length,
+            const values = [...rows.values()].filter(row => ref.filters.every(([k, v]: any[]) =>
+              k.split(".").reduce((value: any, field: string) => value?.[field], row) === v)).slice(0, ref.limit);
+            const correctionRead = ref.filters[0][0] === "roundCorrection.toLessonDate";
+            return { size: correctionRead ? options.correctionOverflow ? ref.limit : values.length
+              : options.overflow ? 501 : values.length,
               docs: values.map(row => ({ id: row.registrationId, data: () => row })) };
           }
           return { exists: rows.has(ref.id), data: () => rows.get(ref.id) };
@@ -159,6 +163,25 @@ test("ended waitlists and incomplete query coverage never allow mutation or gues
   assert.equal((await incomplete.call(row)).code, 503); assert.equal(incomplete.writes.length, 0);
 });
 
+test("authorized destination checks reject a corrected waiter's old link, but not another phone or studio", async () => {
+  const row = waiter();
+  const moved = { ...row, registrationId: "ilr_" + "b".repeat(24), lessonDate: "2099-11-01",
+    roundCorrection: { policy: ROUND_CORRECTION_POLICY, status: "source_changed", toLessonDate: row.lessonDate } };
+  const f = fixture([row, moved]);
+  assert.equal((await f.call(row)).code, 409);
+  assert.equal((await f.call(row, "cancel")).code, 409);
+  assert.equal(f.writes.length, 0);
+  assert.ok(f.reads.some(ref => ref.limit === 101 && ref.filters.some(([field]: string[]) => field === "roundCorrection.toLessonDate")));
+  const different = fixture([row, { ...moved, studioId: "5331" }]);
+  assert.equal((await different.call(row)).body.position, 1);
+  const otherPhone = fixture([row, { ...moved, memberPhone: "01000000002" }]);
+  assert.equal((await otherPhone.call(row)).body.position, 1);
+  const overflow = fixture([row], { correctionOverflow: true });
+  assert.equal((await overflow.call(row)).code, 503);
+  assert.equal((await overflow.call(row, "cancel")).code, 503);
+  assert.equal(overflow.writes.length, 0);
+});
+
 test("burst requests are bounded without more database reads", async () => {
   const f = fixture(); for (let i = 0; i < 30; i++) assert.equal((await f.call()).code, 200);
   const count = f.reads.length; assert.equal((await f.call()).code, 429); assert.equal(f.reads.length, count);
@@ -167,12 +190,14 @@ test("burst requests are bounded without more database reads", async () => {
 test("transaction retry revalidates promotion before any waitlist cancellation write", async () => {
   const original = waiter(); let row: any = original, attempts = 0, writes = 0;
   const abort = new Error("synthetic optimistic conflict");
-  const db = { collection: (name: string) => ({ doc: (id: string) => ({ name, id }) }),
+  const db = { collection: (name: string) => ({ doc: (id: string) => ({ name, id }),
+    where: () => ({ limit: () => ({ name, correctionQuery: true }) }) }),
     runTransaction: async (fn: any) => {
       for (let i = 0; i < 2; i++) {
         attempts++;
         try {
           return await fn({ get: async (ref: any) => {
+            if (ref.correctionQuery) return { docs: [], size: 0 };
             if (ref.name === "studiomateInstructorLessonJobs") {
               row = { ...original, courseKind: "standard", mode: "returning_member", status: "queued", waitlistOnly: false,
                 operatorChecks: { paymentConfirmed: true, seatConfirmed: true },
@@ -196,8 +221,10 @@ test("deadline crossed while reading the job blocks mutation at and after cutoff
   const row = waiter(), deadline = Date.parse(`${row.lessonDate}T23:59:59.999+09:00`);
   for (const end of [deadline, deadline + 1000]) {
     let clock = deadline - 1000, writes = 0;
-    const db = { collection: (name: string) => ({ doc: (id: string) => ({ name, id }) }),
+    const db = { collection: (name: string) => ({ doc: (id: string) => ({ name, id }),
+      where: () => ({ limit: () => ({ name, correctionQuery: true }) }) }),
       runTransaction: (fn: any) => fn({ get: async (ref: any) => {
+        if (ref.correctionQuery) return { docs: [], size: 0 };
         if (ref.name === "studiomateInstructorLessonJobs") { clock = end; return { exists: false }; }
         return { data: () => row };
       }, update: () => { writes++; } }) };

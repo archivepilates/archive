@@ -68,12 +68,13 @@ function mockDb(seed = {}, { retryOnce = false, failWriteAt = 0 } = {}) {
   const commits = [];
   let attempts = 0;
   const snapshot = (key, source) => ({ id: key.split('/').at(-1), exists: source.has(key), data: () => clone(source.get(key)) });
-  const collection = (name, filters = []) => ({
-    name, filters,
+  const collection = (name, filters = [], bound = Number.MAX_SAFE_INTEGER) => ({
+    name, filters, bound,
     where: (key, operator, value) => {
       assert.ok(['==', 'array-contains'].includes(operator), `Unsupported operator: ${operator}`);
-      return collection(name, [...filters, { key, operator, value }]);
+      return collection(name, [...filters, { key, operator, value }], bound);
     },
+    limit: value => collection(name, filters, value),
     doc: id => ({ key: `${name}/${id}`, get: async () => snapshot(`${name}/${id}`, data) }),
   });
   const db = {
@@ -99,7 +100,7 @@ function mockDb(seed = {}, { retryOnce = false, failWriteAt = 0 } = {}) {
               && key.split('/').length === 2 && ref.filters.every(filter => filter.operator === '=='
                 ? field(value, filter.key) === filter.value
                 : Array.isArray(field(value, filter.key)) && field(value, filter.key).includes(filter.value)))
-              .map(([key]) => snapshot(key, data));
+              .slice(0, ref.bound).map(([key]) => snapshot(key, data));
             return { docs, size: docs.length, empty: docs.length === 0 };
           },
           create: (ref, value) => write('create', ref, value),
@@ -151,6 +152,12 @@ test("corrected exchange never recreates a job and stops on new source facts", a
   assert.equal(stable.roundCorrectionVerified, true);
   assert.equal(resolvedPaymentMethodIssue(stable), true);
   assert.deepEqual(store.all(), seed);
+  const later = new Date(NOW.getTime() + 11 * 60_000);
+  assert.equal((await importInstructorOrder(store.db, moved, { apply: true, now: later })).roundCorrectionVerified, true);
+  assert.equal(store.get(keys.registration).roundCorrection.verifiedAt, record.verifiedAt);
+  assert.equal(store.get(keys.registration).roundCorrection.sourceObservedAt, later.toISOString());
+  assert.deepEqual(store.get(keys.registration).roundCorrection, store.get(keys.ledger).roundCorrection);
+  assert.deepEqual(store.get(keys.job), { status: 'done' });
   const changed = cancelled(moved);
   assert.equal((await store.ingest(changed)).status, 'review_required');
   assert.equal(store.get(keys.registration).roundCorrection.status, 'source_changed');

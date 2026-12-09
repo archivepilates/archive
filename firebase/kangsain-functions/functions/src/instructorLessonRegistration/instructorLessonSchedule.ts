@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { teamScheduleMetadata } from "./instructorLessonTeamIntake";
 import { isInstructorLessonWaitlist } from "./instructorLessonWaitlist";
-import { verifiedInstructorRoundCorrection } from "./instructorLessonRoundCorrection";
+import { freshInstructorRoundCorrection, instructorRoundCorrectionSeatClaim } from "./instructorLessonRoundCorrection";
 
 export const INSTRUCTOR_LESSON_DEFAULT_CAPACITY = 10;
 export const INSTRUCTOR_LESSON_SCHEDULE_WINDOW_DAYS = 120;
+export const INSTRUCTOR_ROUND_CORRECTION_QUERY_LIMIT = 101;
 
 type SourceRecord = Record<string, any>;
 type ScheduleMembers = Map<string, Map<string, SourceRecord[]>>;
@@ -74,12 +75,16 @@ export function buildInstructorLessonScheduleSummaries(input: {
   bookings?: SourceRecord[];
   ticketHolders?: SourceRecord[];
   registrations?: SourceRecord[];
+  correctionRegistrations?: SourceRecord[];
+  studioId?: string;
+  now?: number;
   defaultCapacity?: number;
   officialDates?: readonly string[];
   promotionStaffIdentity?: { memberId: string; memberName: string; memberKey: string };
 }): InstructorLessonScheduleSummary[] {
   const startDate = dateKey(input.startDate);
   const endDate = dateKey(input.endDate);
+  const now = input.now ?? Date.now();
   const cancelled = (input.registrations || []).filter(row => row.status === "cancelled"
     && row.cancellation?.status === "completed" && row.cancellation?.nativeVerified === true);
   const isCancelled = (date: string, row: SourceRecord, isProfile = false) => cancelled.some(c => {
@@ -96,6 +101,19 @@ export function buildInstructorLessonScheduleSummaries(input: {
   const lectureIds = new Set(lectures.map((item) => cleanText(item.lectureId || item.id)).filter(Boolean));
   const dates = new Set(lectures.map((item) => dateKey(item.date)).filter(Boolean));
   for (const date of input.officialDates || []) if (inRange(date, startDate, endDate)) dates.add(date);
+  const correctionTargets: ScheduleMembers = new Map();
+  const correctionOrigins: ScheduleMembers = new Map();
+  for (const row of [...(input.registrations || []), ...(input.correctionRegistrations || [])]) {
+    const claim = instructorRoundCorrectionSeatClaim(row);
+    if (!claim || (input.studioId !== undefined && claim.studioId !== input.studioId)) continue;
+    if (inRange(claim.fromLessonDate, startDate, endDate)) {
+      addScheduleMember(correctionOrigins, claim.fromLessonDate, claim.memberId, row);
+    }
+    if (inRange(claim.toLessonDate, startDate, endDate)) {
+      addScheduleMember(correctionTargets, claim.toLessonDate, claim.memberId, row);
+      dates.add(claim.toLessonDate);
+    }
+  }
 
   const bookingMembers: ScheduleMembers = new Map();
   const canonicalOccurrences = new Map<string, SourceRecord>();
@@ -147,7 +165,8 @@ export function buildInstructorLessonScheduleSummaries(input: {
   const confirmedPendingMembers: ScheduleMembers = new Map();
   for (const registration of input.registrations || []) {
     if (isInstructorLessonSyntheticTest(registration)) continue;
-    if (verifiedInstructorRoundCorrection(registration)) continue;
+    if ((input.studioId === undefined || registration.studioId === input.studioId)
+      && freshInstructorRoundCorrection(registration, now)) continue;
     const date = dateKey(registration.lessonDate);
     const status = cleanText(registration.status).toLowerCase();
     if (!inRange(date, startDate, endDate) || ["cancelled", "canceled", "rejected"].includes(status)) continue;
@@ -180,34 +199,45 @@ export function buildInstructorLessonScheduleSummaries(input: {
       ticketMembers.get(date),
       verifiedRegistrationMembers.get(date),
     );
-    const countSource = effectiveTicketMembers.size
+    const corrections = correctionTargets.get(date);
+    // Use the ordinary seat sources first. A corrected attendee's lone imported pass
+    // must not switch a booking-based roster to tickets and hide the other bookings.
+    const bookingSeats = splitCorrectionSeats(bookingMembers.get(date), corrections);
+    const holderSeats = splitCorrectionSeats(ticketMembers.get(date), corrections, true);
+    const verifiedSeats = splitCorrectionSeats(verifiedRegistrationMembers.get(date), corrections);
+    const pendingSeats = splitCorrectionSeats(confirmedPendingMembers.get(date), corrections);
+    const ordinaryTickets = mergeScheduleMembers(holderSeats.ordinary, verifiedSeats.ordinary);
+    const countSource = ordinaryTickets.size
       ? "tickets"
-      : bookingMemberCount
+      : bookingSeats.ordinary.size
         ? "bookings"
-        : confirmedPendingRegistrationCount
+        : pendingSeats.ordinary.size
           ? "registrations"
-          : "none";
+          : holderSeats.corrected.size ? "tickets" : bookingSeats.corrected.size ? "bookings" : "none";
+    const oldNativeBookings = splitCorrectionSeats(bookingSeats.ordinary, correctionOrigins.get(date));
+    const retainedOldBookings = new Map([...bookingSeats.ordinary].filter(([key]) => !oldNativeBookings.ordinary.has(key)));
     // Confirmed intake reserves a seat immediately; ticket issuance and notice delivery are later stages.
     const occupiedMembers = mergeScheduleMembers(
       countSource === "bookings"
-        ? bookingMembers.get(date)
+        ? bookingSeats.ordinary
         : countSource === "tickets"
-          ? effectiveTicketMembers
+          ? ordinaryTickets
           : undefined,
-      confirmedPendingMembers.get(date),
+      pendingSeats.ordinary,
+      retainedOldBookings,
     );
-    const occupiedCount = occupiedMembers?.size || 0;
-    const promotionMembers = mergeScheduleMembers(bookingMembers.get(date), effectiveTicketMembers,
-      confirmedPendingMembers.get(date));
+    const occupiedCount = occupiedMembers.size + (corrections?.size || 0);
+    const promotionMembers = mergeScheduleMembers(bookingSeats.ordinary, ordinaryTickets, pendingSeats.ordinary);
+    const promotionOccupancy = promotionMembers.size + (corrections?.size || 0);
     const staff = input.promotionStaffIdentity;
-    const promotionIncludesInternalStaff = staff && [...promotionMembers].some(([key, rows]) => {
+    const promotionIncludesInternalStaff = staff && (corrections?.has(staff.memberId) || [...promotionMembers].some(([key, rows]) => {
       const phoneKey = `member:${createHash("sha256").update(key).digest("hex")}`;
       return rows.some(row => {
         const id = rosterMemberId(row);
         return cleanText(row.memberName || row.name) === staff.memberName
           && (id ? id === staff.memberId : phoneKey === staff.memberKey);
       });
-    });
+    }));
     const waitlist = [...(waitingMembers.get(date)?.entries() || [])]
       .map(([, rows]) => [...rows].sort((a, b) => millis(a.waitlistedAt || a.createdAt) - millis(b.waitlistedAt || b.createdAt)
         || cleanText(a.registrationId || a.id).localeCompare(cleanText(b.registrationId || b.id)))[0])
@@ -218,9 +248,10 @@ export function buildInstructorLessonScheduleSummaries(input: {
         const stamp = millis(row.waitlistedAt || row.createdAt);
         return { registrationId: cleanText(row.registrationId || row.id), memberName: cleanText(row.memberName),
           memberPhone: phone, phoneLast4: phone.slice(-4), waitlistedAt: stamp ? new Date(stamp).toISOString() : null,
-          position: index + 1, alreadyOnRoster: promotionMembers.has(memberIdentity(row)) };
+          position: index + 1, alreadyOnRoster: promotionMembers.has(memberIdentity(row))
+            || Boolean(correctionMemberId([row], corrections)) };
       });
-    const roster = [...(occupiedMembers || [])].map(([memberKey, members]) => {
+    const roster: InstructorLessonScheduleRosterRow[] = [...occupiedMembers].map(([memberKey, members]) => {
       const sources =
         countSource === "bookings"
           ? [...members].sort((a, b) => bookingSourcePriority(a) - bookingSourcePriority(b))
@@ -234,27 +265,36 @@ export function buildInstructorLessonScheduleSummaries(input: {
       const registration = registrationId
         ? registrations.find((item) => cleanText(item.registrationId || item.id) === registrationId)
         : undefined;
+      const memberId = sources
+        .map(item => rosterMemberId(item, countSource === "tickets" && !cleanText(item.registrationId || item.lessonDate)))
+        .find(Boolean) || (registration ? rosterMemberId(registration) : null);
       return {
         // The internal identity may contain a full phone number; keep it out of the response.
         memberKey: `member:${createHash("sha256").update(memberKey).digest("hex")}`,
-        memberId:
-          sources
-            .map((item) =>
-              rosterMemberId(
-                item,
-                countSource === "tickets" && !cleanText(item.registrationId || item.lessonDate),
-              ),
-            )
-            .find(Boolean) ||
-          (registration ? rosterMemberId(registration) : null),
+        memberId,
         memberName:
           sources.map((item) => cleanText(item.memberName || item.name)).find(Boolean) ||
           cleanText(registration?.memberName || registration?.name) ||
           "이름 미확인",
         ...(registrationId ? { registrationId } : {}),
         issuedTicketVerified: effectiveTicketMembers.has(memberKey),
+        ...(memberId && corrections?.has(memberId) ? { canCancel: false } : {}),
       } satisfies InstructorLessonScheduleRosterRow;
     });
+    for (const [memberId, claims] of corrections || []) {
+      // The source registration belongs to a different round. Never link it as an
+      // actionable registration or label a claim as an imported ticket or booking.
+      const holder = holderSeats.corrected.get(memberId)?.find(row => rosterMemberId(row, true) === memberId
+        && Array.isArray(row.activeTickets));
+      const booking = bookingSeats.corrected.get(memberId)?.find(row => rosterMemberId(row) === memberId);
+      const memberName = cleanText(holder?.name || holder?.memberName || booking?.memberName || booking?.name)
+        || cleanText(claims[0].memberName);
+      if (!memberName) continue;
+      roster.push({
+        memberKey: `member:${createHash("sha256").update(`round-correction:${memberId}`).digest("hex")}`,
+        memberId, memberName, issuedTicketVerified: Boolean(holder), canCancel: false,
+      });
+    }
     let metadata = teamScheduleMetadata([...(registrationMembers.get(date)?.values() || [])].flat());
     const expectedTeamStart = metadata.lessonTime ? Date.parse(`${date}T${metadata.lessonTime}:00+09:00`) : 0;
     const isTeam = metadata.courseKind === "team" || (dateLectures.length > 0 && dateLectures.every(isTeamLecture));
@@ -295,8 +335,8 @@ export function buildInstructorLessonScheduleSummaries(input: {
       roster,
       waitlistCount: waitlist.length,
       waitlistPromotionCapacity: !isTeam && metadata.metadataSource !== "conflict"
-        ? Math.max(0, standardPromotionCapacity(dateLectures, defaultCapacity) - promotionMembers.size) : 0,
-      ...(staff ? { promotionIncludesInternalStaff, promotionOccupancy: promotionMembers.size } : {}),
+        ? Math.max(0, standardPromotionCapacity(dateLectures, defaultCapacity) - promotionOccupancy) : 0,
+      ...(staff ? { promotionIncludesInternalStaff, promotionOccupancy } : {}),
       waitlist,
     } satisfies InstructorLessonScheduleSummary;
   });
@@ -467,6 +507,32 @@ function mergeScheduleMembers(
     }
   }
   return merged;
+}
+
+function correctionMemberId(rows: SourceRecord[], corrections?: Map<string, SourceRecord[]>, isProfile = false) {
+  if (!corrections?.size) return null;
+  const nativeIds = new Set(rows.map(row => rosterMemberId(row, isProfile))
+    .filter((id): id is string => Boolean(id && /^[1-9]\d{0,15}$/.test(id))));
+  if (nativeIds.size) {
+    const [id] = nativeIds;
+    return nativeIds.size === 1 && corrections.has(id) ? id : null;
+  }
+  const phones = new Set(rows.map(row => normalizePhone(row.memberPhone || row.phone)).filter(phone => /^010\d{8}$/.test(phone)));
+  if (phones.size !== 1) return null;
+  const matches = [...corrections].filter(([, claims]) => claims.some(row => phones.has(normalizePhone(row.memberPhone))));
+  return matches.length === 1 ? matches[0][0] : null;
+}
+
+function splitCorrectionSeats(source: Map<string, SourceRecord[]> | undefined,
+  corrections?: Map<string, SourceRecord[]>, isProfile = false) {
+  const ordinary = new Map<string, SourceRecord[]>();
+  const corrected = new Map<string, SourceRecord[]>();
+  for (const [key, rows] of source || []) {
+    const id = correctionMemberId(rows, corrections, isProfile);
+    if (id) corrected.set(id, [...(corrected.get(id) || []), ...rows]);
+    else ordinary.set(key, rows);
+  }
+  return { ordinary, corrected };
 }
 
 function rosterMemberId(item: SourceRecord, isProfile = false): string | null {

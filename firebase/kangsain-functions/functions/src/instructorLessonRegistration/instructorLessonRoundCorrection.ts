@@ -1,4 +1,5 @@
 export const ROUND_CORRECTION_POLICY = "imweb_instructor_round_correction_v1";
+export const ROUND_CORRECTION_SOURCE_MAX_AGE_MS = 45 * 60_000;
 
 const registrationId = /^ilr_[a-f0-9]{24}$/;
 const nativeId = /^[1-9]\d{0,15}$/;
@@ -35,9 +36,29 @@ export function verifiedInstructorRoundCorrection(row: Record<string, any> | nul
     || !["member", "ticket", "confirmation"].every(key => row.steps?.[key]?.status === "verified")
     || typeof p.verifiedAt !== "string" || !Number.isFinite(Date.parse(p.verifiedAt))) return null;
   if (new Date(p.verifiedAt).toISOString() !== p.verifiedAt) return null;
+  if (p.sourceObservedAt !== undefined && (typeof p.sourceObservedAt !== "string"
+    || !Number.isFinite(Date.parse(p.sourceObservedAt)) || new Date(p.sourceObservedAt).toISOString() !== p.sourceObservedAt
+    || Date.parse(p.sourceObservedAt) < Date.parse(p.verifiedAt))) return null;
   return p as { policy: typeof ROUND_CORRECTION_POLICY; status: "verified"; studioId: string;
     registrationId: string; orderNo: string; itemNo: string; fromLessonDate: string; toLessonDate: string;
-    sourceFingerprint: string; memberId: string; ticketId: string; verifiedAt: string };
+    sourceFingerprint: string; memberId: string; ticketId: string; verifiedAt: string; sourceObservedAt?: string };
+}
+
+export function freshInstructorRoundCorrection(row: Record<string, any> | null | undefined, now = Date.now()) {
+  const correction = verifiedInstructorRoundCorrection(row);
+  if (!correction) return null;
+  const observed = correction.sourceObservedAt ?? correction.verifiedAt;
+  const at = Date.parse(observed);
+  return typeof observed === "string" && Number.isFinite(at) && new Date(at).toISOString() === observed
+    && at >= Date.parse(correction.verifiedAt) && at <= now && now - at <= ROUND_CORRECTION_SOURCE_MAX_AGE_MS
+    ? correction : null;
+}
+
+export function instructorRoundCorrectionSeatClaim(row: Record<string, any>) {
+  if (row.roundCorrection?.status === "source_changed") {
+    return verifiedInstructorRoundCorrection({ ...row, roundCorrection: { ...row.roundCorrection, status: "verified" } });
+  }
+  return verifiedInstructorRoundCorrection(row);
 }
 
 export function hasInstructorRoundCorrectionClaim(

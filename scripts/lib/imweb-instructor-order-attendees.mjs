@@ -1,8 +1,11 @@
 import { IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_JOINT_HOLD_REASON, createInstructorOrderAttendeeResolution,
   validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint } from './imweb-instructor-order-policy.mjs';
 import { registrationDocument, activeIdentities } from './imweb-instructor-orders.mjs';
+import { normalizeInstructorLessonPhone } from './instructor-lesson-registration-contract.mjs';
 import { memberDispatchWindow } from './member-dispatch-window.mjs';
+import { hasInstructorRoundCorrectionClaim } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
 
+const ROUND_CORRECTION_QUERY_LIMIT = 101; // Include one result beyond the shared guard's 100-row limit.
 const collection = (db, name, id) => db.collection(name).doc(id);
 const refsFor = (db, resolution) => resolution.attendees.map(a => ({ attendee: a,
   registration: collection(db, 'instructorLessonRegistrations', a.registrationId),
@@ -44,12 +47,21 @@ export async function admitInstructorOrderAttendees(db, order, attendees,
         if (!(await tx.get(db.collection(name).where(key, '==', row.attendee.registrationId).limit(1))).empty) throw new Error('기존 가입서·안내 이력 확인필요: 공동 접수 중단');
       }
     }
-    const [registrations, holders, bookings, lectureRows] = await Promise.all([
+    const [registrations, holders, bookings, lectureRows, corrected] = await Promise.all([
       tx.get(db.collection('instructorLessonRegistrations').where('lessonDate', '==', resolution.lessonDate)),
       tx.get(db.collection('memberProfiles').where('studioId', '==', policy.studioId).where('activeTicketNames', 'array-contains', '강사레슨 (2T)')),
       tx.get(db.collection('bookings').where('studioId', '==', policy.studioId).where('lectureDate', '==', resolution.lessonDate)),
       tx.get(db.collection('lectures').where('studioId', '==', policy.studioId).where('date', '==', resolution.lessonDate)),
+      tx.get(db.collection('instructorLessonRegistrations').where('roundCorrection.toLessonDate', '==', resolution.lessonDate).limit(ROUND_CORRECTION_QUERY_LIMIT)),
     ]);
+    const correctionRows = corrected.docs.map(doc => doc.data());
+    if (resolution.attendees.some(({ memberPhone }) => hasInstructorRoundCorrectionClaim(correctionRows, {
+      studioId: policy.studioId, lessonDate: resolution.lessonDate, memberPhone,
+    }, normalizeInstructorLessonPhone))) {
+      throw new Error(correctionRows.length === ROUND_CORRECTION_QUERY_LIMIT
+        ? '회차 정정 이력 조회 한도 초과: 공동 접수 검토'
+        : '회차 정정된 동일 수강자·수강일: 기존 발급권 검토');
+    }
     const lectures = lectureRows.docs.filter(d => /강사\s*레슨/.test([d.data().title, d.data().name, d.data().lectureTitle, d.data().lessonTitle].join(' ')));
     const slots = new Map();
     for (const d of lectures) {

@@ -10,6 +10,7 @@ import {
   validateInstructorOrderAttendeeResolution, orderLedgerId, orderFingerprint, matchesApprovedInstructorOrderSource,
 } from '../lib/imweb-instructor-order-policy.mjs';
 import { importInstructorOrder, syncImwebInstructorOrders } from '../lib/imweb-instructor-orders.mjs';
+import { ROUND_CORRECTION_POLICY, verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
 
 const NOW = new Date('2026-10-26T01:00:00.000Z');
 const ORDER_NO = '209901010000002';
@@ -47,6 +48,22 @@ function attendees() {
     { memberName: 'Synthetic Buyer', memberPhone: '010-0000-0001' },
     { memberName: 'Synthetic Attendee', memberPhone: '010-0000-0002' },
   ];
+}
+
+function correctedRegistration({ memberPhone = '010-0000-0002', toLessonDate = LESSON_DATE,
+  status = 'verified' } = {}) {
+  const registrationId = 'ilr_' + 'a'.repeat(24), orderNo = '209901010000001', itemNo = orderNo + '-1';
+  const fromLessonDate = '2026-11-21', memberId = '123', ticketId = '456', studioId = policy.studioId;
+  return {
+    registrationId, studioId, memberPhone, lessonDate: fromLessonDate, status: 'action_required',
+    externalOrderReviewRequired: true,
+    source: { type: 'imweb_paid_order', sourceId: orderNo, itemNo },
+    externalOrder: { orderNo, itemNo, registrationId, lessonDate: fromLessonDate },
+    evidence: { studiomateMemberId: memberId, ticketId },
+    steps: { member: { status: 'verified' }, ticket: { status: 'verified' }, confirmation: { status: 'verified' } },
+    roundCorrection: { policy: ROUND_CORRECTION_POLICY, status, studioId, registrationId, orderNo, itemNo,
+      fromLessonDate, toLessonDate, memberId, ticketId, sourceFingerprint: 'b'.repeat(64), verifiedAt: NOW.toISOString() },
+  };
 }
 
 function paths(order = fixture()) {
@@ -211,6 +228,40 @@ test('admission dry-run checks both seats but writes no audit, ledger, registrat
   assert.deepEqual(order, before);
 });
 
+for (const status of ['verified', 'source_changed']) {
+  test(`new joint admission writes nothing when an attendee has a ${status} destination correction`, async () => {
+    const correction = correctedRegistration({ status });
+    assert.equal(Boolean(verifiedInstructorRoundCorrection(correction)), status === 'verified');
+    const store = mockDb({ [`instructorLessonRegistrations/${correction.registrationId}`]: correction });
+    const before = store.all();
+    await assert.rejects(store.admit(), /회차 정정된 동일 수강자·수강일: 기존 발급권 검토/);
+    assert.deepEqual(store.all(), before);
+    assert.deepEqual(store.stagedAttempts, [[]]);
+    assert.deepEqual(store.commits, []);
+  });
+}
+
+test('new joint admission allows another corrected member at the same destination and the same member at a different destination', async () => {
+  const otherMember = correctedRegistration({ memberPhone: '01000000003' });
+  const otherDate = correctedRegistration({ toLessonDate: '2026-11-29' });
+  const store = mockDb({ 'instructorLessonRegistrations/other-member': otherMember,
+    'instructorLessonRegistrations/other-date': otherDate });
+  const keys = paths();
+  assert.equal((await store.admit()).status, 'queued');
+  assert.equal(store.commits.at(-1).length, 6);
+  for (const row of keys.rows) assert.equal(store.get(row.job).status, 'pending');
+});
+
+test('new joint admission fails closed before writes when destination correction results exceed the safe bound', async () => {
+  const seed = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`instructorLessonRegistrations/corrected-${index}`,
+    correctedRegistration({ memberPhone: '01000000003' })]));
+  const store = mockDb(seed);
+  await assert.rejects(store.admit(), /회차 정정.*검토/);
+  assert.deepEqual(store.all(), seed);
+  assert.deepEqual(store.stagedAttempts, [[]]);
+  assert.deepEqual(store.commits, []);
+});
+
 test('one atomic admission commits exactly both attendees, both jobs, ledger and immutable raw audit', async () => {
   const { store, order, keys } = await admitted();
   assert.deepEqual(Object.keys(store.all()).sort(), [keys.audit, keys.ledger,
@@ -297,6 +348,8 @@ test('admission remains idempotent under reversed attendee order and preserves a
     store.seed(`alimtalkSends/synthetic-${index}`, { payload: { registrationId: row.registrationId },
       status: 'sent', providerRequestId: `synthetic-send-${index}` });
   });
+  const correction = correctedRegistration();
+  store.seed(`instructorLessonRegistrations/${correction.registrationId}`, correction);
   const before = store.all();
   const result = await admitInstructorOrderAttendees(store.db, order, attendees().reverse(), { ...APPROVAL, apply: true });
   assert.equal(result.status, 'unchanged');

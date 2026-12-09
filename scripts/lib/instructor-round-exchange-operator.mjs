@@ -336,7 +336,10 @@ export function planInstructorRoundExchange({ scope, imweb, native, state, now =
   let verifiedAt = now.toISOString();
   if (alreadyApplied) {
     verifiedAt = r.roundCorrection?.verifiedAt;
-    const expected = canonical({ ...marker, verifiedAt });
+    const sourceObservedAt = r.roundCorrection?.sourceObservedAt;
+    requireEvidence(sourceObservedAt === undefined || (isoInstant(sourceObservedAt) >= isoInstant(verifiedAt)
+      && isoInstant(sourceObservedAt) <= clock(now)), 'EXISTING_CORRECTION_MISMATCH');
+    const expected = canonical({ ...marker, verifiedAt, ...(sourceObservedAt ? { sourceObservedAt } : {}) });
     requireEvidence(isoInstant(verifiedAt) <= clock(now) && canonical(r.roundCorrection) === expected
       && canonical(ledger.roundCorrection) === expected, 'EXISTING_CORRECTION_MISMATCH');
   }

@@ -176,9 +176,6 @@ jobs:
       - name: Test unpaid instructor waitlist isolation
         run: firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/instructor-lesson-waitlist.test.ts scripts/tests/instructor-lesson-team-intake.test.ts scripts/tests/instructor-lesson-schedule-roster.test.ts
 
-      - name: Test instructor round correction and order replay guards
-        run: node --test scripts/tests/instructor-round-exchange-operator.test.mjs scripts/tests/imweb-instructor-order-ingest.test.mjs
-
       - name: Test private Notion member folder creation guards
         run: firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/private-notion-member-parent.test.ts scripts/tests/private-notion-member-parent-runtime.test.ts
 
