@@ -126,6 +126,52 @@ function booking(memberPhone, extra = {}) {
   return { studioId: STUDIO, lectureDate: LESSON_DATE, memberPhone, ticketName: TICKET, status: 'reserved', ...extra };
 }
 
+test("corrected exchange never recreates a job and stops on new source facts", async () => {
+  const original = fixture();
+  const moved = fixture(o => {
+    o.sections[0].orderSectionStatus = 'EXCHANGE_SHIPPING_COMPLETE';
+    o.sections[0].sectionItems[0].productInfo.optionInfo.수강일 = '2026년 11월 1일(일)';
+  });
+  const prior = assessInstructorOrder(original, { now: NOW }), destination = paths(moved), keys = paths(original);
+  const record = { policy: 'imweb_instructor_round_correction_v1', status: 'verified',
+    studioId: STUDIO, registrationId: prior.registrationId, orderNo: ORDER_NO, itemNo: prior.itemNo,
+    fromLessonDate: LESSON_DATE, toLessonDate: '2026-11-01', sourceFingerprint: orderFingerprint(moved),
+    memberId: '4321', ticketId: '5678', verifiedAt: NOW.toISOString() };
+  const source = { registrationId: prior.registrationId, studioId: STUDIO, lessonDate: LESSON_DATE,
+    status: 'action_required', externalOrderReviewRequired: true, memberPhone: prior.memberPhone,
+    source: { type: 'imweb_paid_order', sourceId: ORDER_NO, itemNo: prior.itemNo },
+    externalOrder: prior, evidence: { studiomateMemberId: record.memberId, ticketId: record.ticketId },
+    steps: { member: { status: 'verified' }, ticket: { status: 'verified' }, confirmation: { status: 'verified' } },
+    roundCorrection: record };
+  const ledger = { orderNo: ORDER_NO, registrationId: prior.registrationId, itemNo: prior.itemNo,
+    status: 'review_required', paymentAmount: 70000, fingerprint: record.sourceFingerprint, roundCorrection: record };
+  const seed = { [keys.registration]: source, [keys.job]: { status: 'done' }, [keys.ledger]: ledger };
+  const store = mockDb(seed);
+  const stable = await store.ingest(moved);
+  assert.equal(stable.roundCorrectionVerified, true);
+  assert.equal(resolvedPaymentMethodIssue(stable), true);
+  assert.deepEqual(store.all(), seed);
+  const changed = cancelled(moved);
+  assert.equal((await store.ingest(changed)).status, 'review_required');
+  assert.equal(store.get(keys.registration).roundCorrection.status, 'source_changed');
+  assert.equal(store.get(keys.ledger).roundCorrection.status, 'source_changed');
+  assert.equal((await store.ingest(moved)).status, 'review_required');
+  assert.equal(store.get(destination.registration), undefined);
+  assert.equal(store.get(destination.job), undefined);
+  assert.deepEqual(store.get(keys.job), { status: 'done' });
+  const conflicted = mockDb({ ...seed, [destination.job]: { status: 'pending' } });
+  assert.equal((await conflicted.ingest(moved)).status, 'review_required');
+  assert.equal(conflicted.get(keys.registration).roundCorrection.status, 'source_changed');
+  const duplicate = clone(moved);
+  duplicate.orderNo = '209901010000002';
+  duplicate.sections[0].orderSectionStatus = 'SHIPPING_READY';
+  duplicate.sections[0].sectionItems[0].orderSectionItemNo = duplicate.orderNo + '-1';
+  const newOrder = mockDb(seed);
+  assert.equal((await newOrder.ingest(duplicate)).status, 'duplicate');
+  assert.equal(newOrder.get(destination.registration), undefined);
+  assert.equal(newOrder.get(destination.job), undefined);
+});
+
 function lecture(capacity, extra = {}) {
   return { studioId: STUDIO, date: LESSON_DATE, title: '강사레슨', startTime: '13:00', capacity, ...extra };
 }

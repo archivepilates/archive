@@ -12,6 +12,7 @@ import { INSTRUCTOR_CANCELLATIONS, assertInstructorCancellationIdle, cancellatio
   instructorCancellationId, parseInstructorCancellation } from "./instructorLessonCancellationPolicy";
 import { isInstructorLessonWaitlist, instructorLessonWaitlistFields } from "./instructorLessonWaitlist";
 import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrationState";
+import { hasInstructorRoundCorrectionClaim } from "./instructorLessonRoundCorrection";
 import {
   historicalDisplayBinding, historicalDisplayOrderNumber, readHistoricalDisplayProof,
 } from "./historicalReviewDisplay";
@@ -123,6 +124,12 @@ export async function operatorCreateInstructorLessonRegistrationHandler(
     }
     if (cancellationBlocksRegistration(existing)) {
       throw new AppError("INVALID_ARGUMENT", "취소 요청·이력이 있는 접수입니다. 기존 수강권과 취소 결과를 먼저 확인하세요.");
+    }
+    const corrected = await transaction.get(db.collection(REGISTRATIONS)
+      .where("roundCorrection.toLessonDate", "==", input.lessonDate).limit(101));
+    if (hasInstructorRoundCorrectionClaim(corrected.docs.map(doc => doc.data()),
+      { studioId: staff.studioId, lessonDate: input.lessonDate, memberPhone: input.memberPhone }, normalizePhone)) {
+      throw new AppError("INVALID_ARGUMENT", "회차를 정정한 수강권입니다. 새로 접수하지 말고 연결된 수강권을 확인하세요.");
     }
     const promotingWaitlist = registrationSnapshot.exists && isInstructorLessonWaitlist(existing)
       && input.courseKind !== "waitlist";

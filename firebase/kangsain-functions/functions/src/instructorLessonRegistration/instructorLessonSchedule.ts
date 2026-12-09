@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { teamScheduleMetadata } from "./instructorLessonTeamIntake";
 import { isInstructorLessonWaitlist } from "./instructorLessonWaitlist";
+import { verifiedInstructorRoundCorrection } from "./instructorLessonRoundCorrection";
 
 export const INSTRUCTOR_LESSON_DEFAULT_CAPACITY = 10;
 export const INSTRUCTOR_LESSON_SCHEDULE_WINDOW_DAYS = 120;
@@ -146,6 +147,7 @@ export function buildInstructorLessonScheduleSummaries(input: {
   const confirmedPendingMembers: ScheduleMembers = new Map();
   for (const registration of input.registrations || []) {
     if (isInstructorLessonSyntheticTest(registration)) continue;
+    if (verifiedInstructorRoundCorrection(registration)) continue;
     const date = dateKey(registration.lessonDate);
     const status = cleanText(registration.status).toLowerCase();
     if (!inRange(date, startDate, endDate) || ["cancelled", "canceled", "rejected"].includes(status)) continue;

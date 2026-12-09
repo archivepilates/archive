@@ -8,6 +8,7 @@ import { parseRegistrationInput, instructorLessonRegistrationId } from "../../fi
 import { sameInstructorCourse, teamIntakeFields } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonTeamIntake";
 import { instructorLessonWaitlistFields, isInstructorLessonWaitlist } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonWaitlist";
 import { buildInstructorLessonScheduleSummaries } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonSchedule";
+import { hasInstructorRoundCorrectionClaim, ROUND_CORRECTION_POLICY } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection";
 import { INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday,
   officialStaffRoundDates, projectInstructorInternalRoster } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalRoster";
 import { cancellationBlocksRegistration } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonCancellationPolicy";
@@ -49,8 +50,10 @@ function fixture(lessonDate = input.lessonDate) {
         const result = await fn({ get: async (r: any) => {
           if (r.path) return snapshot(r.path);
           const docs = [...rows].filter(([key, data]) => key.startsWith(`${r.collection}/`)
-            && r.filters.every(([field, op, value]: any[]) => op === "==" ? data[field] === value
-              : op === "in" ? value.includes(data[field]) : data[field]?.includes(value)))
+            && r.filters.every(([field, op, value]: any[]) => {
+              const actual = field.split(".").reduce((parent: any, key: string) => parent?.[key], data);
+              return op === "==" ? actual === value : op === "in" ? value.includes(actual) : actual?.includes(value);
+            }))
             .map(([key, data]) => ({ id: key.split("/").pop(), data: () => structuredClone(data) }));
           return { docs, size: docs.length };
         },
@@ -71,7 +74,7 @@ function fixture(lessonDate = input.lessonDate) {
       : parseRegistrationInput(data),
     Date: FixtureDate,
     instructorLessonWaitlistFields, isInstructorLessonWaitlist, cancellationBlocksRegistration,
-    buildInstructorLessonScheduleSummaries,
+    buildInstructorLessonScheduleSummaries, hasInstructorRoundCorrectionClaim,
     INTERNAL_ROSTER_POLICY, internalStaffIdentity, isInternalStaffRound, isProgramSaturday, officialStaffRoundDates,
     projectInstructorInternalRoster,
     manager: async (r: any) => { if (r.role !== "manager") throw Error("fake permission denied");
@@ -104,6 +107,16 @@ test("real handler writes one canonical waitlist and no downstream job", async (
   assert.deepEqual(row.operatorChecks, { paymentConfirmed: false, seatConfirmed: false });
   assert.ok(Object.values(row.steps).every((s: any) => s.status === "not_required"));
   assert.equal(row.ticketName, "");
+});
+
+test("real paid intake cannot reuse an already corrected destination for the same member", async () => {
+  const f = fixture();
+  f.rows.set("instructorLessonRegistrations/prior", { studioId: "5330", memberPhone: input.memberPhone,
+    roundCorrection: { policy: ROUND_CORRECTION_POLICY, status: "verified", toLessonDate: input.lessonDate } });
+  await assert.rejects(f.call(paid), /회차를 정정한 수강권/);
+  assert.equal(f.writes.length, 0);
+  const other = await f.call({ ...paid, memberPhone: "01000000002" });
+  assert.equal(other.status, "queued");
 });
 
 test("concurrent normalized-phone duplicates do not change the original position", async () => {
