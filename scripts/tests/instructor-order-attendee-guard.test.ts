@@ -184,6 +184,10 @@ function harness(quantity = 2) {
     "./templates": { ALIMTALK_TEMPLATE_CHANNEL_IDS: {}, alimtalkDedupePolicy: () => ({ windowDays: 365, label: "synthetic" }) },
     "./eligibility": { isRetryableTemplateStatusIssue: () => false },
     "./dedupe": { normalizePhone: (value: string) => value.replace(/\D/g, ""), alimtalkDedupeKey: () => "synthetic" },
+    "./ticketExpiryIdentity": { isTicketExpiryNotice: (type: string) =>
+      type === "ticket_expiring" || type === "private_ticket_expiring" },
+    "./ticketExpiryTransport": { TicketExpiryTransportBlocked: class extends Error {},
+      claimTicketExpiryTransport: () => fail("ticket expiry claim on instructor confirmation") },
     "./targetValidationChecks": { targetEligibilityIssue: async () => "", targetDuplicateIssue: async () => "",
       privateSurveySendabilityIssue: async () => "", renewalCandidateSendabilityIssue: async () => "",
       longAbsenceCandidateSendabilityIssue: async () => "",
