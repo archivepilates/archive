@@ -5,6 +5,7 @@ import { normalizeInstructorLessonManagementNumber } from "./instructorLessonMan
 import { ALIMTALK_TEMPLATES } from "./templates";
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
 import { isHoldingNoticeCandidate } from "./holdingNoticeQueue";
+import { isTicketExpiryNotice, ticketExpiryIdentity, ticketExpiryIdentityConflict } from "./ticketExpiryIdentity";
 import {
   isTicketFactNotice, TICKET_FACT_REPLACEMENT_TEMPLATES, TICKET_NOTICE_POLICY, ticketFactReason, ticketFactTemplateCodes,
 } from "./ticketNoticePolicy";
@@ -99,6 +100,13 @@ async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, wi
       refs.alimtalkSends().where("memberPhone", "==", candidate.memberPhone).where("status", "==", "done").get(),
     );
   }
+  const canonicalPhone = normalizePhone(candidate.memberPhone);
+  if (isTicketExpiryNotice(candidate.type) && canonicalPhone) {
+    const alternatives = ticketExpiryPhoneVariants(candidate.memberPhone).filter(phone => phone !== candidate.memberPhone);
+    if (alternatives.length) queries.push(
+      refs.alimtalkSends().where("memberPhone", "in", alternatives).where("status", "==", "done").get(),
+    );
+  }
   if (!queries.length) return "";
 
   const snapshots = await Promise.all(queries);
@@ -124,6 +132,21 @@ async function findRecentMemberCareDuplicate(candidate: AlimtalkCandidateDoc, wi
       && sameReasonCodes?.has(String(send.templateCode || ""));
     if (!inCareWindow && !inTicketWindow) continue;
     const previousCandidate = (await refs.alimtalkCandidate(send.candidateId || sendDoc.id).get()).data();
+    if (inTicketWindow && isTicketExpiryNotice(candidate.type) && candidate.studioId === send.studioId
+      && canonicalPhone && canonicalPhone === normalizePhone(send.memberPhone)) {
+      const previousExpiry = previousCandidate && isTicketExpiryNotice(previousCandidate.type)
+        && previousCandidate.studioId === send.studioId && previousCandidate.templateCode === send.templateCode;
+      const legacyType = MEMBER_CARE_TYPE_BY_TEMPLATE.get(send.templateCode);
+      const previous = previousExpiry ? previousCandidate : !previousCandidate
+        ? { ...candidate, type: legacyType === "private_ticket_expiring" ? legacyType : candidate.type,
+          templateCode: send.templateCode, sourceDate: "", payload: {} } : null;
+      if (previous && ticketExpiryIdentityConflict(ticketExpiryIdentity(candidate), ticketExpiryIdentity({
+        ...previous,
+        payload: { ...previous.payload,
+          ticketName: send.variables?.["#{수강권명}"] || send.variables?.["#{수강권}"] || previous.payload?.ticketName,
+          expiresAt: send.variables?.["#{만료일}"] || previous.payload?.expiresAt },
+      }))) return sendDoc.id;
+    }
     if (inTicketWindow && previousCandidate && isTicketFactNotice(candidate.type)
       && isTicketFactNotice(previousCandidate.type) && previousCandidate.studioId === candidate.studioId
       && previousCandidate.templateCode === send.templateCode
@@ -241,6 +264,14 @@ export function normalizePhone(value: string): string {
   if (!digits) return "";
   if (digits.startsWith("8210")) return `0${digits.slice(2)}`;
   return digits;
+}
+
+export function ticketExpiryPhoneVariants(value: string): string[] {
+  const phone = normalizePhone(value);
+  if (!/^010\d{8}$/.test(phone)) return phone ? [...new Set([phone, value])] : [];
+  const center = phone.slice(3,7), tail = phone.slice(7);
+  return [...new Set([value, phone, `010-${center}-${tail}`, `82${phone.slice(1)}`, `+82${phone.slice(1)}`,
+    `+82-10-${center}-${tail}`, `+82 10 ${center} ${tail}`])];
 }
 
 function dedupeScope(candidate: AlimtalkCandidateDoc): Record<string, string> {

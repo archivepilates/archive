@@ -32,14 +32,16 @@ function pinBodies(expected, revision, file, names) {
   }
 }
 
-// Pin exact changed declarations for the 2026-12-08 ticket transition. All other
+// Pin exact changed declarations for the ticket transition and merged expiry guard. All other
 // declarations still have to match the previously reviewed source in order.
 const ticketTransition = {
   'dedupe.ts': {
+    'import ./ticketExpiryIdentity': '02aa92a85b98ca3bbaa4dc4498dace42a45f7bafffa56d9a453d0b8e98fbbef2',
     'import ./ticketNoticePolicy': 'fb828dafe5f168cccd6b13da8c8b290cb339c8bff1c9975292297dd0667c1600',
     MEMBER_CARE_TYPE_BY_TEMPLATE: '99f1c6c04e437be603282ce808723e81b38ab616cd4e91d4f5633f50106870c4',
     findCompletedDuplicateForCandidate: '4a986be62d575488e1d1823c860d4c1b7e2fff3b24f85abba5d873a67ca652b5',
-    findRecentMemberCareDuplicate: 'eac50e7c278a165cf59344b256540fc8a6a4304fbb982789e8d28ca4d4176cba',
+    findRecentMemberCareDuplicate: 'ab64f72e3f53a0f2f1e1f2256cdcb338ef757673e5fd2aee432c16951588419d',
+    ticketExpiryPhoneVariants: '2b4a21aab1a17c382654c9334d28c56cf3b261a92147f9406fb7048f584f35be',
     currentTicketEvidence: 'bc39e1c0acf128e0f4039cfcdf9ba7daf21f10162a4eb34548e2d1722bb37415',
     sameTicketFactIssuance: '0d56df668a59dcfc43cca9c700bde8a5835178841c8002ca44ff1c2004798956',
     isTicketReminder: null,
@@ -107,7 +109,14 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
       // Pin only their changed bodies; keep every other original execution hash intact.
       pinBodies(expected, 'b4cc07b6039022fb363facaae1e66e77c1fe204d', file,
         ['processAlimtalkQueue', 'processAlimtalkCandidateOutcome', 'claimCandidate', 'sendSolapiAlimtalk', 'skipBlockedInstructorAllocation']);
-      expected.sendSolapiMessage = '7c7f4f0848503853f6d8ec3ac8cc4af5337f931b54d42b564d2ef0ceb440a1cd';
+      // Only these bodies change for the 2026-12-09 expiry transport guard.
+      Object.assign(expected, {
+        processAlimtalkQueue: 'e047e9da57ee87524f6ee83253f5c6e7ba632a616138f7fd486be9329258df49',
+        processAlimtalkCandidateOutcome: 'f083cbefb105f7494e0e564eb24a5bee0f6a1c9a54d84f8d87bd8856c9cf73a5',
+        reviewBlockedTicketExpiry: '88dc5fd88daad3d941684bee03b72eff43f1071998139aa03b6302dabe6cd4f1',
+        claimCandidate: '2f249c347b4a07adaac68eef1053e50e6925d8657838734d27a818af841c6f85',
+        sendSolapiMessage: '63b96bcea6168279ab15487774cc1011c289df81e66f3f89c66897a9e74623fc',
+      });
       expected.templateVariables = 'b7957ad3a41ed5f0c6094dcb5c4aa3d98378c4d9a7376115e82ebceb25cc1e0c';
     }
     if (name === 'instructorLessonSampleApproval.ts') {

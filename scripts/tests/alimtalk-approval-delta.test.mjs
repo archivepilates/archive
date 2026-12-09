@@ -397,6 +397,7 @@ function harness(options = {}) {
       },
       MEMBER_DISPATCH_WINDOW_POLICY: dispatch.MEMBER_DISPATCH_WINDOW_POLICY,
       randomBytes,
+      isTicketExpiryNotice: (type) => type === "ticket_expiring" || type === "private_ticket_expiring",
       isMembershipWelcomeCandidate: (item) =>
         item.type === "membership_welcome",
       MEMBERSHIP_AUTOMATION_SETTINGS: "syntheticSettings/membership",
