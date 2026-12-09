@@ -23,6 +23,7 @@ import { bookingSourcePriority, isExcelBookingId } from "../utils/canonicalBooki
 import { isPrivateChartLesson, matchesPrivateChartBooking, matchesPrivateChartRecord } from "./privateLessonChartOwnership";
 import {
   ALIMTALK_TEMPLATES,
+  ALIMTALK_MEMBER_EXCLUSION_REASONS,
   LEGACY_STAFF_PRIVATE_CHART_ALIMTALK_TEMPLATE_CODE,
   NATIVE_STAFF_PRIVATE_CHART_ALIMTALK_IMAGE_ID,
   NATIVE_STAFF_PRIVATE_CHART_ALIMTALK_TEMPLATE_CODE,
@@ -59,6 +60,9 @@ import {
   privateLessonReportSourceChangePatch,
   reportUrlForRevision,
 } from "./privateLessonReportRevision";
+
+import { privateReportInternalExclusionSkip, resolvePrivateReportDelivery,
+  readPrivateReportProviderReceipt, type PrivateReportProviderReceipt } from "./privateReportDelivery";
 
 const PUBLIC_BASE_URL = process.env.PRIVATE_CHART_BASE_URL || "https://in.archivepilates.com/private-chart/";
 const NOTION_API_VERSION = "2022-06-28";
@@ -667,6 +671,10 @@ async function approvePrivateLessonReportFromChart(
 }> {
   const initialRecord = (await refs.privateLessonChartRecord(chartRequest.requestId).get()).data();
   if (!initialRecord) throw new Error("회차 기록을 찾을 수 없습니다.");
+  if (ALIMTALK_MEMBER_EXCLUSION_REASONS[initialRecord.memberId]) {
+    return { recordId: initialRecord.recordId, reportStatus: "blocked",
+      message: "미발송 · 수신 제외 설정으로 알림톡을 보내지 않았어요." };
+  }
   const activeBooking = await activePrivateBookingForChartRequest(chartRequest);
   if (!activeBooking.ok) {
     const message = `예약 취소/변경 확인: ${activeBooking.reason}`;
@@ -694,6 +702,17 @@ async function approvePrivateLessonReportFromChart(
     const lockReason = privateLessonReportMutationLockReason(current);
     if (lockReason) throw new Error(lockReason);
     const revision = currentPrivateLessonReportRevision(current);
+    const candidateId = privateLessonReportCandidateId(current.recordId, revision);
+    const [existingSnap, sendSnap] = await Promise.all([
+      tx.get(refs.alimtalkCandidate(candidateId)), tx.get(refs.alimtalkSend(candidateId)),
+    ]);
+    const existing = existingSnap.data();
+    if (sendSnap.exists || ["queued", "processing", "sent", "candidate"].includes(existing?.status || "")) {
+      throw new Error("이미 발송 요청 기록이 있어요. 다시 보내지 않고 상태를 확인해 주세요.");
+    }
+    if (existing && ["failed", "skipped"].includes(existing.status) && !privateReportInternalExclusionSkip(existing)) {
+      throw new Error("이전 발송 결과를 운영자가 확인해야 해요.");
+    }
     const snapshot = createPrivateLessonReportSnapshot(current, revision);
     const approvedAt = nowTimestamp();
     const nextRecord: PrivateLessonChartRecordDoc = {
@@ -1025,10 +1044,10 @@ async function enqueuePrivateLessonReportForRecord(
   return db.runTransaction(async (tx) => {
     const recordRef = refs.privateLessonChartRecord(record.recordId);
     const candidateRef = refs.alimtalkCandidate(candidateId);
-    const [recordSnap, candidateSnap] = await Promise.all([tx.get(recordRef), tx.get(candidateRef)]);
+    const [recordSnap, candidateSnap, sendSnap] = await Promise.all([tx.get(recordRef), tx.get(candidateRef), tx.get(refs.alimtalkSend(candidateId))]);
     const current = recordSnap.data();
     const existing = candidateSnap.data();
-    if (existing?.status === "sent") return "completed";
+    if (existing?.status === "sent" || sendSnap.exists) return "completed";
     if (existing?.status === "queued" || existing?.status === "processing") return "already_queued";
     if (
       !current ||
@@ -2572,6 +2591,64 @@ async function readChartRequest(requestId: string, token: string): Promise<Priva
   return chartRequest;
 }
 
+const reportReceiptCache = new Map<string, { until: number; outcome: Promise<PrivateReportProviderReceipt | undefined> }>();
+
+function privateReportReceipt(messageId: string, memberPhone: string, templateId: string) {
+  const key = [messageId, memberPhone, templateId].join(":");
+  const cached = reportReceiptCache.get(key);
+  if (cached && cached.until > Date.now()) return cached.outcome;
+  if (reportReceiptCache.size >= 100) reportReceiptCache.delete(reportReceiptCache.keys().next().value!);
+  const outcome = (async () => {
+    try {
+      const params = new URLSearchParams({ messageId, limit: "5" });
+      const response = await fetch(`https://api.solapi.com/messages/v4/list?${params}`, {
+        headers: { Authorization: solapiAuthHeader() }, signal: AbortSignal.timeout(3500),
+      });
+      if (!response.ok) return undefined;
+      const json = await response.json();
+      return readPrivateReportProviderReceipt(json?.messageList, messageId, memberPhone, templateId);
+    } catch {
+      return undefined; // A lookup timeout never authorizes another send.
+    }
+  })();
+  reportReceiptCache.set(key, { until: Date.now() + 25_000, outcome });
+  return outcome;
+}
+
+async function chartReportDelivery(record: PrivateLessonChartRecordDoc | null) {
+  if (!record || !isPrivateLessonReportGenerated(record)) return null;
+  const approval = record.publicReportApproval;
+  const reportSent = isPrivateLessonReportSent(record);
+  const revision = reportSent ? record.sentRevision || record.approvedRevision
+    : record.approvedRevision && currentPrivateLessonReportRevision(record) === record.approvedRevision
+      ? record.approvedRevision : "";
+  const candidateId = approval?.candidateId;
+  const matchesCandidateId = candidateId === (revision ? privateLessonReportCandidateId(record.recordId, revision) : "")
+    || !!reportSent && candidateId === `private_lesson_report_${record.recordId}`;
+  let candidate: AlimtalkCandidateDoc | undefined;
+  let send;
+  let stale = !!candidateId && !matchesCandidateId;
+  if (candidateId && matchesCandidateId) {
+    const [candidateSnap, sendSnap] = await Promise.all([
+      refs.alimtalkCandidate(candidateId).get(), refs.alimtalkSend(candidateId).get(),
+    ]);
+    candidate = candidateSnap.data();
+    send = sendSnap.data();
+    stale = !!candidate && (candidate.type !== "private_lesson_report" || candidate.memberId !== record.memberId
+      || candidate.sourceActionKey !== record.recordId || !!revision && candidate.payload?.reportRevision !== revision);
+    if (stale) candidate = undefined;
+  }
+  const template = ALIMTALK_TEMPLATES.private_lesson_report.code;
+  const messageId = !stale && send?.candidateId === candidateId && send?.memberId === record.memberId
+    && send?.templateCode === template ? send.solapiMessageId : "";
+  const receipt = messageId ? await privateReportReceipt(messageId, send!.memberPhone, template) : undefined;
+  return resolvePrivateReportDelivery({
+    reportReady: true, reportSent, excluded: !!ALIMTALK_MEMBER_EXCLUSION_REASONS[record.memberId], stale,
+    approvalStatus: approval?.status || "", candidate, hasSend: !!send,
+    providerMessageId: messageId, receipt, acceptedAt: approval?.sentAt?.toDate?.().toISOString(),
+  });
+}
+
 async function publicChartRequest(
   chartRequest: PrivateLessonChartRequestDoc,
   mode: PrivateLessonChartMode,
@@ -2589,12 +2666,13 @@ async function publicChartRequest(
     : reportReady
       ? "ready"
       : record?.gptStatus || "pending";
-  const [previousReport, latestIntake] = await Promise.all([
+  const [previousReport, latestIntake, delivery] = await Promise.all([
     previousPrivateLessonReportSummary(chartRequest),
     latestPrivateSurveyForBooking({
       memberId: chartRequest.memberId,
       memberPhone: chartRequest.memberPhone,
     }),
+    mode === "post" ? chartReportDelivery(record) : Promise.resolve(null),
   ]);
   const intakeSummary = latestIntake
     ? privateSurveySummaryForRequest(latestIntake)
@@ -2623,6 +2701,7 @@ async function publicChartRequest(
       ? {
         recordId: record.recordId,
         status: reportStatus,
+        delivery,
         sent: reportSent,
         canEdit: !reportSent,
         gptStatus: record.gptStatus,
