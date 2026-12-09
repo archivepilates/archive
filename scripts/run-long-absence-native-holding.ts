@@ -9,7 +9,8 @@ import { memberDispatchWindow } from "../firebase/kangsain-functions/functions/s
 import { todayKst } from "../firebase/kangsain-functions/functions/src/utils/date";
 import { createStudioMateBrowserSession } from "./lib/studiomate-browser-session.mjs";
 import { readLongAbsenceNativeHolding } from "./lib/long-absence-native-holding.mjs";
-import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover } from "./lib/long-absence-holding-activation.mjs";
+import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover,
+  selectLongAbsenceAfterCutover } from "./lib/long-absence-holding-activation.mjs";
 
 const ACCOUNT = "archive-codex-operator@archive-pilates.iam.gserviceaccount.com";
 const PROJECT = "archive-pilates";
@@ -83,12 +84,14 @@ async function main() {
       console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window" }));
       return;
     }
-    const queued = await candidates.where("sourceDate", "==", todayKst()).where("type", "==", "long_absence")
-      .where("status", "==", "queued").limit(25).get();
-    const eligible = queued.docs.filter(row => candidateCreatedAfterLongAbsenceCutover(row.data(), cutover));
-    if (!eligible.length) {
-      console.log(JSON.stringify({ ok: true, processed: 0, nativeChecks, sent: 0,
-        excludedBeforeCutover: queued.size, coverageLimited: queued.size === 25 }));
+    const pending = candidates.where("sourceDate", "==", todayKst()).where("type", "==", "long_absence")
+      .where("status", "==", "queued");
+    const { picked, excludedBeforeCutover, backlog } = await selectLongAbsenceAfterCutover(pending, {
+      cutover, limit: BATCH_LIMIT, signal: lifetime.signal,
+    });
+    if (!picked.length || lifetime.signal.aborted) {
+      console.log(JSON.stringify({ ok: true, processed: 0, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
+        deadlineReached: lifetime.signal.aborted }));
       return;
     }
     const readSecret = promisify(execFile);
@@ -102,7 +105,7 @@ async function main() {
     const totals: Record<string, number> = {};
     try {
       for (const [name, value] of secrets) process.env[name] = value;
-      for (const row of eligible.slice(0, BATCH_LIMIT)) {
+      for (const row of picked) {
         if (lifetime.signal.aborted || !memberDispatchWindow().allowed || longAbsenceHoldingCutover() !== cutover) break;
         if (!candidateCreatedAfterLongAbsenceCutover((await row.ref.get()).data(), cutover)) continue;
         const result = await processLongAbsenceWithNativeHolding(row.id, readNative);
@@ -114,8 +117,8 @@ async function main() {
         else process.env[name] = value;
       }
     }
-    console.log(JSON.stringify({ ok: !totals.failed, totals, nativeChecks, backlog: eligible.length > BATCH_LIMIT || queued.size === 25,
-      excludedBeforeCutover: queued.size - eligible.length, deadlineReached: lifetime.signal.aborted }));
+    console.log(JSON.stringify({ ok: !totals.failed, totals, nativeChecks, backlog, excludedBeforeCutover,
+      deadlineReached: lifetime.signal.aborted }));
   } finally {
     clearTimeout(timer);
     process.removeListener("SIGTERM", stop);

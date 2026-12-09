@@ -121,16 +121,17 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
       // Long absence alone moves to the native Mac readback. Keep every other
       // execution body pinned, including the expiry and quiet-hours handling.
       Object.assign(expected, {
-        assertLongAbsenceNativeTransport: '209cb0a87cc92f6a9db266924fb353284d113653ab39d8e3a73c360de66334f6',
+        assertLongAbsenceNativeTransport: '151611eebbfc2a6977dc4dd696ed7605a43e8cd8da63e9737808f011e1460ea6',
         claimCandidate: '133035736a32e5ea382acb00e9d6127d218beef593b30f75f52d573f309c9b6c',
         needsNativeHolding: 'c2ad57ab8ca42f966c6acca9ac8834b05ecda27ec5ab5a9bbb7bae3e2e8fa913',
-        processAlimtalkCandidateOutcome: '18f0bab469e44be459a8b23bf6b5cffa39ceb28240374edadd60d649bc790d3b',
+        isLongAbsenceExclusion: '1f4f327d121b0e1bf51cebbc5debc6b96f90c5679e3e1d85f381ff5bed492c77',
+        processAlimtalkCandidateOutcome: 'be36fb4d4f6c5d0ece2ba21a561a36b3a784281461b80e3de5b98bfb30a9903a',
         processAlimtalkQueue: 'd262665db192e20d3f08620cfff81d45263e6ff3a0996c9945742f8ae8692526',
         processLongAbsenceWithNativeHolding: 'a76b3255761510db11b8c2c88d02a8156f5bb612d933ca8ab499a074c09df789',
         sameLongAbsenceLease: 'af735c2484c95eafb95cd0ac80aed4a397bec78d8bc7c1595028982a4836f245',
         sendSolapiAlimtalk: '7102fa4446822a214a455a651ec2a9824f7ff11a1cb65ff827cb2959a3c99a67',
         sendSolapiMessage: '3b183cb16c806c21573cc066a843cb5d9a159a5c751dd17688113add25dab392',
-        settleBlockedLongAbsence: 'e77ded8c9431f78b6a187623e5cc5d702cd3d6812e6734c61273abced2bc05d8',
+        settleBlockedLongAbsence: '4a7a30bf98d0cbf74e3705a7b5935dbf0ec6730a5bc19ccf8ced5587be3986de',
         validLongAbsenceNativeTarget: '58f0ee842840c013e5040c8de06f85788a7774a8cb6326fe2dae3163a27fe4e9',
       });
     }

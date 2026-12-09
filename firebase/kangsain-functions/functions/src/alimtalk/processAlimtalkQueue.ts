@@ -70,6 +70,7 @@ const NATIVE_HOLDING_MAX_AGE_MS = 30_000;
 const HOLDING_READER_REQUIRED = "long_absence_native_holding_reader_required";
 const HOLDING_ACTIVE = "long_absence_native_holding_active";
 const HOLDING_UNVERIFIED = "long_absence_native_holding_unverified";
+const ABSENCE_SOURCE_CHANGED = "long_absence_source_recheck_blocked";
 
 function needsNativeHolding(candidate: unknown): boolean {
   const row = candidate as Partial<AlimtalkCandidateDoc> | undefined;
@@ -718,7 +719,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
   } catch (err) {
     if (err instanceof LongAbsenceHoldingBlock) {
       const recorded = await settleBlockedLongAbsence(claimed, err.message).catch(() => false);
-      return { processed: true, status: recorded && err.message === HOLDING_ACTIVE ? "skipped" : "deferred",
+      return { processed: true, status: recorded && isLongAbsenceExclusion(err.message) ? "skipped" : "deferred",
         lastError: recorded ? err.message : "long_absence_native_holding_review_unconfirmed" };
     }
     if (err instanceof TicketExpiryTransportBlocked) {
@@ -803,12 +804,17 @@ async function settleBlockedLongAbsence(candidate: DispatchCandidate, reason: st
     const current = (await tx.get(ref)).data() as DispatchCandidate | undefined;
     if (!sameLongAbsenceLease(current, candidate)) return false;
     if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return false;
-    tx.update(ref, { status: reason === HOLDING_ACTIVE ? "skipped" : "reviewed", queuedBy: null,
+    tx.update(ref, { status: isLongAbsenceExclusion(reason) ? "skipped" : "reviewed", queuedBy: null,
       queueLeaseId: null, reasonCode: reason, updatedAt: nowTimestamp(),
       lastError: reason === HOLDING_ACTIVE ? "StudioMate 원본의 수강권 정지기간에 포함되어 발송 제외"
-        : "StudioMate 원본 정지기간 확인 불가. 문자·알림톡 전송 여부와 별개로 확인 필요" });
+        : reason === ABSENCE_SOURCE_CHANGED ? "장기 미출석 출석·예약·수강 주기 조건이 바뀌어 발송 제외"
+        : "StudioMate 원본 정지기간 또는 장기 미출석 근거를 확인할 수 없어 발송 보류" });
     return true;
   });
+}
+
+function isLongAbsenceExclusion(reason: string): boolean {
+  return reason === HOLDING_ACTIVE || reason === ABSENCE_SOURCE_CHANGED;
 }
 
 function sameLongAbsenceLease(current: DispatchCandidate | undefined, candidate: DispatchCandidate): current is DispatchCandidate {
@@ -1458,6 +1464,10 @@ async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, re
   checkFresh();
   if (result.status === "holding") throw new LongAbsenceHoldingBlock(HOLDING_ACTIVE);
   if (result.status !== "clear") throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  // The hourly runner can see newer attendance, bookings or a new pass cycle than the daily candidate.
+  const sourceIssue = await longAbsenceCandidateSendabilityIssue(candidate).catch(() => null);
+  if (sourceIssue === null) throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+  if (sourceIssue) throw new LongAbsenceHoldingBlock(ABSENCE_SOURCE_CHANGED);
   try {
     await db.runTransaction(async tx => {
       const ref = refs.alimtalkCandidate(candidate.candidateId);

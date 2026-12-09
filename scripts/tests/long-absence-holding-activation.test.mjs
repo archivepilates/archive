@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover,
+import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover, selectLongAbsenceAfterCutover,
   LONG_ABSENCE_HOLDING_ACTIVATION as policy } from "../lib/long-absence-holding-activation.mjs";
 
 const now = Date.parse("2026-12-09T10:40:00.000Z");
@@ -50,4 +50,18 @@ test("pre-activation and malformed candidates cannot be picked for dispatch", ()
   assert.equal(candidateCreatedAfterLongAbsenceCutover(candidate("invalid"), now), false);
   assert.equal(candidateCreatedAfterLongAbsenceCutover({ createdAt: {} }, now), false);
   assert.equal(candidateCreatedAfterLongAbsenceCutover({ createdAt: { toMillis: () => { throw Error(); } } }, now), false);
+});
+
+test("scan past whole pre-cutover pages without modifying rows or exceeding four candidates", async () => {
+  const rows = Array.from({ length: 56 }, (_, id) => ({ id, data: () => ({ createdAt: { toMillis: () => id < 50 ? now - 1 : now } }) }));
+  const cursors = [];
+  const query = (offset = 0) => ({
+    startAfter: row => query(rows.indexOf(row) + 1),
+    limit: limit => ({ get: async () => { cursors.push(offset); return { docs: rows.slice(offset, offset + limit) }; } }),
+  });
+  const result = await selectLongAbsenceAfterCutover(query(), { cutover: now });
+  assert.deepEqual(cursors, [0, 25, 50]);
+  assert.deepEqual(result.picked.map(row => row.id), [50, 51, 52, 53]);
+  assert.equal(result.excludedBeforeCutover, 50);
+  assert.equal(result.backlog, true);
 });

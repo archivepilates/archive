@@ -34,3 +34,23 @@ export function candidateCreatedAfterLongAbsenceCutover(candidate, cutover) {
     return Number.isFinite(created) && created >= cutover;
   } catch { return false; }
 }
+
+export async function selectLongAbsenceAfterCutover(query, { cutover, limit = 4, signal }) {
+  const picked = [];
+  let cursor, excludedBeforeCutover = 0;
+  while (!signal?.aborted) {
+    const page = await (cursor ? query.startAfter(cursor) : query).limit(25).get();
+    for (const row of page.docs) {
+      if (!candidateCreatedAfterLongAbsenceCutover(row.data(), cutover)) {
+        excludedBeforeCutover += 1;
+      } else if (picked.length === limit) {
+        return { picked, excludedBeforeCutover, backlog: true };
+      } else {
+        picked.push(row);
+      }
+    }
+    if (page.docs.length < 25) break;
+    cursor = page.docs.at(-1);
+  }
+  return { picked, excludedBeforeCutover, backlog: Boolean(signal?.aborted) };
+}

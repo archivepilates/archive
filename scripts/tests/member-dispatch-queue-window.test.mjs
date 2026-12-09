@@ -247,6 +247,7 @@ for (const [mode, expected, reason] of [
   ["slow", "deferred", "long_absence_native_holding_unverified"],
   ["changed_approval", "deferred", "long_absence_native_holding_unverified"],
   ["intent_unavailable", "deferred", "long_absence_native_holding_unverified"],
+  ["attendance_changed", "skipped", "long_absence_source_recheck_blocked"],
 ]) test(`Mac last-mile holding guard: ${mode} cannot consume an attempt or start provider transport`, async () => {
   const h = harness(), id = h.seed("absence");
   const result = await h.queue.processLongAbsenceWithNativeHolding(id, async member => {
@@ -257,6 +258,7 @@ for (const [mode, expected, reason] of [
     const observedAt = new Date(h.clock + (mode === "old" ? -1 : mode === "future" ? 1 : 0)).toISOString();
     if (mode === "changed_approval") h.approvalIssue = "synthetic_approval_changed";
     if (mode === "intent_unavailable") h.db.failNextTransaction = true;
+    if (mode === "attendance_changed") h.sourceIssue = "synthetic recent attendance or upcoming reservation";
     if (mode === "slow") h.clock += 31_000;
     return { status: mode === "held" ? "holding" : mode === "unverified" ? "unverified" : "clear", observedAt };
   });
