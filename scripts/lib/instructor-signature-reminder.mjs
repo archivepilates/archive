@@ -14,6 +14,10 @@ const name = value => typeof value === "string" && value === value.trim()
 const text = value => typeof value === "string" && value.trim().length > 0
   && value === value.trim() && !/[\x00-\x1f\x7f]/.test(value);
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+// Operator-approved rollout hold for one existing reminder. Match its aliases by document,
+// without modifying the original signup or exposing its identifiers in Git.
+const heldReminderJob = "c63592fa10c2125c99bfde28b742db40f5d42ff19e1f86f9d94158b9f836a873";
+const heldReminderDocument = "a93218cc049712077d9d69bdd9addca5e8eeea2a615937fdddf5d1fbdce12691";
 
 function instant(value) {
   try {
@@ -85,6 +89,7 @@ export function planInstructorSignatureReminder({ id, job, registration, now = n
     || !nativeId(job.studiomateMemberId) || !name(job.memberName) || !phone(job.memberPhone)
     || !documentId(job.documentId) || !text(job.documentName) || !text(job.ticketName)
     || (job.templateId != null && job.templateId !== INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID)) return skip("invalid_source");
+  if (digest(id) === heldReminderJob || digest(job.documentId) === heldReminderDocument) return skip("operator_reminder_hold");
   if (held(job) || !["sent", "waiting_completion"].includes(job.status)) return skip("job_not_waiting");
   if (registration?.registrationId !== id || (registration.id != null && registration.id !== id)
     || registration.studioId !== job.studioId || registration.memberName !== job.memberName
