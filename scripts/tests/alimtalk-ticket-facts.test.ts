@@ -10,7 +10,7 @@ import {
 } from "../../firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy";
 import { directTicketCandidate, planTicketFactEnqueue, ticketFactCandidateOptions, ticketFactDraftRefresh } from "../../firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates";
 import { alimtalkApprovalSnapshotKey } from "../../firebase/kangsain-functions/functions/src/alimtalk/approvalPolicy";
-import { ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "../../firebase/kangsain-functions/functions/src/alimtalk/templates";
+import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "../../firebase/kangsain-functions/functions/src/alimtalk/templates";
 import { renewalCandidateProfileIssue } from "../../firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard";
 import { alimtalkDedupeKey, memberCareCandidatesConflict, findCompletedDuplicateForCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/dedupe";
 import { refs } from "../../firebase/kangsain-functions/functions/src/firestore/refs";
@@ -419,9 +419,9 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
   const ts: typeof import("typescript") = createRequire(new URL("package.json", root))("typescript");
   const source = readFileSync(new URL("src/alimtalk/processAlimtalkQueue.ts", root), "utf8");
   const ast = ts.createSourceFile("queue.ts", source, ts.ScriptTarget.Latest, true);
-  const names = new Set(["sendSolapiAlimtalk", "sendSolapiMessage", "templateVariables"]);
+  const names = new Set(["sendSolapiAlimtalk", "sendSolapiMessage", "templateVariables", "needsNativeHolding"]);
   const declarations = ast.statements.filter(n => ts.isFunctionDeclaration(n) && names.has(n.name?.text ?? ""));
-  assert.equal(declarations.length, 3);
+  assert.equal(declarations.length, 4);
   const js = ts.transpileModule(declarations.map(n => n.getText(ast)).join("\n"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -432,7 +432,7 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
   const guardCalls: string[] = [];
   class TicketExpiryTransportBlocked extends Error {}
   vm.runInNewContext(js, {
-    exports, ALIMTALK_TEMPLATE_CHANNEL_IDS, ticketFactPayloadIssue, ticketFactTemplateIssue, ticketFactReplacementVariables,
+    exports, ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, ticketFactPayloadIssue, ticketFactTemplateIssue, ticketFactReplacementVariables,
     TICKET_NOTICE_POLICY: { pendingReason: "수강권 사실 안내 템플릿 검토 대기:" },
     isTicketFactReplacementCode: (code: string) => Object.values(TICKET_FACT_REPLACEMENT_TEMPLATES).some(x => x.code === code),
     alimtalkTemplateReadiness: async () => ({ approved: state.status === "APPROVED", state }),
@@ -443,7 +443,7 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
       guardCalls.push("expiry-claim");
       if (expiryClaimBlocked) throw new TicketExpiryTransportBlocked("claimed by alias");
     },
-    TicketExpiryTransportBlocked,
+    TicketExpiryTransportBlocked, LongAbsenceHoldingBlock: class extends Error {},
     isHoldingNoticeCandidate: () => false, MEMBERSHIP_WELCOME_TEMPLATE: { templateId: "never" },
     normalizePhone: (s: string) => s.replace(/\D/g, ""),
     solapiAuthHeader: () => "synthetic-key-never-sent",

@@ -147,3 +147,13 @@ test("malformed holding payload markers never consume the normal selection budge
   assert.equal(holding(candidates).length, 1);
   assert.equal(store.calls.length, 2);
 });
+
+test("Mac-only long absence candidates do not reduce ordinary cloud queue throughput or consume the holding slot", async () => {
+  const store = new Store();
+  for (let i = 0; i < 30; i++) store.add(id("absence", i), false, { type: "long_absence" });
+  for (let i = 0; i < 25; i++) store.add(id("reservation", i));
+  store.add(id("holding", 0), true);
+  const candidates = await selectHoldingQueueCandidates(store.query(), row => (row as Data).type !== "long_absence");
+  assert.deepEqual(generic(candidates).map(row => row.id), Array.from({ length: 20 }, (_, i) => id("reservation", i)));
+  assert.equal(holding(candidates).length, 1);
+});

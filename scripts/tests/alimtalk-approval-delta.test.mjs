@@ -338,6 +338,10 @@ function harness(options = {}) {
       ts.isFunctionDeclaration(node) && node.name?.text === "claimCandidate",
   );
   assert.ok(claimDeclaration, "claimCandidate must exist");
+  const nativeHoldingDeclaration = tree.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "needsNativeHolding",
+  );
+  assert.ok(nativeHoldingDeclaration, "native holding route must exist");
   const staleDeclaration = tree.statements.find(
     (node) =>
       ts.isFunctionDeclaration(node) && node.name?.text === "isStaleProcessing",
@@ -369,7 +373,7 @@ function harness(options = {}) {
     )),
   );
   assert.equal(holdingDeclarations.length, 3, "Holding predicate and both dependencies must exist");
-  const claimSource = [staleThresholdDeclaration, staleDeclaration, quietHoursDeclaration, claimDeclaration]
+  const claimSource = [staleThresholdDeclaration, staleDeclaration, quietHoursDeclaration, nativeHoldingDeclaration, claimDeclaration]
     .map((node) => node.getText(tree))
     .concat(holdingDeclarations.map((node) => node.getText(holdingTree)))
     .join("\n");
@@ -397,6 +401,7 @@ function harness(options = {}) {
       },
       MEMBER_DISPATCH_WINDOW_POLICY: dispatch.MEMBER_DISPATCH_WINDOW_POLICY,
       randomBytes,
+      ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-long-absence" } },
       isTicketExpiryNotice: (type) => type === "ticket_expiring" || type === "private_ticket_expiring",
       isMembershipWelcomeCandidate: (item) =>
         item.type === "membership_welcome",
