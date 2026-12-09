@@ -2,7 +2,7 @@
 
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -19,6 +19,7 @@ import { readCompletedSignupProfileV2, parseSignupProfileV2, signupV2Projection,
 import { buildOrderContactBinding, canRecheckCompletedSignup, readCompletedRecipientEvidence, readSignupMemberIdentity } from "./lib/instructor-signup-order-identity.mjs";
 import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs";
 import { instructorReminderScheduled, runInstructorSignatureReminder } from "./lib/instructor-signature-reminder-runtime.mjs";
+import { reportInstructorSignatureReminder } from "./lib/instructor-signature-reminder-alerts.mjs";
 import {
   EFORMSIGN_COMPLETED_DOCUMENTS_URL,
   EFORMSIGN_PROGRESS_DOCUMENTS_URL,
@@ -811,25 +812,35 @@ async function inspectCompletion(page, ref, job) {
   if (instructorReminderScheduled({ apply, ...config })) {
     const reminder = await runInstructorSignatureReminder({ db, id: ref.id, eformPage: page, apply, scheduled: true });
     summary.signatureReminders.push(reminder);
-    if (reminder.status === "review") {
-      const report = spawnSync(process.execPath, [reminderReportScript], {
+    const emailStatus = await reportInstructorSignatureReminder({
+      reminder, documentId: evidence.documentId,
+      send: ({ eventId, recovery, reason, stage, sourceCode }) => spawnSync(process.execPath, [reminderReportScript], {
         encoding: "utf8", timeout: 45000, maxBuffer: 1024 * 1024, env: { ...process.env,
           AUTOMATION_REPORT_FROM: "home@archivepilates.com", AUTOMATION_REPORT_TO: "home@archivepilates.com",
-          AUTOMATION_REPORT_EVENT_ID: createHash("sha256").update(`instructor_signature_reminder_review:${reminder.stage}:${reminder.reason}:${reminder.sourceCode || 'unverified'}:${ref.id}`).digest("hex"),
-          AUTOMATION_REPORT_SUBJECT: "[강사회원 가입서][확인필요] 24시간 미작성 문자 확인",
-          AUTOMATION_REPORT_LABEL: "자동화 확인필요",
-          AUTOMATION_REPORT_BODY: ["주체: ARCHIVE PILATES OPS / 강사회원 가입서 24시간 미작성 안내",
+          AUTOMATION_REPORT_EVENT_ID: eventId,
+          AUTOMATION_REPORT_SUBJECT: recovery ? "[강사회원 가입서][성공] 24시간 미작성 문자 접수 확인"
+            : "[강사회원 가입서][확인필요] 24시간 미작성 문자 확인",
+          AUTOMATION_REPORT_LABEL: recovery ? "자동화 성공" : "자동화 확인필요",
+          AUTOMATION_REPORT_BODY: (recovery ? ["주체: ARCHIVE PILATES OPS / 강사회원 가입서 24시간 미작성 안내",
+            "결론: 이전 보류 건의 동일 문서에 대해 문자 공급자 접수를 확인했습니다.",
+            `원천: eformsignInstructorMemberJobs/${ref.id}`, `문서 ID: ${evidence.documentId}`,
+            "문자 최종 전달과 가입서 완료를 뜻하지 않습니다.",
+            "상세: https://core.archivepilates.com/instructor-lessons/"]
+          : ["주체: ARCHIVE PILATES OPS / 강사회원 가입서 24시간 미작성 안내",
             "결론: 가입서 미작성 안내 문자를 안전하게 완료 확인하지 못했습니다.",
-            `원인: ${reminder.reason}`, `검증 코드: ${reminder.sourceCode || "unverified"}`,
-            `원천: eformsignInstructorMemberJobs/${ref.id}`, `문서 ID: ${reminder.documentId || job.documentId}`,
+            `원인: ${reason}`, `검증 코드: ${sourceCode}`,
+            `원천: eformsignInstructorMemberJobs/${ref.id}`, `문서 ID: ${evidence.documentId}`,
             "현재 가입서 작성 대기는 유지합니다. 문자 접수·최종 전달·가입서 완료는 각각 별도입니다.",
-            reminder.stage === "postclaim" ? "발송 선점이 있어 자동 재발송하지 않습니다. 정본·SOLAPI와 기존 StudioMate 문자 이력을 대조하세요."
+            stage === "postclaim" ? "발송 선점이 있어 자동 재발송하지 않습니다. 정본·SOLAPI와 기존 StudioMate 문자 이력을 대조하세요."
               : "최종 발송 전 보류했습니다. 원본 가입서·회원·수강권과 로그인 상태를 확인하세요.",
             "상세: https://core.archivepilates.com/instructor-lessons/",
-            "다음: 현재 서명·취소·환불과 문자 전체 이력을 확인한 뒤 운영자가 판단하세요. 계약서를 재발송하지 마세요."].join("\n"),
+            "다음: 현재 서명·취소·환불과 문자 전체 이력을 확인한 뒤 운영자가 판단하세요. 계약서를 재발송하지 마세요."]).join("\n"),
         },
-      });
-      if (report.status !== 0) reminder.emailUnconfirmed = true;
+      }),
+    });
+    if (emailStatus !== "ignored") {
+      reminder.opsEmailStatus = emailStatus;
+      if (emailStatus !== "confirmed" && emailStatus !== "deduplicated") reminder.emailUnconfirmed = true;
     }
   }
   return { status: "waiting_completion", detail: "가입서 작성 대기" };

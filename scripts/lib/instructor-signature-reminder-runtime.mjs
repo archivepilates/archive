@@ -79,15 +79,14 @@ export async function runInstructorSignatureReminder({ db, id, eformPage, apply,
           throw new Error('instructor_reminder_native_ticket_unverified');
         const identityPage = await context.newPage();
         try {
-          const identity = await readSignupMemberIdentity(identityPage, job);
-          await identityPage.waitForFunction(() => [...document.querySelectorAll('input')]
-            .some(input => input.getClientRects().length && input.value === '강사회원'), null, { timeout: 15000 });
+          const identity = await readSignupMemberIdentity(identityPage, job, { requireInstructorGrade: true });
           if (identity.status !== 'verified' || identity.member.memberId !== memberRead.member.memberId
-            || identity.member.phone !== memberRead.member.phone || identity.member.name !== memberRead.member.name)
+            || identity.member.phone !== memberRead.member.phone || identity.member.name !== memberRead.member.name
+            || identity.member.memberGrade !== '강사회원')
             throw new Error('instructor_reminder_native_identity_unverified');
           const checkedAt = now().toISOString();
           return { checkedAt, document,
-            member: { ...identity.member, verified: true, memberGrade: '강사회원', inactive: false, checkedAt: memberCheckedAt },
+            member: { ...identity.member, verified: true, inactive: false, checkedAt: memberCheckedAt },
             ticket: { verified: true, memberId: job.studiomateMemberId, lessonDate: job.lessonDate,
               title: ticket.title, userTicketId: ticket.userTicketId, refunded: false, cancelled: false, checkedAt: ticketCheckedAt } };
         } finally { await identityPage.close(); }

@@ -150,24 +150,97 @@ test('targeted completed-document recovery cannot select sends, another document
 
 for (const [label, options, success] of [
   ['existing-member edit route', {}, true],
+  ['updated phone placeholder and scoped instructor grade', { current: true, requireGrade: true }, true],
+  ['grade renders after member identity', { lateGrade: true, requireGrade: true }, true],
   ['wrong editor member ID', { id: '999' }, false],
+  ['ambiguous editor member ID', { ambiguousId: true }, false],
   ['different editor origin', { origin: 'https://example.invalid' }, false],
   ['unrecognized editor route', { route: 'import' }, false],
   ['different member name', { name: 'Other Person' }, false],
   ['different member phone', { phone: '01000000003' }, false],
+  ['ambiguous visible phone inputs', { ambiguousPhone: true }, false],
+  ['ambiguous visible name inputs', { ambiguousName: true }, false],
+  ['changed phone control shape', { current: true, maxLength: 20 }, false],
+  ['non-instructor grade', { requireGrade: true, grade: '일반회원' }, false],
+  ['ambiguous grade', { requireGrade: true, ambiguousGrade: true }, false],
+  ['editor timeout is a named preflight issue', { timeout: true }, false],
 ]) test(`read-only member identity: ${label}`, async () => {
-  const { job } = fixture(); let url = '', edits = 0;
-  const input = key => ({ filter: () => input(key), waitFor: async () => {},
-    inputValue: async () => key === '휴대폰 번호' ? options.phone || job.memberPhone : options.name || job.memberName });
+  const { job } = fixture(); let url = '', edits = 0, cleaned = 0, reads = 0;
+  const currentPhone = { value: options.phone || job.memberPhone,
+    placeholder: options.current ? '휴대폰 번호를 입력해주세요' : '휴대폰 번호', type: 'text',
+    maxLength: options.maxLength || 14, disabled: false };
+  const currentName = { value: options.name || job.memberName, type: 'text' };
+  const grade = options.grade || '강사회원';
+  const fields = { phones: options.ambiguousPhone ? [currentPhone, currentPhone] : [currentPhone],
+    names: options.ambiguousName ? [currentName, currentName] : [currentName],
+    grades: options.ambiguousGrade ? [grade, grade] : [grade] };
   const page = {
     goto: async value => { url = value; }, url: () => url,
-    getByPlaceholder: text => text,
     getByRole: role => role === 'heading' ? { waitFor: async () => {} }
-      : role === 'textbox' ? { and: key => input(key) }
-        : { click: async () => { edits++; url = `${options.origin || 'https://arcpilates.studiomate.kr'}/users/${options.route || 'create'}?id=${options.id || job.studiomateMemberId}`; } },
-    waitForFunction: async (_fn, expected) => { assert.equal(expected, job.memberPhone); if (options.phone) throw new Error('identity wait blocked'); },
+      : { click: async () => {
+        edits++;
+        url = `${options.origin || 'https://arcpilates.studiomate.kr'}/users/${options.route || 'create'}?id=${options.id || job.studiomateMemberId}${options.ambiguousId ? '&id=998' : ''}`;
+      } },
+    waitForFunction: async (_fn, expectInstructor) => {
+      assert.equal(expectInstructor, reads++ > 0);
+      if (options.timeout) throw new Error('synthetic editor timeout');
+      if (expectInstructor && options.grade) throw new Error('synthetic grade did not match');
+      return { jsonValue: async () => options.lateGrade && !expectInstructor ? { ...fields, grades: [] } : fields,
+        dispose: async () => { cleaned++; } };
+    },
   };
-  if (success) { const result = await readSignupMemberIdentity(page, job); assert.equal(result.status, 'verified'); assert.equal(result.member.memberId, job.studiomateMemberId); }
-  else await assert.rejects(readSignupMemberIdentity(page, job));
+  const read = () => readSignupMemberIdentity(page, job, { requireInstructorGrade: options.requireGrade });
+  if (success) {
+    const result = await read();
+    assert.equal(result.status, 'verified');
+    assert.equal(result.member.memberId, job.studiomateMemberId);
+    assert.equal(result.member.memberGrade, options.requireGrade ? '강사회원' : undefined);
+  } else {
+    const reason = options.timeout ? 'editor_fields_unavailable'
+      : options.grade || options.ambiguousGrade ? 'member_grade_unverified' : 'identity_unverified';
+    await assert.rejects(read(), { code: `instructor_reminder_native_${reason}` });
+  }
   assert.equal(edits, 1); // The mock exposes only opening the editor; no save or fill operation exists.
+  assert.equal(cleaned, options.timeout ? 0 : options.lateGrade ? 2 : 1);
+});
+
+test('native DOM reader verifies both supported forms without any external requests', {
+  skip: process.env.INSTRUCTOR_IDENTITY_BROWSER !== '1',
+}, async () => {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const { job } = fixture();
+    const label = '휴대폰 번호를 입력해주세요';
+    for (const [description, phoneLabel, gradeClass, extra, accepted] of [
+      ['previous editor', '휴대폰 번호', 'member-form__header__user-grade', '', true],
+      ['updated editor', label, 'member-form__fields__user-grade', '', true],
+      ['late instructor grade', label, 'member-form__fields__user-grade',
+        '<script>setTimeout(() => document.querySelector("[placeholder=선택]").value = "강사회원", 80)</script>', true],
+      ['hidden previous field', label, 'member-form__fields__user-grade', '<input hidden placeholder="휴대폰 번호" value="different">', true],
+      ['two visible phone variants', label, 'member-form__fields__user-grade', '<input placeholder="휴대폰 번호" value="different">', false],
+      ['wrong grade with an unrelated instructor value', label, 'member-form__fields__user-grade', '<input value="강사회원">', false],
+    ]) {
+      const page = await browser.newPage({ serviceWorkers: 'block' });
+      try {
+        await page.route('**/*', async route => {
+          const request = route.request(), url = new URL(request.url());
+          assert.equal(request.method(), 'GET');
+          assert.equal(url.origin, 'https://arcpilates.studiomate.kr');
+          assert.equal(url.searchParams.get('id'), job.studiomateMemberId);
+          const data = url.pathname === '/users/detail'
+            ? `<h1>${job.memberName}</h1><button onclick="location.href='/users/create?id=${job.studiomateMemberId}'">회원정보 수정</button>`
+            : `<input placeholder="이름을 입력해주세요" value="${job.memberName}">
+               <input type="text" maxlength="14" placeholder="${phoneLabel}" value="${job.memberPhone}">
+               <div class="${gradeClass}"><input placeholder="선택" value="${/^(?:wrong|late)/.test(description) ? '일반회원' : '강사회원'}"></div>
+               ${extra}`;
+          await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: data });
+        });
+        const read = () => readSignupMemberIdentity(page, job, { requireInstructorGrade: true });
+        if (accepted) assert.equal((await read()).member.memberGrade, '강사회원', description);
+        else await assert.rejects(read(), { code: description.startsWith('wrong grade')
+          ? 'instructor_reminder_native_member_grade_unverified' : 'instructor_reminder_native_identity_unverified' }, description);
+      } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
 });
