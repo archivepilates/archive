@@ -49,10 +49,10 @@ export async function waitForNativePostalAddress(field,keys) {
   }
   throw Error('Native postcode callback did not match the selected result');
 }
-export async function choosePostalAddress(page,field,parts) {
+export async function choosePostalAddress(page,field,parts,opener=field) {
   let popup,stage='popup';
   try{
-    [popup]=await Promise.all([page.waitForEvent('popup',{timeout:15000}),field.click()]);
+    [popup]=await Promise.all([page.waitForEvent('popup',{timeout:15000}),opener.click()]);
     const frame=popup.frameLocator('iframe');
     stage='search_input';
     await frame.getByRole('textbox').fill(parts.base);
@@ -90,30 +90,66 @@ export function signupPostalSelectionMatches(prior,parts,native) {
     &&prior.lookupEvidence.selectedValueHash===sha(postalKey(native.address))
     &&prior.lookupEvidence.detailHash===sha(clean(parts.detail))&&clean(native.detail)===clean(parts.detail));
 }
+const signupProfileField=(page,placeholder)=>page.getByRole('textbox').and(page.getByPlaceholder(placeholder,{exact:true})).filter({visible:true});
+
+// Both labels were verified on StudioMate's member editor. A mixed/ambiguous
+// form is a review, not permission to pick a control or save another member.
+export async function readSignupProfileEditor(target,job,memberId,baseUrl) {
+  const detailUrl=new URL(`/users/detail?id=${memberId}`,baseUrl);
+  assert(detailUrl.origin==='https://arcpilates.studiomate.kr'&&/^[1-9]\d*$/.test(memberId)
+    &&String(job.studiomateMemberId)===memberId&&name(job.memberName)&&phone(job.memberPhone),'Exact member identity is required');
+  await target.goto(detailUrl.href,{waitUntil:'domcontentloaded',timeout:60000});
+  assert(new URL(target.url()).href===detailUrl.href,'Unexpected native member detail route');
+  await target.getByRole('heading',{name:job.memberName,exact:true}).waitFor({state:'visible'});
+  await target.getByRole('button',{name:'회원정보 수정',exact:true}).click();
+  await target.waitForFunction(expected=>{
+    const controls=[...document.querySelectorAll('input')].filter(x=>x.getClientRects().length);
+    const phones=controls.filter(x=>['휴대폰 번호','휴대폰 번호를 입력해주세요'].includes(x.getAttribute('placeholder')));
+    const grades=controls.filter(x=>x.getAttribute('placeholder')==='선택'&&x.closest?.('.member-form__header__user-grade, .member-form__fields__user-grade'));
+    const addresses=controls.filter(x=>['주소를 입력해 주세요','도로명주소'].includes(x.getAttribute('placeholder')));
+    return phones.length===1&&String(phones[0].value||'').replace(/\D/g,'')===expected
+      &&grades.length===1&&grades[0].value==='강사회원'&&addresses.length===1;
+  },phone(job.memberPhone),{timeout:20000});
+  const url=new URL(target.url());
+  assert(url.origin===detailUrl.origin&&url.pathname==='/users/create'&&url.searchParams.getAll('id').length===1
+    &&url.searchParams.get('id')===memberId,'Unexpected native member editor route');
+  const controls=await target.locator('input').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length).map(n=>({
+    placeholder:n.getAttribute('placeholder'),value:n.value,grade:!!n.closest?.('.member-form__header__user-grade, .member-form__fields__user-grade'),
+    type:n.type,maxLength:n.maxLength,disabled:n.disabled,
+  })).filter(x=>['이름을 입력해주세요','휴대폰 번호','휴대폰 번호를 입력해주세요','등록일을 입력해주세요','선택','주소를 입력해 주세요','도로명주소'].includes(x.placeholder)));
+  const phones=controls.filter(x=>['휴대폰 번호','휴대폰 번호를 입력해주세요'].includes(x.placeholder));
+  const grades=controls.filter(x=>x.placeholder==='선택'&&x.grade);
+  const addresses=controls.filter(x=>['주소를 입력해 주세요','도로명주소'].includes(x.placeholder));
+  const field=p=>signupProfileField(target,p);
+  assert(phones.length===1&&grades.length===1&&grades[0].value==='강사회원'&&addresses.length===1
+    &&phone(await field(phones[0].placeholder).inputValue())===phone(job.memberPhone)
+    &&name(await field('이름을 입력해주세요').inputValue())===name(job.memberName),'Native member input identity check failed');
+  if(phones[0].placeholder==='휴대폰 번호를 입력해주세요'){
+    assert(phones[0].type==='text'&&phones[0].maxLength===14&&!phones[0].disabled,'Unexpected native phone control');
+  }
+  const protectedFields=controls.filter(x=>!addresses.includes(x))
+    .map(({placeholder,value})=>({placeholder:placeholder==='휴대폰 번호를 입력해주세요'?'휴대폰 번호':placeholder,value}));
+  const addressField=field(addresses[0].placeholder);
+  let postalOpener=addressField;
+  if(addresses[0].placeholder==='도로명주소'){
+    assert(addresses[0].disabled===true,'Unexpected road-address control');
+    postalOpener=target.locator('.kakao-address-disabled-area').getByRole('button',{name:'검색',exact:true});
+  }
+  return {addressField,postalOpener,snapshot:{birthDate:await field('생년월일 (YYYY-MM-DD)').inputValue(),
+    address:await addressField.inputValue(),detail:await field('상세 주소를 입력해 주세요').inputValue(),
+    protectedHash:sha(protectedFields)}};
+}
+
 export async function applySignupProfileV2(page,job,memberId,baseUrl,{recordProgress=async()=>{},lookupApproved=SIGNUP_ADDRESS_LOOKUP_APPROVED}={}) {
   assert(job.source==='instructor_member_eformsign'&&job.profileUpdate?.version===2&&job.studioId==='5330'
     &&/^[1-9]\d*$/.test(memberId)&&memberId===String(job.studiomateMemberId)&&new URL(baseUrl).origin==='https://arcpilates.studiomate.kr');
   const detailUrl=new URL(`/users/detail?id=${memberId}`,baseUrl).href;
-  const field=p=>page.getByRole('textbox').and(page.getByPlaceholder(p,{exact:true})).filter({visible:true});
+  const field=p=>signupProfileField(page,p);
+  let addressField,postalOpener;
   const openEditor=async(target=page)=>{
-    const field=p=>target.getByRole('textbox').and(target.getByPlaceholder(p,{exact:true})).filter({visible:true});
-    await target.goto(detailUrl,{waitUntil:'networkidle',timeout:60000});
-    await target.getByRole('heading',{name:job.memberName,exact:true}).waitFor({state:'visible'});
-    await target.getByRole('button',{name:'회원정보 수정',exact:true}).click();
-    await target.waitForFunction(expected=>{
-      const inputs=[...document.querySelectorAll('input')].filter(x=>x.getClientRects().length);
-      const n=inputs.find(x=>x.getAttribute('placeholder')==='휴대폰 번호');
-      return String(n?.value||'').replace(/\D/g,'')===expected&&inputs.some(x=>x.value==='강사회원');
-    },phone(job.memberPhone),{timeout:20000});
-    assert(new URL(target.url()).origin===new URL(baseUrl).origin&&new URL(target.url()).pathname==='/users/create'
-      &&new URL(target.url()).searchParams.get('id')===memberId&&phone(await field('휴대폰 번호').inputValue())===phone(job.memberPhone)
-      &&name(await field('이름을 입력해주세요').inputValue())===name(job.memberName));
-    const protectedFields=await target.locator('input').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length
-      &&['이름을 입력해주세요','휴대폰 번호','등록일을 입력해주세요','선택'].includes(n.getAttribute('placeholder')))
-      .map(n=>({placeholder:n.getAttribute('placeholder'),value:n.value})));
-    assert(protectedFields.some(x=>x.value==='강사회원'),'Native member is no longer an instructor member');
-    return {birthDate:await field('생년월일 (YYYY-MM-DD)').inputValue(),address:await field('주소를 입력해 주세요').inputValue(),
-      detail:await field('상세 주소를 입력해 주세요').inputValue(),protectedHash:sha(protectedFields)};
+    const editor=await readSignupProfileEditor(target,job,memberId,baseUrl);
+    if(target===page)({addressField,postalOpener}=editor);
+    return editor.snapshot;
   };
   const before=await openEditor(),expected=job.profileUpdate;
   if(expected.mode==='completion_only'){
@@ -142,7 +178,7 @@ export async function applySignupProfileV2(page,job,memberId,baseUrl,{recordProg
   let selectedAddress;
   if(addressDecision==='write'){
     try{
-      const selected=await choosePostalAddress(page,field('주소를 입력해 주세요'),parts);
+      const selected=await choosePostalAddress(page,addressField,parts,postalOpener);
       selectedAddress=selected.value;result.address.lookupEvidence=selected.lookupEvidence;
       await field('상세 주소를 입력해 주세요').fill(parts.detail);
     }catch(error){
@@ -161,7 +197,7 @@ export async function applySignupProfileV2(page,job,memberId,baseUrl,{recordProg
     try{assert(sha(await openEditor(fresh))===sha(before),'Native profile changed while this draft was open');}
     finally{await fresh.close();}
     const assertDraft=async()=>{
-      assert(await field('주소를 입력해 주세요').inputValue()===(addressDecision==='write'?selectedAddress:before.address)
+      assert(await addressField.inputValue()===(addressDecision==='write'?selectedAddress:before.address)
         &&await field('상세 주소를 입력해 주세요').inputValue()===(addressDecision==='write'?parts.detail:before.detail),
       'Unexpected address draft; no member save');
       assert(await field('생년월일 (YYYY-MM-DD)').inputValue()===(birthDecision==='write'?birthDate.value:before.birthDate),

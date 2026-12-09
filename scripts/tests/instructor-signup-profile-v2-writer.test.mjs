@@ -95,8 +95,8 @@ function nativePage(j, options = {}) {
   };
   const popup = { frameLocator: selector => { assert.equal(selector, 'iframe'); return postalFrame; },
     isClosed: () => popupClosed, close: async () => { popupClosed = true; events.push({ operation: 'popup-close' }); } };
-  const keyFor = { '생년월일 (YYYY-MM-DD)': 'birthDate', '주소를 입력해 주세요': 'address',
-    '상세 주소를 입력해 주세요': 'detail', '휴대폰 번호': 'phone', '이름을 입력해주세요': 'name' };
+  const keyFor = { '생년월일 (YYYY-MM-DD)': 'birthDate', '주소를 입력해 주세요': 'address', '도로명주소': 'address',
+    '상세 주소를 입력해 주세요': 'detail', '휴대폰 번호': 'phone', '휴대폰 번호를 입력해주세요': 'phone', '이름을 입력해주세요': 'name' };
   const input = placeholder => {
     const key = keyFor[placeholder]; assert(key, placeholder);
     const locator = { filter: opts => { assert.deepEqual(opts, { visible: true }); return locator; },
@@ -134,13 +134,21 @@ function nativePage(j, options = {}) {
       } };
     },
     locator: selector => {
+      if(selector==='.kakao-address-disabled-area') return {getByRole:(role, opts)=>{
+        assert.equal(role,'button');assert.deepEqual(opts,{name:'검색',exact:true});
+        return {click:async()=>events.push({operation:'postal-search-button'})};
+      }};
       assert.equal(selector, 'input');
       return { evaluateAll: async fn => fn([
-        ['이름을 입력해주세요', draft.name], ['휴대폰 번호', draft.phone],
-        ['등록일을 입력해주세요', draft.registrationDate], ['선택', draft.grade],
-      ].map(([placeholder, value]) => ({ value, getClientRects: () => [1], getAttribute: key => {
-        assert.equal(key, 'placeholder'); return placeholder;
-      } }))) };
+        ['이름을 입력해주세요',draft.name], [options.newLayout ? '휴대폰 번호를 입력해주세요' : '휴대폰 번호',draft.phone],
+        ['등록일을 입력해주세요',draft.registrationDate], ['선택',draft.grade],
+        [options.newLayout ? '도로명주소' : '주소를 입력해 주세요',draft.address],
+        ...(options.ambiguousPhone ? [['휴대폰 번호',draft.phone]] : []),
+        ...(options.ambiguousAddress ? [['주소를 입력해 주세요',draft.address]] : []),
+      ].map(([placeholder,value])=>({value,type:'text',maxLength:14,disabled:placeholder==='도로명주소',
+        closest:()=>placeholder==='선택' ? {} : null,
+        getClientRects:()=>[1],getAttribute:key=>{assert.equal(key,'placeholder');return placeholder;}
+      }))) };
     },
     waitForFunction: async (_fn, expected) => {
       assert.equal(typeof expected, 'string', 'Postcode callbacks must poll the same locator with the real canonical helper');
@@ -714,11 +722,28 @@ test('actual native readiness predicate waits for member grade after phone has h
   const ast=ts.createSourceFile(src.pathname,readFileSync(src,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   let predicate;
   const visit=n=>{if(ts.isCallExpression(n)&&n.expression.getText(ast)==='target.waitForFunction')predicate=n.arguments[0].getText(ast);ts.forEachChild(n,visit);};visit(ast);assert(predicate);
-  const phoneInput={value:'01000000001',getClientRects:()=>[1],getAttribute:()=> '휴대폰 번호'};
-  const gradeInput={value:'',getClientRects:()=>[1],getAttribute:()=> '선택'};
-  const check=vm.runInNewContext('('+predicate+')',{document:{querySelectorAll:()=>[phoneInput,gradeInput]}});
-  assert.equal(check('01000000001'),false);gradeInput.value='강사회원';assert.equal(check('01000000001'),true);
-  gradeInput.value='일반회원';assert.equal(check('01000000001'),false);
+  const node=(placeholder,value='',grade=false)=>({value,getClientRects:()=>[1],getAttribute:()=>placeholder,closest:()=>grade?{}:null});
+  for(const [phoneLabel,addressLabel] of [['휴대폰 번호','주소를 입력해 주세요'],['휴대폰 번호를 입력해주세요','도로명주소']]){
+    const nodes=[node(phoneLabel,'01000000001'),node(addressLabel),node('선택','',true),node('선택','강사회원')];
+    const check=vm.runInNewContext('('+predicate+')',{document:{querySelectorAll:()=>nodes}});
+    assert.equal(check('01000000001'),false);nodes[2].value='강사회원';assert.equal(check('01000000001'),true);
+    assert.equal(check('01000000002'),false);
+    nodes.push(node('휴대폰 번호','01000000001'));assert.equal(check('01000000001'),false);nodes.pop();
+    nodes.push(node(addressLabel));assert.equal(check('01000000001'),false);nodes.pop();
+    nodes[2].value='일반회원';assert.equal(check('01000000001'),false);
+  }
+});
+test('current editor uses the scoped search button and reads back the disabled road address', async () => {
+  const j=signedJibunJob(), m=nativePage(j,{newLayout:true,postal:sameRowPostal()});
+  const result=await run(m,j,{lookupApproved:true});
+  assert.equal(result.address.status,'verified');assert.equal(result.birthDate.status,'verified');
+  assert.equal(m.saves(),1);assert.equal(m.events.filter(e=>e.operation==='postal-search-button').length,1);
+  assert.equal(m.events.filter(e=>e.operation==='field-click'&&e.field==='address').length,0);
+});
+for(const flag of ['ambiguousPhone','ambiguousAddress']) test('current editor refuses '+flag+' before any write',async()=>{
+  const j=job(),m=nativePage(j,{newLayout:true,[flag]:true});
+  await assert.rejects(run(m,j),/identity check failed/);
+  assert.equal(m.saves(),0);assert.equal(m.progress.length,0);
 });
 const worker = new URL('../process-studiomate-memo-write-jobs.mjs', import.meta.url);
 const tree = ts.createSourceFile(worker.pathname, readFileSync(worker, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
