@@ -24,7 +24,9 @@ test('normal worker integrates reminders only after exact pending readback and o
   assert.ok(body.indexOf('await runInstructorSignatureReminder(') > body.indexOf('missingCheckCount: 0'));
   assert.ok(body.indexOf('await runInstructorSignatureReminder(') > body.lastIndexOf('claimToken: null'));
   assert.ok(body.indexOf('return { status: "completed"') < body.indexOf('await runInstructorSignatureReminder('));
-  assert.match(body, /AUTOMATION_REPORT_EVENT_ID: createHash\("sha256"\)/);
+  assert.match(body, /const emailStatus = await reportInstructorSignatureReminder\(\{\s*reminder, documentId: evidence\.documentId,\s*send: .*?=> spawnSync\(process\.execPath, \[reminderReportScript\]/);
+  assert.match(body, /AUTOMATION_REPORT_EVENT_ID: eventId/);
+  assert.equal((source.match(/spawnSync\(process\.execPath, \[reminderReportScript\]/g) || []).length, 1);
   assert.doesNotMatch(body, /signatureReminder.*status.*done/);
 });
 
@@ -37,6 +39,7 @@ test('runtime uses SOLAPI for dispatch and keeps the native verification browser
   assert.match(runtime, /await context\.route\('\*\*\/\*', route => \['GET', 'HEAD', 'OPTIONS'\]\.includes\(route\.request\(\)\.method\(\)\) \? route\.continue\(\) : route\.abort\(\)\)/);
   assert.doesNotMatch(runtime, /createInstructorReminderTransportGuard|sendContractReminderViaBrowser|assertContractReminderSmsResponse|\.arm\(/);
   assert.match(runtime, /serviceWorkers: 'block', acceptDownloads: false/);
+  assert.match(runtime, /readSignupMemberIdentity\(identityPage, job, \{ requireInstructorGrade: true \}\)/);
   assert.match(runtime, /finally \{ await identityPage\.close\(\); \}/);
   assert.match(runtime, /finally \{\s*try \{ await documentPage\?\.close\(\); \} finally \{\s*try \{ await context\?\.close\(\); \} finally \{ await release\?\.\(\); \}/);
 });

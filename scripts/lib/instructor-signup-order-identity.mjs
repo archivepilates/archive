@@ -143,31 +143,66 @@ export function canRecheckCompletedSignup(data, { jobId, documentId }) {
     && String(data?.lastError || '').startsWith('완료 가입서 답변·회원 일치·생년월일 확인필요.'));
 }
 
-// Uses the same supported member editor as DOB writes, but never saves it.
-export async function readSignupMemberIdentity(page, job) {
+const nativeMemberOrigin = 'https://arcpilates.studiomate.kr';
+const nativeIdentityFailure = stage => Object.assign(new Error('StudioMate 회원정보 확인필요'), {
+  code: `instructor_reminder_native_${stage}`,
+});
+
+// Uses the supported existing-member editor but never changes or saves a field.
+export async function readSignupMemberIdentity(page, job, { requireInstructorGrade = false } = {}) {
   const id = memberId(job);
-  if (!/^[1-9]\d*$/.test(id) || job.studioId !== '5330') fail();
-  const url = `https://arcpilates.studiomate.kr/users/detail?id=${id}`;
-  await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
-  const detailUrl = new URL(page.url());
-  if (detailUrl.origin !== 'https://arcpilates.studiomate.kr' || !/^\/users\/detail\/?$/.test(detailUrl.pathname)
-    || detailUrl.searchParams.get('id') !== id) fail();
-  await page.getByRole('heading', { name: job.memberName, exact: true }).waitFor({ state: 'visible' });
-  await page.getByRole('button', { name: '회원정보 수정', exact: true }).click();
-  const input = placeholder => page.getByRole('textbox').and(page.getByPlaceholder(placeholder, { exact: true })).filter({ visible: true });
-  const phoneInput = input('휴대폰 번호'); await phoneInput.waitFor({ state: 'visible' });
-  await page.waitForFunction(expected => {
-    const e = [...document.querySelectorAll('input[placeholder="휴대폰 번호"]')].find(e => e.getClientRects().length);
-    return String(e?.value || '').replace(/\D/g, '') === expected;
-  }, phone(job.memberPhone), { timeout: 20000 });
-  const actual = { memberId: id, phone: phone(await phoneInput.inputValue()), name: name(await input('이름을 입력해주세요').inputValue()) };
-  const actualUrl = new URL(page.url());
-  // StudioMate uses /users/create?id=<existing ID> for its edit screen.
-  if (actualUrl.origin !== 'https://arcpilates.studiomate.kr' || !/^\/users\/(?:detail|create)\/?$/.test(actualUrl.pathname)
-    || actualUrl.searchParams.get('id') !== id || actual.phone !== phone(job.memberPhone) || actual.name !== name(job.memberName)) {
-    throw new Error('실제 회원 화면 검증 실패: ' + JSON.stringify({ originMatches: actualUrl.origin === 'https://arcpilates.studiomate.kr',
-      path: actualUrl.pathname, idMatches: actualUrl.searchParams.get('id') === id,
-      phoneMatches: actual.phone === phone(job.memberPhone), nameMatches: actual.name === name(job.memberName) }));
+  const expectedPhone = phone(job.memberPhone), expectedName = name(job.memberName);
+  if (!/^[1-9]\d*$/.test(id) || job.studioId !== '5330' || !/^010\d{8}$/.test(expectedPhone) || !expectedName)
+    throw nativeIdentityFailure('identity_unverified');
+  const matchesRoute = (url, paths) => url.origin === nativeMemberOrigin && paths.test(url.pathname)
+    && url.searchParams.getAll('id').length === 1 && url.searchParams.get('id') === id;
+  try {
+    await page.goto(`${nativeMemberOrigin}/users/detail?id=${id}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (!matchesRoute(new URL(page.url()), /^\/users\/detail\/?$/)) throw new Error();
+    await page.getByRole('heading', { name: job.memberName, exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('button', { name: '회원정보 수정', exact: true }).click({ timeout: 15000 });
+  } catch {
+    throw nativeIdentityFailure('profile_unavailable');
   }
-  return { status: 'verified', member: actual };
+
+  // The editor hydrates asynchronously; the grade can settle after identity fields.
+  const readFields = async waitForInstructor => {
+    const handle = await page.waitForFunction(expectInstructor => {
+      const visible = [...document.querySelectorAll('input')].filter(input =>
+        input.getClientRects().length && getComputedStyle(input).visibility === 'visible');
+      const phones = visible.filter(input => ['휴대폰 번호', '휴대폰 번호를 입력해주세요'].includes(input.placeholder));
+      const names = visible.filter(input => input.placeholder === '이름을 입력해주세요');
+      const grades = visible.filter(input => input.placeholder === '선택'
+        && input.closest('.member-form__header__user-grade, .member-form__fields__user-grade'));
+      if (!phones.some(input => input.value) || !names.some(input => input.value)
+        || (expectInstructor && grades.length < 2 && grades[0]?.value !== '강사회원')) return false;
+      const describe = input => ({ value: input.value, placeholder: input.placeholder, type: input.type,
+        maxLength: input.maxLength, disabled: input.disabled });
+      return { phones: phones.map(describe), names: names.map(describe), grades: grades.map(input => input.value) };
+    }, waitForInstructor, { timeout: waitForInstructor ? 10000 : 15000 });
+    try { return await handle.jsonValue(); } finally { await handle.dispose().catch(() => {}); }
+  };
+  let fields;
+  try {
+    fields = await readFields(false);
+  } catch {
+    throw nativeIdentityFailure('editor_fields_unavailable');
+  }
+  if (requireInstructorGrade && fields.grades.length <= 1 && fields.grades[0] !== '강사회원') {
+    try { fields = await readFields(true); }
+    catch { throw nativeIdentityFailure('member_grade_unverified'); }
+  }
+  if (!matchesRoute(new URL(page.url()), /^\/users\/(?:detail|create)\/?$/)
+    || fields.phones.length !== 1 || fields.names.length !== 1)
+    throw nativeIdentityFailure('identity_unverified');
+  const [phoneControl] = fields.phones;
+  if (!['text', 'tel'].includes(phoneControl.type) || fields.names[0].type !== 'text'
+    || (phoneControl.placeholder === '휴대폰 번호를 입력해주세요'
+      && (phoneControl.type !== 'text' || phoneControl.maxLength !== 14 || phoneControl.disabled))
+    || phone(phoneControl.value) !== expectedPhone || name(fields.names[0].value) !== expectedName)
+    throw nativeIdentityFailure('identity_unverified');
+  if (requireInstructorGrade && (fields.grades.length !== 1 || fields.grades[0] !== '강사회원'))
+    throw nativeIdentityFailure('member_grade_unverified');
+  return { status: 'verified', member: { memberId: id, phone: expectedPhone, name: expectedName,
+    ...(requireInstructorGrade ? { memberGrade: fields.grades[0] } : {}) } };
 }
