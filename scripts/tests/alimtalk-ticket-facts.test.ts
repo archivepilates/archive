@@ -14,6 +14,8 @@ import { ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "../../fireb
 import { renewalCandidateProfileIssue } from "../../firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard";
 import { alimtalkDedupeKey, memberCareCandidatesConflict, findCompletedDuplicateForCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/dedupe";
 import { refs } from "../../firebase/kangsain-functions/functions/src/firestore/refs";
+import { db } from "../../firebase/kangsain-functions/functions/src/config/firebase";
+import { claimTicketExpiryTransport, unresolvedExpiryCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/ticketExpiryTransport";
 import { isStarterPrivateIntroTicket } from "../../firebase/kangsain-functions/functions/src/renewal/renewalPolicy";
 import type { AlimtalkCandidateDoc, MemberProfileDoc } from "../../firebase/kangsain-functions/functions/src/types/models";
 import type { AlimtalkTemplateState } from "../../firebase/kangsain-functions/functions/src/alimtalk/templateStatus";
@@ -285,13 +287,14 @@ test("legacy and replacement 30-day matching is bidirectional, inclusive, and no
   const dateNow = Date.now;
   type Stored = { id: string; candidate: AlimtalkCandidateDoc; ms: number; key?: string };
   let records: Stored[] = [];
-  const query = (predicates: Array<[string, unknown]> = []) => ({
-    where(field: string, _op: string, value: unknown) { return query([...predicates, [field, value]]); },
+  const query = (predicates: Array<[string, string, unknown]> = []) => ({
+    where(field: string, op: string, value: unknown) { return query([...predicates, [field, op, value]]); },
     async get() { return { docs: records.flatMap(row => {
       const { candidate: c } = row;
-      const d = { dedupeKey: row.key, candidateId: row.id, memberId: c.memberId, memberPhone: c.memberPhone,
+      const d = { dedupeKey: row.key, candidateId: row.id, studioId: c.studioId, memberId: c.memberId, memberPhone: c.memberPhone,
         status: "done", templateCode: c.templateCode, createdAt: { toMillis: () => row.ms } };
-      return predicates.every(([field, value]) => (d as Record<string, unknown>)[field] === value)
+      return predicates.every(([field, op, value]) => op === "in"
+        ? (value as unknown[]).includes((d as Record<string, unknown>)[field]) : (d as Record<string, unknown>)[field] === value)
         ? [{ id: row.id, data: () => d }] : [];
     }) }; },
   });
@@ -319,10 +322,95 @@ test("legacy and replacement 30-day matching is bidirectional, inclusive, and no
     }
     records = [nearAbsence];
     assert.equal(await validate(current), "newer-absence", "existing long-absence preflight is unchanged");
+
+    const expiry = ticketFactCandidateOptions(profile, target, "2026-09-30")[1];
+    const incoming = { ...expiry, memberId: "current-member", memberPhone: "+82 10 0000 0001",
+      payload: { ...expiry.payload, userTicketId: "", ticketId: "product-only", renewalCaseId: "current-case" } };
+    const historical = { ...expiry, memberId: "merged-member", templateCode: LEGACY_TICKET_FACT_TEMPLATE_CODES.ticket_expiring,
+      payload: { ...incoming.payload, renewalCaseId: "old-case", remainingCount: "8", expiresAt: "", remainingDays: "10" } };
+    records = [{ id: "merged-send", candidate: historical, ms: now - 30 * 86_400_000 }];
+    assert.equal(await validate(incoming), "merged-send");
+    records[0].candidate = { ...historical, memberPhone: "+821000000001" };
+    assert.equal(await validate({ ...incoming, memberPhone: "01000000001" }), "merged-send");
+    records[0].candidate = { ...historical, memberId: incoming.memberId };
+    assert.equal(await validate(incoming), "merged-send", "same current ID with separate cases is still one recipient");
+    records[0].ms -= 1;
+    assert.equal(await validate(incoming), "");
+    records[0].ms = now;
+    records[0].candidate = { ...historical, payload: { ...historical.payload, remainingDays: "9" } };
+    assert.equal(await validate(incoming), "");
+    records[0].candidate = { ...historical, payload: { ...historical.payload, userTicketId: "different-issue" } };
+    assert.equal(await validate({ ...incoming, payload: { ...incoming.payload, userTicketId: "current-issue" } }), "");
+    records[0].candidate = { ...historical, studioId: "other" };
+    assert.equal(await validate(incoming), "");
+    records[0].candidate = { ...historical, memberPhone: "01000000002" };
+    assert.equal(await validate(incoming), "");
   } finally {
     Date.now = dateNow;
     refs.alimtalkSends = oldSends;
     refs.alimtalkCandidate = oldCandidate;
+  }
+});
+
+test("final expiry claim serializes aliases, retains unknown outcomes and allows distinct verified issues", async () => {
+  const expiry = ticketFactCandidateOptions(profile, target, "2026-09-30")[1];
+  const shared = { ...expiry, status: "processing" as const, queueLeaseId: "active",
+    ticketExpiryQueueGuarded: true,
+    payload: { ...expiry.payload, userTicketId: "", renewalCaseId: "new-case" } };
+  const moved = { ...shared, memberId: "older-id", memberPhone: "+82 10 0000 0001", candidateId: "older-draft", queueLeaseId: "other-live-lease",
+    payload: { ...shared.payload, renewalCaseId: "old-case" } };
+  const data = new Map<string, any>();
+  const save = (draft: typeof shared) => data.set("alimtalkCandidates/" + draft.candidateId, draft);
+  const originalRun = db.runTransaction;
+  const originalCandidates = refs.alimtalkCandidates;
+  refs.alimtalkCandidates = (() => ({
+    doc: (id: string) => ({ path: "alimtalkCandidates/" + id }),
+    where: (_field: string, _op: string, phones: string[]) => ({ get: async () => ({
+      docs: [...data].filter(([key, row]) => key.startsWith("alimtalkCandidates/") && phones.includes(row.memberPhone))
+        .map(([, row]) => ({ data: () => row })),
+    }) }),
+  })) as unknown as typeof refs.alimtalkCandidates;
+  let tail: Promise<unknown> = Promise.resolve();
+  db.runTransaction = (fn: (tx: any) => Promise<unknown>) => {
+    const next = tail.then(() => fn({
+      get: async ({ path }: { path: string }) => ({ data: () => data.get(path) }),
+      set: ({ path }: { path: string }, value: unknown) => data.set(path, value),
+      update: ({ path }: { path: string }, value: object) => data.set(path, { ...data.get(path), ...value }),
+    }));
+    tail = next.catch(() => {});
+    return next;
+  };
+  try {
+    save(shared);
+    save(moved);
+    const outcomes = await Promise.allSettled([claimTicketExpiryTransport(shared), claimTicketExpiryTransport(moved)]);
+    const errors = outcomes.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    assert.equal(errors.length, 1, errors.map(result => String(result.reason)).join("; "));
+    assert.match(String(errors[0].reason), /possible_duplicate_transport/);
+    const winner = outcomes[0].status === "fulfilled" ? shared : moved;
+    await assert.rejects(claimTicketExpiryTransport(winner), /prior_transport_review/);
+    await assert.rejects(claimTicketExpiryTransport({ ...shared, queueLeaseId: "expired" }), /dispatch_lease_changed/);
+    assert.equal(unresolvedExpiryCandidate(shared, { ...moved, status: "failed", attempts: 1,
+      ticketExpiryQueueGuarded: false, updatedAt: {toMillis:()=>Date.now()} as never }, Date.now()), true);
+    assert.equal(unresolvedExpiryCandidate(shared, moved, Date.now()), false);
+    const known = (key: string) => ({ ...shared, candidateId: key, queueLeaseId: key, payload: { ...shared.payload, userTicketId: key } });
+    data.clear();
+    for (const draft of [known("issued-A"), known("issued-B")]) {
+      save(draft);
+      await claimTicketExpiryTransport(draft);
+    }
+    const missing = { ...shared, payload: { ...shared.payload, expiresAt: "invalid date" } };
+    save(missing);
+    await assert.rejects(claimTicketExpiryTransport(missing), /identity_unverified/);
+    data.clear();
+    save(shared);
+    const release = await claimTicketExpiryTransport(shared);
+    assert.ok(release);
+    await release();
+    await claimTicketExpiryTransport(shared);
+  } finally {
+    db.runTransaction = originalRun;
+    refs.alimtalkCandidates = originalCandidates;
   }
 });
 
@@ -340,7 +428,9 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
   const urls: string[] = [], requests: any[] = [];
   const exports: { sendSolapiAlimtalk?: (c: AlimtalkCandidateDoc) => Promise<{ messageId: string }> } = {};
   let state: AlimtalkTemplateState;
+  let expiryClaimBlocked = false;
   const guardCalls: string[] = [];
+  class TicketExpiryTransportBlocked extends Error {}
   vm.runInNewContext(js, {
     exports, ALIMTALK_TEMPLATE_CHANNEL_IDS, ticketFactPayloadIssue, ticketFactTemplateIssue, ticketFactReplacementVariables,
     TICKET_NOTICE_POLICY: { pendingReason: "수강권 사실 안내 템플릿 검토 대기:" },
@@ -348,12 +438,19 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
     alimtalkTemplateReadiness: async () => ({ approved: state.status === "APPROVED", state }),
     assertCandidateDispatchAllowed: async (_: unknown, final: boolean) => { guardCalls.push(final ? "final" : "entry"); },
     assertMemberDispatchRequestAllowed: async () => { guardCalls.push("permission"); }, db: {},
+    isTicketExpiryNotice: (type: string) => type.endsWith("ticket_expiring"),
+    claimTicketExpiryTransport: async () => {
+      guardCalls.push("expiry-claim");
+      if (expiryClaimBlocked) throw new TicketExpiryTransportBlocked("claimed by alias");
+    },
+    TicketExpiryTransportBlocked,
     isHoldingNoticeCandidate: () => false, MEMBERSHIP_WELCOME_TEMPLATE: { templateId: "never" },
     normalizePhone: (s: string) => s.replace(/\D/g, ""),
     solapiAuthHeader: () => "synthetic-key-never-sent",
     SOLAPI_SEND_URL: "https://unit-test.invalid/send",
     fetch: async (url: string, options: { method: string; body: string }) => {
-      assert.deepEqual(guardCalls.slice(-3), ["entry", "permission", "final"]);
+      assert.deepEqual(guardCalls.slice(-3), requests.length === 0
+        ? ["entry", "permission", "final"] : ["final", "expiry-claim", "final"]);
       assert.equal(options.method, "POST");
       urls.push(url);
       requests.push(JSON.parse(options.body));
@@ -373,6 +470,10 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
     });
     assert.equal(requests[i].messages[0].kakaoOptions.variables["#{남은일수}"], "0");
     assert.equal(requests[i].allowDuplicates, false);
+    if (i === 1) {
+      expiryClaimBlocked = true;
+      await assert.rejects(send(c), /claimed by alias/);
+    }
     await assert.rejects(send({ ...c, payload: { ...c.payload, remainingDays: "" } }), /남은일수 원본 없음/);
     state = { ...state, imageId: "wrong" };
     await assert.rejects(send(c), /이미지 계약/);

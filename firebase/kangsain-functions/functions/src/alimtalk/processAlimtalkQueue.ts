@@ -32,6 +32,8 @@ import { ensureShortLink } from "../utils/shortLinks";
 import { ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
 import { isRetryableTemplateStatusIssue } from "./eligibility";
 import { alimtalkDedupeKey, normalizePhone } from "./dedupe";
+import { claimTicketExpiryTransport, TicketExpiryTransportBlocked } from "./ticketExpiryTransport";
+import { isTicketExpiryNotice } from "./ticketExpiryIdentity";
 import { targetEligibilityIssue as autoSendabilityIssue, targetDuplicateIssue as findCompletedDuplicateForCandidate,
   privateSurveySendabilityIssue, renewalCandidateSendabilityIssue, longAbsenceCandidateSendabilityIssue,
   instructorLessonConfirmationSendabilityIssue } from "./targetValidationChecks";
@@ -58,7 +60,7 @@ import {
 const SOLAPI_SEND_URL = "https://api.solapi.com/messages/v4/send-many/detail";
 const PROCESSING_STALE_MS = 10 * 60 * 1000;
 const RECOMMENDED_MEAL_ALREADY_SENT = "추천식단 이미 발송 완료";
-type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string };
+type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string; ticketExpiryQueueGuarded?: boolean };
 
 export class InstructorOrderAttendeePreflightError extends Error {}
 
@@ -347,6 +349,11 @@ export async function processAlimtalkQueue(): Promise<{
       });
       sent += 1;
     } catch (err) {
+      if (err instanceof TicketExpiryTransportBlocked) {
+        await reviewBlockedTicketExpiry(claimed, err);
+        deferred += 1;
+        continue;
+      }
       if (err instanceof InstructorOrderAttendeePreflightError) {
         if (!(await skipBlockedInstructorAllocation(claimed, err.message))) deferred += 1;
         continue;
@@ -671,6 +678,10 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     });
     return { processed: true, status: "sent", solapiMessageId: result.messageId };
   } catch (err) {
+    if (err instanceof TicketExpiryTransportBlocked) {
+      await reviewBlockedTicketExpiry(claimed, err);
+      return { processed: true, status: "deferred", lastError: err.message };
+    }
     if (err instanceof InstructorOrderAttendeePreflightError) {
       const recorded = await skipBlockedInstructorAllocation(claimed, err.message);
       return { processed: true, status: recorded ? "skipped" : "deferred",
@@ -741,6 +752,16 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     });
     return { processed: true, status: "failed", lastError: message };
   }
+}
+
+async function reviewBlockedTicketExpiry(candidate: DispatchCandidate, issue: TicketExpiryTransportBlocked) {
+  await db.runTransaction(async tx => {
+    const ref = refs.alimtalkCandidate(candidate.candidateId);
+    const current = (await tx.get(ref)).data() as DispatchCandidate | undefined;
+    if (!current || current.status !== "processing" || current.queueLeaseId !== candidate.queueLeaseId) return;
+    tx.update(ref, { status: "reviewed", queuedBy: null, reasonCode: issue.message,
+      lastError: "만료 안내 발송 근거 또는 기존 요청 확인 필요", updatedAt: nowTimestamp() });
+  });
 }
 
 async function safeReconcileMemberDispatchRequest(candidateId: string): Promise<void> {
@@ -1194,6 +1215,12 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc): Promise<A
     }
     if (current.status === "processing" && !isStaleProcessing(current)) return null;
     if (!["queued", "processing"].includes(current.status)) return null;
+    if (isTicketExpiryNotice(current.type) && !(current as DispatchCandidate).ticketExpiryQueueGuarded
+      && (current.status === "processing" || (current.attempts || 0) > 0 || current.reasonCode === "ticket_expiry_legacy_transport_review")) {
+      tx.update(ref, { status: "reviewed", queuedBy: null, reasonCode: "ticket_expiry_legacy_transport_review",
+        lastError: "이전 만료 안내 발송 결과 확인 필요", updatedAt: nowTimestamp() });
+      return null;
+    }
     const approvalIssue = await alimtalkApprovalClaimIssue(tx, current);
     if (approvalIssue) {
       tx.set(ref, {
@@ -1220,6 +1247,7 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc): Promise<A
     const next = {
       ...current,
       status: "processing" as const,
+      ...(isTicketExpiryNotice(current.type) ? { ticketExpiryQueueGuarded: true } : {}),
       attempts: current.attempts || 0,
       maxAttempts: current.maxAttempts || 2,
       queueLeaseId: randomBytes(16).toString("hex"),
@@ -1296,6 +1324,15 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
     }
   }
   await assertCandidateDispatchAllowed(candidate, true);
+  if (isTicketExpiryNotice(candidate.type)) {
+    const releaseProvenUnsent = await claimTicketExpiryTransport(candidate);
+    try {
+      await assertCandidateDispatchAllowed(candidate, true);
+    } catch (error) {
+      if (isMemberDispatchDeferred(error)) await releaseProvenUnsent?.();
+      throw error;
+    }
+  }
   try {
     const response = await fetch(SOLAPI_SEND_URL, options);
     const result = (await response.json().catch(() => ({}))) as SolapiSendResponse;
@@ -1311,7 +1348,7 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc): Promise<{ mes
     };
   } catch (error) {
     // A typed error from an invoked provider is no longer proof that no POST occurred.
-    if (isMemberDispatchDeferred(error) || error instanceof MemberDispatchRequestBlockedError
+    if (error instanceof TicketExpiryTransportBlocked || isMemberDispatchDeferred(error) || error instanceof MemberDispatchRequestBlockedError
       || error instanceof InstructorOrderAttendeePreflightError)
       throw new Error("member_dispatch_error_after_transport_started", { cause: error });
     throw error;
