@@ -21,8 +21,11 @@ import { summarizeCurrentSettlementOperation } from "./lib/monthly-settlement-op
 import { dedupeSettlementSourceRows } from "./lib/monthly-settlement-source.mjs";
 import { readSettlementSheetPointerFile, loadCanonicalSettlementReferences } from "./lib/monthly-settlement-reference-reader.mjs";
 import { prepareMonthlySettlementFinalization, applyMonthlySettlementFinalization } from "./lib/monthly-settlement-finalization.mjs";
-import { settlementRecipientCss } from "./lib/settlement-recipient-template.mjs";
-import { renderStandardPayrollDocument, PAYROLL_TERMS } from "./lib/settlement-payroll-presentation.mjs";
+import { settlementLogoDataUrl, settlementRecipientCss } from "./lib/settlement-recipient-template.mjs";
+import {
+  PAYROLL_TERMS, readSettlementRegularGross, renderInlinePayrollStatement, renderStandardPayrollDocument,
+  settlementInlineStatementsCss,
+} from "./lib/settlement-payroll-presentation.mjs";
 import { buildSettlementClassCounts, reconcileSettlementClassCounts, settlementClassCountPresentation } from "./lib/settlement-class-counts.mjs";
 import { buildSettlementPayoutIndex, readSettlementPayoutComponents, renderSettlementPayoutIndex, settlementPayoutIndexCss, PAYOUT_EXCLUDED_OWNER_NAME } from "./lib/settlement-payout-index.mjs";
 
@@ -97,10 +100,11 @@ async function main() {
     readFileSync(reviewIndex).equals(readFileSync(canonicalIndex)) &&
     readFileSync(reviewStatement).equals(readFileSync(statementXlsx)))
     throw new Error("reviewed_finalization_legacy_overwrite_forbidden");
+  if (existsSync(statementXlsx)) readStatementWorkbook(statementXlsx, ym);
   if (rebuildFromRaw || !existsSync(statementXlsx)) checkPreviousReviewedPayroll(rootDir, shiftYyyyMm(ym, -1));
   mkdirSync(targetDir, { recursive: true });
   await ensureInputWorkbooks();
-  const statement = readStatementWorkbook(statementXlsx);
+  const statement = readStatementWorkbook(statementXlsx, ym);
   const lessonSource = findMonthlySourceFile('수업매출원본데이터', '수업매출_현황', monthDateRange(ym));
   if (!lessonSource) throw new Error('SETTLEMENT_CLASS_COUNTS_SOURCE_MISSING');
   const classCounts = buildSettlementClassCounts(readWorkbookObjects(lessonSource).map(row => mapRawLessonRow(row, path.basename(lessonSource))), ym);
@@ -116,17 +120,21 @@ async function main() {
   summary.lessonTotal = statement.instructors.reduce((sum, row) => sum + row.classCounts.lessonSessions, 0);
   summary.privateSettlementUnits = statement.instructors.reduce((sum, row) => sum + row.classCounts.privateSettlementUnits, 0);
   const payoutIndex = buildSettlementPayoutIndex(statement.instructors, ym);
-  const files = [];
-  for (const instructor of statement.instructors) {
-    const html = renderInstructorHtml({ ym, instructor, generatedAt: new Date() });
+  const generatedAt = new Date();
+  const files = statement.instructors.map((instructor) => {
+    const document = instructorPayrollDocument({ ym, instructor, generatedAt });
     const fileName = `아카이브 정산명세서 ${ym} ${instructor.name}.html`;
-    const outputPath = path.join(targetDir, fileName);
-    if (apply) writeFileSync(outputPath, html);
-    files.push({ name: instructor.name, fileName, payout: instructor.finalPayout });
-  }
-  const indexHtml = renderIndexHtml({ ym, summary, files, payoutIndex, generatedAt: new Date() });
+    return {
+      fileName, html: renderStandardPayrollDocument(document),
+      detail: renderInlinePayrollStatement(document, { excludedOwner: instructor.name.normalize('NFC') === PAYOUT_EXCLUDED_OWNER_NAME }),
+    };
+  });
+  const indexHtml = renderIndexHtml({ ym, summary, files, payoutIndex, generatedAt });
   const indexPath = path.join(targetDir, `아카이브 정산명세서 ${ym}_INDEX.html`);
-  if (apply) writeFileSync(indexPath, indexHtml);
+  if (apply) {
+    for (const { fileName, html } of files) writeFileSync(path.join(targetDir, fileName), html);
+    writeFileSync(indexPath, indexHtml);
+  }
 
   const result = {
     ok: true,
@@ -838,10 +846,14 @@ function buildAdjustmentText({ regularGrossDeduction, lessonPay }) {
   return lines.join("\n");
 }
 
-function readStatementWorkbook(filePath) {
+function readStatementWorkbook(filePath, settlementMonth) {
   const wb = XLSX.readFile(filePath, { cellDates: true });
   const info = rows(wb, "강사정보");
   const ledger = rows(wb, "정산대장");
+  const period = /^(20\d{2})년\s*(\d{1,2})월(?:\s|$)/.exec(clean(ledger[0]?.[0]));
+  if (period && period[1] + period[2].padStart(2, "0") !== settlementMonth)
+    throw new Error("SETTLEMENT_STATEMENT_MONTH_MISMATCH");
+  const ledgerHeaders = period ? ledger.slice(2, 4) : [];
   const infoByName = new Map();
   for (const row of info.slice(4)) {
     const name = clean(row[1]);
@@ -882,6 +894,7 @@ function readStatementWorkbook(filePath) {
       const freelancerPayout = money(row[freelancerPayoutIndex]);
       const combinedPayout = money(row[combinedPayoutIndex]);
       const regularPayout = money(row[regularPayoutIndex]);
+      const regularGross = readSettlementRegularGross(ledgerHeaders, row, row[regularPayoutIndex], regularPayoutIndex);
       const finalPayout = combinedPayout || freelancerPayout;
       return {
         ...base,
@@ -901,6 +914,7 @@ function readStatementWorkbook(filePath) {
         freelancerPayout,
         combinedPayout,
         regularPayout,
+        regularGross,
         finalPayout,
         payoutSourceVerified: true,
       };
@@ -912,7 +926,7 @@ function readPreviousSummary(root, currentYm) {
   const previousYm = shiftYyyyMm(currentYm, -1);
   const previousFile = path.join(root, previousYm, `아카이브 정산명세서 ${previousYm}.xlsx`);
   if (!existsSync(previousFile)) return null;
-  const statement = readStatementWorkbook(previousFile);
+  const statement = readStatementWorkbook(previousFile, previousYm);
   return {
     month: previousYm,
     totalPayout: statement.instructors.reduce((sum, row) => sum + row.finalPayout, 0),
@@ -978,9 +992,10 @@ function renderIndexHtml({ ym, summary, files, payoutIndex, generatedAt }) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ARCHIVE PILATES ${title}</title>
-  <style>${baseCss()}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px;margin-top:24px}.summary-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px}.summary-card b{display:block;font-size:26px;margin-top:6px}.summary-card .sub{color:var(--muted);font-size:13px}.up{color:#0f7b50}.down{color:#bf3b21}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;margin-top:20px}.cards .card{display:flex;justify-content:space-between;gap:12px;text-decoration:none;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px}.cards span{color:var(--accent-dark);font-weight:900}.section-title{margin:30px 0 0;font-size:22px}</style>
+  <style>${baseCss()}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px;margin-top:24px}.summary-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px}.summary-card b{display:block;font-size:26px;margin-top:6px}.summary-card .sub{color:var(--muted);font-size:13px}.section-title{margin:30px 0 0;font-size:22px}${settlementInlineStatementsCss()}</style>
 </head>
 <body><main><article class="statement">
+  <img class="brand-mark" src="${settlementLogoDataUrl}" alt="ARCHIVE PILATES 공식 로고" width="62" height="62">
   <div class="eyebrow">ARCHIVE PILATES</div>
   <h1>${escapeHtml(title)}</h1>
   <p class="muted">${escapeHtml(title)} · 생성일 ${formatDate(generatedAt)}</p>
@@ -993,16 +1008,14 @@ function renderIndexHtml({ ym, summary, files, payoutIndex, generatedAt }) {
     <div class="summary-card"><span class="label">총수업 수</span><b>${formatCount(summary.totalClassCount)}회</b><span class="sub">그룹 + 프라이빗</span></div>
     <div class="summary-card"><span class="label">월 그룹 평균</span><b>${formatNumber(summary.monthlyGroupAverage, 2)}명</b><span class="sub">출석 인원 기준</span></div>
   </section>
-  <h2 class="section-title">강사별 명세서</h2>
-  <section class="cards">
-    ${files
-      .map((file) => `<a class="card" href="${encodeURI(file.fileName)}"><strong>${escapeHtml(file.name)}</strong><span>${file.name.normalize('NFC') === PAYOUT_EXCLUDED_OWNER_NAME ? '사업주 · 송금 제외' : formatWon(file.payout)}</span></a>`)
-      .join("")}
+  <section aria-labelledby="instructor-statements">
+    <h2 id="instructor-statements" class="section-title">강사별 명세서</h2>
+    ${files.map((file) => file.detail).join("")}
   </section>
 </article></main></body></html>`;
 }
 
-function renderInstructorHtml({ ym, instructor, generatedAt }) {
+function instructorPayrollDocument({ ym, instructor, generatedAt }) {
   const displayRole = instructorRole(instructor.name, instructor.role);
   const classes = settlementClassCountPresentation(instructor.classCounts);
   const adjustmentRows = parseAdjustmentRows(instructor);
@@ -1016,13 +1029,18 @@ function renderInstructorHtml({ ym, instructor, generatedAt }) {
     payrollRow(PAYROLL_TERMS.freelanceDeductions, "소득세 + 지방소득세", instructor.deductionTotal),
     payrollRow(PAYROLL_TERMS.freelanceNet, "보수총액 - 원천징수 합계", instructor.freelancerPayout, true),
   ];
-  const regularRows = instructor.regularPayout ? [payrollRow(PAYROLL_TERMS.regularNet, "", instructor.regularPayout, true)] : [];
+  const hasRegular = instructor.regularPayout > 0 || instructor.regularGross !== null;
+  const regularNetRow = payrollRow(PAYROLL_TERMS.regularNet, "", instructor.regularPayout, true);
+  const regularRows = hasRegular ? [
+    ...(instructor.regularGross === null ? [] : [payrollRow(PAYROLL_TERMS.regularGross, "", instructor.regularGross)]),
+    regularNetRow,
+  ] : [];
   const payoutRows = [
-    ...regularRows,
+    ...(hasRegular ? [regularNetRow] : []),
     payrollRow(PAYROLL_TERMS.freelanceNet, "", instructor.freelancerPayout),
     payrollRow(PAYROLL_TERMS.total, "", instructor.finalPayout, true),
   ];
-  return renderStandardPayrollDocument({
+  return {
     month: ym, name: instructor.name, role: displayRole,
     issuedAt: formatDate(generatedAt), totalClasses: classes.totalClasses,
     payout: formatWon(instructor.finalPayout),
@@ -1038,7 +1056,7 @@ function renderInstructorHtml({ ym, instructor, generatedAt }) {
       ...(instructor.bank ? [`지급 계좌: ${instructor.bank} · ${String(instructor.account || '')} · ${instructor.accountHolder || instructor.name}`] : []),
       '본 명세서는 ARCHIVE PILATES 내부 정산 기준에 따라 작성되었습니다.',
     ],
-  });
+  };
 }
 
 function payrollRow(label, description, value, highlight = false) {
