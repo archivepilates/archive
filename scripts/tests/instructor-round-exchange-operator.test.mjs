@@ -7,13 +7,16 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   parseRoundExchangeArgs, planInstructorRoundExchange, readRoundExchangeImwebEvidence, readRoundExchangeProofFile,
-  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange,
+  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange, planJointInstructorRoundExchange,
 } from '../lib/instructor-round-exchange-operator.mjs';
-import { IMWEB_LESSON_POLICY as policy, orderFingerprint, orderLedgerId } from '../lib/imweb-instructor-order-policy.mjs';
+import { IMWEB_LESSON_POLICY as policy, orderFingerprint, orderLedgerId,
+  createInstructorOrderAttendeeResolution, INSTRUCTOR_ORDER_JOINT_HOLD_REASON } from '../lib/imweb-instructor-order-policy.mjs';
 import {
   INSTRUCTOR_LESSON_TICKET_NAME as ticketName, INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID as templateId,
   instructorLessonRegistrationId,
 } from '../lib/instructor-lesson-registration-contract.mjs';
+
+import { importInstructorOrder, resolvedPaymentMethodIssue } from '../lib/imweb-instructor-orders.mjs';
 
 const now = new Date('2026-12-09T12:00:00.000Z');
 const seenAt = new Date(+now - 1000).toISOString();
@@ -77,16 +80,25 @@ function fixture() {
 }
 
 function fakeDb(fixture) {
-  const docs = new Map(Object.entries(roots).map(([name, root]) => [root + '/' + registrationId, structuredClone(fixture.state[name])]));
+  const docs = new Map(Object.entries(roots).filter(([kind]) => fixture.state[kind])
+    .map(([name, root]) => [root + '/' + registrationId, structuredClone(fixture.state[name])]));
   docs.set(ledgerPath, structuredClone(fixture.state.ledger));
+  for (const row of fixture.state.rows || []) for (const [kind, root] of Object.entries(roots)) {
+    if (row[kind]) docs.set(root + '/' + row.registration.registrationId, structuredClone(row[kind]));
+  }
+  const snapshot = ([ref, value]) => ({ id: ref.split('/').at(-1), ref: { ref }, exists: value !== undefined, data: () => structuredClone(value) });
+  const doc = ref => ({ ref, get: async () => snapshot([ref, docs.get(ref)]) });
+  function query(root, field, op, value, count = 1000) {
+    return { root, field, op, value, limit: count };
+  }
   const calls = [];
   return { docs, calls,
-    doc: ref => ({ ref }),
-    collection: root => ({ where: (field, op, value) => ({ limit: limit => ({ root, field, op, value, limit }) }) }),
-    async runTransaction(callback, options) {
+    doc,
+    collection: root => ({ doc: id => doc(root + '/' + id), where: (field, op, value) =>
+      ({ ...query(root, field, op, value), limit: limit => query(root, field, op, value, limit) }) }),
+    async runTransaction(callback, options = {}) {
       const call = { options, reads: [], updates: [] };
       calls.push(call);
-      const snapshot = ([ref, value]) => ({ id: ref.split('/').at(-1), exists: value !== undefined, data: () => structuredClone(value) });
       const result = await callback({
         get(target) {
           assert.equal(call.updates.length, 0);
@@ -95,7 +107,8 @@ function fakeDb(fixture) {
             return snapshot([target.ref, docs.get(target.ref)]);
           }
           assert.equal(target.op, '==');
-          const found = [...docs].filter(([key, value]) => key.startsWith(target.root + '/') && value[target.field] === target.value)
+          const found = [...docs].filter(([key, value]) => key.startsWith(target.root + '/')
+            && target.field.split('.').reduce((store, field) => store?.[field], value) === target.value)
             .slice(0, target.limit).map(snapshot);
           call.reads.push(target.root + '?' + target.value);
           return { docs: found, empty: found.length === 0 };
@@ -103,9 +116,23 @@ function fakeDb(fixture) {
         update(target, patch) {
           assert.equal(options.readOnly, undefined);
           call.updates.push([target.ref, structuredClone(patch)]);
+          if (fixture.failWriteAt === call.updates.length) throw new Error('injected transaction failure');
+        },
+        set(target, patch, { merge } = {}) {
+          assert.equal(merge, true);
+          call.updates.push([target.ref, structuredClone(patch)]);
         },
       });
-      for (const [ref, patch] of call.updates) docs.set(ref, { ...docs.get(ref), ...patch });
+      for (const [ref, patch] of call.updates) {
+        const data = structuredClone(docs.get(ref));
+        for (const [key, value] of Object.entries(patch)) {
+          const parts = key.split('.'), name = parts.pop();
+          let owner = data;
+          for (const part of parts) owner = owner[part];
+          owner[name] = value;
+        }
+        docs.set(ref, data);
+      }
       return result;
     },
   };
@@ -305,4 +332,159 @@ test('requires a fresh owner-only single regular proof file beneath canonical op
   } finally {
     await rm(base, { recursive: true, force: true });
   }
+});
+
+function jointFixture() {
+  const f = fixture(), { order, itemRead, sectionRead } = f.imweb;
+  const secondPhone = '01000000002', secondName = 'Synthetic Second Learner';
+  const secondId = instructorLessonRegistrationId(studioId, secondPhone, fromLessonDate);
+  order.totalPaymentPrice = order.payments[0].paidPrice = price * 2;
+  order.sections[0].sectionItems[0].qty = sectionRead.sectionItems[0].qty = itemRead.qty = 2;
+  const prior = structuredClone(order);
+  prior.sections[0].orderSectionStatus = 'SHIPPING_COMPLETE';
+  delete prior.sections[0].exchangeInfo;
+  prior.sections[0].sectionItems[0].productInfo.optionInfo.수강일 = '2027년 1월 9일(토)';
+  const resolution = createInstructorOrderAttendeeResolution(prior, [
+    { memberName: name, memberPhone: phone }, { memberName: secondName, memberPhone: secondPhone },
+  ], { actor: 'synthetic-operator', basis: 'synthetic purchase and allocation', now });
+  f.scope.registrationIds = resolution.attendees.map(a => a.registrationId);
+  delete f.scope.registrationId;
+  const person = structuredClone(f.native.proof.members[0]);
+  person.registrationId = secondId;
+  Object.assign(person.member.member, { memberId: '990002', name: secondName, phone: secondPhone });
+  Object.assign(person.ticketRead.tickets[0], { memberId: '990002', userTicketId: '991002' });
+  f.native.proof.members.push(person);
+  const initial = { ...f.state, formClaims: [registrationId] };
+  const additional = structuredClone(initial);
+  for (const row of [additional.registration, additional.registration.externalOrder, additional.job, additional.job.externalOrder]) {
+    Object.assign(row, { registrationId: secondId, memberName: secondName, memberPhone: secondPhone });
+  }
+  Object.assign(additional.registration.evidence, { studiomateMemberId: '990002', ticketId: '991002',
+    confirmationCandidateId: 'synthetic-second-candidate', confirmationSolapiMessageId: 'synthetic-second-message' });
+  delete additional.registration.evidence.eformsignDocumentId;
+  Object.assign(additional.job, { jobId: secondId, studiomateMemberId: '990002', ticketId: '991002', mode: 'returning_member' });
+  Object.assign(additional.job.ticketIssueReceipt, { memberId: '990002', ticketId: '991002' });
+  additional.registration.mode = 'returning_member';
+  additional.registration.steps.eformsign.status = 'not_required';
+  additional.form = undefined;
+  additional.formClaims = [];
+  const rows = [initial, additional];
+  for (const row of rows) {
+    Object.assign(row.registration, { lastError: INSTRUCTOR_ORDER_JOINT_HOLD_REASON,
+      orderAllocation: { resolutionKey: resolution.resolutionKey } });
+    for (const source of [row.job.externalOrder, row.registration.externalOrder]) {
+      Object.assign(source, { quantity: 2, totalPaidAmount: price * 2, attendeeResolutionKey: resolution.resolutionKey });
+    }
+  }
+  f.state = { rows, ledger: { ...f.state.ledger, paymentAmount: price * 2, fingerprint: resolution.sourceFingerprint,
+    reason: INSTRUCTOR_ORDER_JOINT_HOLD_REASON, registrationIds: [...f.scope.registrationIds],
+    attendeeResolution: { ...resolution, status: 'blocked' }, lastObservedFingerprint: orderFingerprint(order) } };
+  return f;
+}
+
+test('joint operator and normal order replay move the exact two existing attendees without new work', async () => {
+  const f = jointFixture(), db = fakeDb(f);
+  const snapshot = () => structuredClone(db.docs);
+  const initial = snapshot();
+  const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+  const flags = args.filter(a => !a.startsWith('--registration-id='));
+  assert.deepEqual(parseRoundExchangeArgs([...flags, '--registration-ids=' + [...f.scope.registrationIds].reverse().join(',')]).registrationIds,
+    f.scope.registrationIds);
+  for (const value of [
+    [registrationId], [registrationId, registrationId], [...f.scope.registrationIds, 'ilr_' + 'f'.repeat(24)],
+  ]) assert.throws(() => parseRoundExchangeArgs([...flags, '--registration-ids=' + value.join(',')]), { code: 'EXACT_SCOPE_REQUIRED' });
+  assert.throws(() => parseRoundExchangeArgs([...args, '--registration-ids=' + f.scope.registrationIds.join(',')]), { code: 'EXACT_SCOPE_REQUIRED' });
+  const preview = await run(f.scope);
+  assert.equal(preview.status, 'dry_run');
+  assert.equal(preview.attendeeCount, 2);
+  assert.deepEqual(snapshot(), initial);
+  for (const secret of [...f.scope.registrationIds, orderNo, name, phone]) assert.ok(!JSON.stringify(preview).includes(secret));
+  const applyScope = { ...f.scope, apply: true, digest: preview.digest };
+  f.failWriteAt = 3;
+  await assert.rejects(run(applyScope), /injected transaction failure/);
+  assert.deepEqual(snapshot(), initial, 'both markers roll back if the ledger cannot be written');
+  f.failWriteAt = 0;
+  assert.equal((await run(applyScope)).status, 'applied');
+  assert.equal((await run(applyScope)).status, 'already_applied');
+  assert.deepEqual([...db.docs.keys()], [...initial.keys()]);
+  const ledger = db.docs.get(ledgerPath);
+  assert.equal(ledger.paymentAmount, 160000);
+  assert.deepEqual(ledger.attendeeResolution, initial.get(ledgerPath).attendeeResolution);
+  for (const learner of ledger.jointRoundCorrection.attendees) {
+    const regPath = roots.registration + '/' + learner.registrationId;
+    const { roundCorrection, ...original } = db.docs.get(regPath);
+    assert.deepEqual(original, initial.get(regPath));
+    assert.equal(original.ticketPrice, 80000);
+    assert.equal(roundCorrection.ticketId, learner.ticketId);
+    assert.equal(roundCorrection.toLessonDate, toLessonDate);
+    const jobPath = roots.job + '/' + learner.registrationId;
+    assert.deepEqual(db.docs.get(jobPath), initial.get(jobPath));
+    const formPath = roots.form + '/' + learner.registrationId;
+    assert.deepEqual(db.docs.get(formPath), initial.get(formPath));
+  }
+  const later = new Date(+now + policy.intervalMs);
+  const replay = await importInstructorOrder(db, f.imweb.order, { apply: true, now: later, tracked: true });
+  assert.ok(replay.roundCorrectionVerified && resolvedPaymentMethodIssue(replay));
+  assert.equal(db.docs.get(ledgerPath).jointRoundCorrection.sourceObservedAt, later.toISOString());
+  for (const id of f.scope.registrationIds) assert.equal(db.docs.get(roots.registration + '/' + id).roundCorrection.sourceObservedAt, later.toISOString());
+  const updated = snapshot();
+  for (const dry of [false, true]) {
+    const same = await importInstructorOrder(db, f.imweb.order, { apply: !dry, now: later, tracked: true });
+    assert.equal(same.roundCorrectionVerified, true);
+    assert.deepEqual(snapshot(), updated);
+  }
+  const change = structuredClone(f.imweb.order);
+  change.totalRefundedPrice = 80000;
+  const reviewed = await importInstructorOrder(db, change, { apply: true, now: later, tracked: true });
+  assert.equal(reviewed.status, 'review_required');
+  assert.equal(db.docs.get(ledgerPath).jointRoundCorrection.status, 'source_changed');
+  for (const id of f.scope.registrationIds) assert.equal(db.docs.get(roots.registration + '/' + id).roundCorrection.status, 'source_changed');
+  assert.equal((await importInstructorOrder(db, f.imweb.order, { apply: true, now: later, tracked: true })).status, 'review_required');
+  assert.deepEqual([...db.docs.keys()], [...initial.keys()]);
+});
+
+test('missing ticket, single-seat provider state, altered allocation or destination conflicts hold both', async t => {
+  const checks = [
+    ['one seat only', f => { f.imweb.order.sections[0].sectionItems[0].qty = 1; f.imweb.itemRead.qty = f.imweb.sectionRead.sectionItems[0].qty = 1; }, 'OFFLINE_PRODUCT_OR_DESTINATION_MISMATCH'],
+    ['one proof only', f => { f.native.proof.members.pop(); }, 'NATIVE_PROOF_STALE_OR_WRONG_SCOPE'],
+    ['old date still active for companion', f => { const [ticket] = f.native.proof.members[1].ticketRead.tickets;
+      f.native.proof.members[1].ticketRead.tickets.push({ ...ticket, userTicketId: '991003', availabilityStartAt: fromLessonDate, expireAt: fromLessonDate }); }, 'NATIVE_ORIGIN_TICKET_STILL_PRESENT'],
+    ['companion paid amount', f => { f.state.rows[1].job.ticketPrice = 160000; }, 'ORIGINAL_JOB_OR_ISSUE_RECEIPT_MISMATCH'],
+    ['companion destination', f => { f.native.proof.members[1].ticketRead.tickets[0].expireAt = fromLessonDate; }, 'NATIVE_TICKET_NOT_UNIQUE_ACTIVE_ON_DESTINATION'],
+    ['approval hash drift', f => { f.state.ledger.attendeeResolution.attendees[1].paidAmount = 160000; }, 'JOINT_ORDER_LEDGER_HOLD_OR_ALLOCATION_MISMATCH'],
+    ['buyer ledger link drift', f => { f.state.ledger.registrationId = f.state.rows[1].registration.registrationId; }, 'JOINT_ORDER_LEDGER_HOLD_OR_ALLOCATION_MISMATCH'],
+    ['source not observed', f => { f.state.ledger.lastObservedFingerprint = f.state.ledger.fingerprint; }, 'JOINT_ORDER_LEDGER_HOLD_OR_ALLOCATION_MISMATCH'],
+    ['both have same native ticket', f => { f.state.rows[1].registration.evidence.ticketId = ticketId;
+      f.state.rows[1].job.ticketId = f.state.rows[1].job.ticketIssueReceipt.ticketId = ticketId;
+      f.native.proof.members[1].ticketRead.tickets[0].userTicketId = ticketId; }, 'JOINT_NATIVE_IDENTITIES_NOT_DISTINCT'],
+    ['one store marker already present', f => { f.state.rows[1].registration.roundCorrection = null; }, 'EXISTING_CORRECTION_MISMATCH'],
+  ];
+  for (const [label, mutate, code] of checks) await t.test(label, () => {
+    const f = jointFixture(); mutate(f);
+    assert.throws(() => planJointInstructorRoundExchange(f), { code });
+  });
+  await t.test('companion already has a distinct destination correction', async () => {
+    const f = jointFixture(), db = fakeDb(f);
+    db.docs.set(roots.registration + '/ilr_' + 'f'.repeat(24),
+      { studioId, memberPhone: f.state.rows[1].registration.memberPhone, roundCorrection: { toLessonDate } });
+    await assert.rejects(runInstructorRoundExchange({ db, scope: f.scope, native: f.native,
+      readImweb: () => f.imweb, now: () => now }), { code: 'DESTINATION_RECORD_EXISTS_OR_UNVERIFIED' });
+    assert.deepEqual(db.calls[0].updates, []);
+  });
+});
+
+test('loss of only the second marker or a new companion reservation invalidates the joint replay', async t => {
+  for (const kind of ['lost-marker', 'new-destination']) await t.test(kind, async () => {
+    const f = jointFixture(), db = fakeDb(f);
+    const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+    const { digest } = await run(f.scope);
+    await run({ ...f.scope, apply: true, digest });
+    const companion = f.state.rows[1].registration;
+    if (kind === 'lost-marker') delete db.docs.get(roots.registration + '/' + companion.registrationId).roundCorrection;
+    else db.docs.set(roots.job + '/' + instructorLessonRegistrationId(studioId, companion.memberPhone, toLessonDate), { status: 'done' });
+    const result = await importInstructorOrder(db, f.imweb.order, { apply: true, now, tracked: true });
+    assert.equal(result.status, 'review_required');
+    assert.equal(db.docs.get(roots.registration + '/' + registrationId).roundCorrection.status, 'source_changed');
+    assert.equal(db.docs.get(ledgerPath).jointRoundCorrection.status, 'source_changed');
+  });
 });

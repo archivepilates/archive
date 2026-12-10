@@ -6,7 +6,8 @@ import {
   INSTRUCTOR_LESSON_TICKET_NAME as ticketName, INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID as formTemplate,
   instructorLessonRegistrationId, isInstructorMemberGrade, normalizeInstructorLessonPhone,
 } from './instructor-lesson-registration-contract.mjs';
-import { IMWEB_LESSON_POLICY as policy, expectedInstructorOrderUnitPrice, orderFingerprint, orderLedgerId } from './imweb-instructor-order-policy.mjs';
+import { IMWEB_LESSON_POLICY as policy, expectedInstructorOrderUnitPrice, orderFingerprint, orderLedgerId,
+  INSTRUCTOR_ORDER_JOINT_HOLD_REASON, hasIntactInstructorOrderAttendeeResolution } from './imweb-instructor-order-policy.mjs';
 
 export const ROUND_CORRECTION_POLICY = 'imweb_instructor_round_correction_v1';
 export const ROUND_EXCHANGE_PROOF_MAX_AGE_MS = 120_000;
@@ -24,6 +25,7 @@ const clock = value => value instanceof Date ? value.getTime() : NaN;
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const one = rows => Array.isArray(rows) && rows.length === 1;
+const pair = rows => Array.isArray(rows) && rows.length === 2;
 const amount = (value, expected) => value === expected || value === String(expected);
 const phone = value => matches(/^[+\d ().-]+$/, value) ? normalizeInstructorLessonPhone(value) : '';
 const name = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
@@ -63,7 +65,11 @@ function day(value) {
 }
 
 function validateScope(scope, now) {
-  requireEvidence(matches(orderNoPattern, scope?.orderNo) && matches(registrationIdPattern, scope?.registrationId)
+  const solo = matches(registrationIdPattern, scope?.registrationId) && scope.registrationIds === undefined;
+  const joint = scope?.registrationId === undefined && pair(scope?.registrationIds)
+    && scope.registrationIds.every(value => matches(registrationIdPattern, value))
+    && scope.registrationIds[0] !== scope.registrationIds[1];
+  requireEvidence(matches(orderNoPattern, scope?.orderNo) && (solo || joint)
     && day(scope.fromLessonDate) && day(scope.toLessonDate) && scope.fromLessonDate !== scope.toLessonDate,
   'EXACT_SCOPE_REQUIRED');
   if (now !== undefined) {
@@ -77,7 +83,8 @@ function validateScope(scope, now) {
 
 export function parseRoundExchangeArgs(argv) {
   const keys = new Map([
-    ['order-no', 'orderNo'], ['registration-id', 'registrationId'], ['from-date', 'fromLessonDate'],
+    ['order-no', 'orderNo'], ['registration-id', 'registrationId'], ['registration-ids', 'registrationIds'],
+    ['from-date', 'fromLessonDate'],
     ['to-date', 'toLessonDate'], ['proof', 'proofPath'], ['digest', 'digest'],
   ]);
   const parsed = { apply: false };
@@ -86,7 +93,7 @@ export function parseRoundExchangeArgs(argv) {
     const match = /^--([a-z-]+)=(.+)$/.exec(arg);
     const key = keys.get(match?.[1]);
     requireEvidence(key && !Object.hasOwn(parsed, key), 'INVALID_OR_DUPLICATE_FLAG');
-    parsed[key] = match[2];
+    parsed[key] = key === 'registrationIds' ? match[2].split(',').sort() : match[2];
   }
   validateScope(parsed);
   requireEvidence(path.isAbsolute(parsed.proofPath ?? ''), 'ABSOLUTE_PROOF_PATH_REQUIRED');
@@ -180,6 +187,7 @@ const optionBinding = item => ({
 });
 
 function orderBinding(evidence, scope, now) {
+  const quantity = scope.registrationIds ? 2 : 1;
   const { order, sectionRead, itemRead } = evidence || {};
   const { section, item } = sectionKeys(order, scope.orderNo);
   const expected = optionBinding(item);
@@ -210,7 +218,7 @@ function orderBinding(evidence, scope, now) {
   const optionMatch = /^2027년\s*(\d{1,2})월\s*(\d{1,2})일(?:\(([월화수목금토일])\))?$/.exec(option);
   const toDate = optionMatch && `2027-${optionMatch[1].padStart(2, '0')}-${optionMatch[2].padStart(2, '0')}`;
   const expectedWeekday = '일월화수목금토'[new Date(scope.toLessonDate + 'T00:00:00Z').getUTCDay()];
-  requireEvidence(item.qty === 1 && policy.productNos.some(no => amount(productNo, no))
+  requireEvidence(item.qty === quantity && policy.productNos.some(no => amount(productNo, no))
     && matches(offlineProduct, productName) && toDate === scope.toLessonDate
     && (!optionMatch[3] || optionMatch[3] === expectedWeekday), 'OFFLINE_PRODUCT_OR_DESTINATION_MISMATCH');
   const payment = order.payments?.[0], paidAt = instant(payment?.paymentCompleteTime);
@@ -218,14 +226,15 @@ function orderBinding(evidence, scope, now) {
   requireEvidence(price === 80_000 && expectedInstructorOrderUnitPrice(scope.fromLessonDate, policy) === price
     && one(order.payments) && payment?.paymentStatus === 'PAYMENT_COMPLETE' && payment.isCancel === 'N'
     && ['CARD', 'KAKAOPAY_DIRECT'].includes(payment.method)
-    && amount(payment.paidPrice, price) && amount(order.totalPaymentPrice, price)
+    && amount(payment.paidPrice, price * quantity) && amount(order.totalPaymentPrice, price * quantity)
     && paidAt >= Date.parse(policy.activatedAt) && paidAt <= clock(now), 'ORDER_PAYMENT_MISMATCH');
   const memberPhone = phone(order.ordererCall), memberName = name(order.ordererName);
   requireEvidence(/^010\d{8}$/.test(memberPhone) && memberName && memberName.length <= 40
-    && instructorLessonRegistrationId(policy.studioId, memberPhone, scope.fromLessonDate) === scope.registrationId,
+    && (scope.registrationIds || [scope.registrationId]).includes(
+      instructorLessonRegistrationId(policy.studioId, memberPhone, scope.fromLessonDate)),
   'ORDER_MEMBER_OR_ORIGIN_MISMATCH');
   return { memberPhone, memberName, price, paidAt, method: payment.method, productNo: Number(productNo),
-    productName, itemNo: item.orderSectionItemNo, sourceFingerprint: orderFingerprint(order) };
+    productName, quantity, itemNo: item.orderSectionItemNo, sourceFingerprint: orderFingerprint(order) };
 }
 
 function canonical(value) {
@@ -235,9 +244,11 @@ function canonical(value) {
 }
 
 function validateNativeProof(proof, scope, binding, memberId, ticketId, now) {
-  const checked = isoInstant(proof?.checkedAt), person = proof?.members?.[0];
+  const checked = isoInstant(proof?.checkedAt);
+  const people = (Array.isArray(proof?.members) ? proof.members : []).filter(p => p?.registrationId === scope.registrationId);
+  const person = people[0];
   const started = isoInstant(person?.checkedAt);
-  requireEvidence(proof?.source === nativeProofSource && one(proof.members) && person?.registrationId === scope.registrationId
+  requireEvidence(proof?.source === nativeProofSource && proof.members?.length === binding.quantity && one(people)
     && fresh(checked, clock(now)) && fresh(started, clock(now)) && started <= checked, 'NATIVE_PROOF_STALE_OR_WRONG_SCOPE');
   const identity = person.member, member = identity?.member;
   requireEvidence(identity?.status === 'verified' && identity.reason === 'exact_phone_match' && identity.matchCount === 1
@@ -256,6 +267,10 @@ function validateNativeProof(proof, scope, binding, memberId, ticketId, now) {
     && ticket.status === 'active' && ticket.active === true && ticket.usable === true
     && ticket.cancelled === false && ticket.refunded === false && ticket.isShared === false,
   'NATIVE_TICKET_NOT_UNIQUE_ACTIVE_ON_DESTINATION');
+  if (binding.quantity === 2) requireEvidence(!tickets.some(other => other.title === ticketName
+    && other.availabilityStartAt <= scope.fromLessonDate && other.expireAt >= scope.fromLessonDate
+    && other.cancelled !== true && other.refunded !== true && other.status !== 'cancelled' && other.status !== 'refunded'),
+  'NATIVE_ORIGIN_TICKET_STILL_PRESENT');
   const payment = ticket.payment, transaction = payment?.transactions?.[0];
   requireEvidence(payment?.verified === true && payment.complete === true && payment.status === 'paid'
     && payment.paidAmount === binding.price && payment.totalAmount === binding.price
@@ -276,32 +291,36 @@ export function roundExchangeRefs(db, scope, memberPhone) {
   return { source: refs(scope.registrationId), destination: refs(toId), ledger: db.doc('imwebInstructorLessonOrders/' + orderLedgerId(scope.orderNo)) };
 }
 
-export function planInstructorRoundExchange({ scope, imweb, native, state, now = new Date() }) {
-  validateScope(scope, now);
-  const binding = orderBinding(imweb, scope, now);
-  const { registration: r, job, form, ledger, destinationExists } = state || {};
+function boundOriginalAttendee({ scope, binding, registration: r, job, form, destinationExists, resolutionKey }) {
   requireEvidence(destinationExists === false, 'DESTINATION_RECORD_EXISTS_OR_UNVERIFIED');
-  const { memberName, memberPhone, itemNo, price, paidAt, method, sourceFingerprint } = binding;
+  const grouped = binding.quantity === 2;
+  if (grouped) requireEvidence(matches(hex, resolutionKey), 'JOINT_PROOF_OR_BINDING_INCOMPLETE');
+  const hold = grouped ? INSTRUCTOR_ORDER_JOINT_HOLD_REASON : holdReason;
+  const { memberName, memberPhone, itemNo, price, paidAt, method } = binding;
   const sameMember = row => name(row?.memberName) === memberName && phone(row?.memberPhone) === memberPhone;
   const original = row => row?.registrationId === scope.registrationId && row.lessonDate === scope.fromLessonDate && sameMember(row);
-  const originalOrder = row => original(row) && noAllocation(row) && row.orderNo === scope.orderNo && row.itemNo === itemNo
+  const allocation = row => grouped ? row?.attendeeResolutionKey === resolutionKey
+    && row.totalPaidAmount === price * 2 && row.quantity === 2 && !row.attendeeResolution : noAllocation(row);
+  const originalOrder = row => original(row) && allocation(row) && row.orderNo === scope.orderNo && row.itemNo === itemNo
     && row.productNo === binding.productNo && row.productName === binding.productName && row.paidAmount === price
     && row.paymentMethod === 'card' && row.sourcePaymentMethod === method && instant(row.paymentCompleteTime) === paidAt;
   const memberId = r?.evidence?.studiomateMemberId, ticketId = r?.evidence?.ticketId;
+  const returning = grouped && r?.mode === 'returning_member';
   requireEvidence(original(r) && r.studioId === policy.studioId && r.status === 'action_required'
-    && r.mode === 'new_member' && r.externalOrderReviewRequired === true && r.lastError === holdReason
+    && (r.mode === 'new_member' || returning) && r.externalOrderReviewRequired === true && r.lastError === hold
     && r.operatorChecks?.paymentConfirmed === false && r.operatorChecks.seatConfirmed === true
-    && noCancellation(r) && noAllocation(r) && idle(r) && !r.intakeOnly && !r.newMemberSimulation && !r.evidence?.newMemberSimulation
+    && noCancellation(r) && (grouped ? r.orderAllocation?.resolutionKey === resolutionKey : noAllocation(r)) && idle(r) && !r.intakeOnly && !r.newMemberSimulation && !r.evidence?.newMemberSimulation
     && (!r.courseKind || r.courseKind === 'standard') && r.source?.type === 'imweb_paid_order'
     && r.source.sourceId === scope.orderNo && r.source.itemNo === itemNo && r.source.siteCode === policy.siteCode
     && originalOrder(r.externalOrder) && r.ticketPrice === price && r.paymentMethod === 'card' && r.ticketName === ticketName
     && r.evidence.ticketPaymentAmount === price && matches(id, memberId) && matches(id, ticketId)
-    && ['member', 'ticket', 'confirmation', 'eformsign'].every(step => r.steps?.[step]?.status === 'verified')
+    && ['member', 'ticket', 'confirmation'].every(step => r.steps?.[step]?.status === 'verified')
+    && r.steps?.eformsign?.status === (returning ? 'not_required' : 'verified')
     && matches(codePattern, r.evidence.confirmationCandidateId) && matches(codePattern, r.evidence.confirmationSolapiMessageId),
   'ORIGINAL_HELD_REGISTRATION_MISMATCH');
   const receipt = job?.ticketIssueReceipt;
   requireEvidence(original(job) && job.jobId === scope.registrationId && job.studioId === policy.studioId
-    && job.mode === 'new_member' && job.status === 'done' && job.currentStep === 'complete'
+    && job.mode === r.mode && job.status === 'done' && job.currentStep === 'complete'
     && noCancellation(job) && noAllocation(job) && idle(job) && !job.externalOrderReviewRequired
     && originalOrder(job.externalOrder) && job.studiomateMemberId === memberId && job.ticketId === ticketId
     && job.ticketPrice === price && job.paymentMethod === 'card' && job.ticketName === ticketName
@@ -311,7 +330,8 @@ export function planInstructorRoundExchange({ scope, imweb, native, state, now =
       || (receipt.status === 'verified_by_operator_readback' && Number.isFinite(instant(receipt.checkedAt)))),
   'ORIGINAL_JOB_OR_ISSUE_RECEIPT_MISMATCH');
   const completion = form?.completionProof;
-  requireEvidence(original(form) && form.jobId === scope.registrationId && form.studioId === policy.studioId
+  requireEvidence(returning ? form === undefined && !r.evidence.eformsignDocumentId && !r.evidence.eformsignJobId
+    : original(form) && form.jobId === scope.registrationId && form.studioId === policy.studioId
     && form.status === 'done' && idle(form) && noCancellation(form) && form.ticketName === ticketName && form.ticketPrice === price
     && form.studiomateMemberId === memberId && matches(documentId, form.documentId)
     && form.documentId === r.evidence.eformsignDocumentId && Number.isFinite(instant(form.completedAt))
@@ -321,6 +341,16 @@ export function planInstructorRoundExchange({ scope, imweb, native, state, now =
       && completion.templateId === formTemplate && one(completion.recipients)
       && phone(completion.recipients[0].phone) === memberPhone && name(completion.recipients[0].name) === memberName)),
   'ORIGINAL_COMPLETED_FORM_MISMATCH');
+  return { memberId, ticketId };
+}
+
+export function planInstructorRoundExchange({ scope, imweb, native, state, now = new Date() }) {
+  validateScope(scope, now);
+  requireEvidence(!scope.registrationIds, 'EXACT_SCOPE_REQUIRED');
+  const binding = orderBinding(imweb, scope, now);
+  const { registration: r, job, form, ledger, destinationExists } = state || {};
+  const { memberId, ticketId } = boundOriginalAttendee({ scope, binding, registration: r, job, form, destinationExists });
+  const { itemNo, price, sourceFingerprint } = binding;
   requireEvidence(ledger?.orderNo === scope.orderNo && ledger.registrationId === scope.registrationId && ledger.itemNo === itemNo
     && ledger.paymentAmount === price && ledger.status === 'review_required' && ledger.reason === holdReason
     && noCancellation(ledger) && noAllocation(ledger) && ledger.fingerprint === sourceFingerprint
@@ -355,6 +385,7 @@ export async function runInstructorRoundExchange({ db, scope, native, readImweb,
   requireEvidence(scope.apply === true ? matches(hex, scope.digest) : scope.digest === undefined, 'APPLY_REQUIRES_EXACT_DRY_RUN_DIGEST');
   const imweb = await readImweb(scope.orderNo);
   const binding = orderBinding(imweb, scope, now());
+  if (scope.registrationIds) return runJointInstructorRoundExchange({ db, scope, imweb, binding, native, now });
   const refs = roundExchangeRefs(db, scope, binding.memberPhone);
   return db.runTransaction(async tx => {
     const { source, destination, ledger } = refs;
@@ -381,5 +412,123 @@ export async function runInstructorRoundExchange({ db, scope, native, readImweb,
         record, field: 'roundCorrection', from: 'absent', to: 'verified',
       })),
     };
+  }, scope.apply === true ? { maxAttempts: 1 } : { readOnly: true });
+}
+
+// A joint resolution is an immutable allocation of one paid order, not two payments.
+// Re-check its original identity and payment binding independently of any corrected date.
+export function jointRoundExchangeAttendees(ledger, scope, binding) {
+  const r = ledger?.attendeeResolution, ids = scope.registrationIds;
+  requireEvidence(pair(ids) && hasIntactInstructorOrderAttendeeResolution(r)
+    && !Object.hasOwn(ledger, 'roundCorrection') && noCancellation(ledger)
+    && ledger.status === 'review_required' && ledger.reason === INSTRUCTOR_ORDER_JOINT_HOLD_REASON
+    && ledger.orderNo === scope.orderNo && r.orderNo === scope.orderNo
+    && ledger.itemNo === binding.itemNo && r.itemNo === binding.itemNo
+    && r.lessonDate === scope.fromLessonDate && r.status === 'blocked'
+    && ledger.paymentAmount === binding.price * 2 && r.totalPaidAmount === ledger.paymentAmount
+    && ledger.fingerprint === r.sourceFingerprint && r.sourceFingerprint !== binding.sourceFingerprint
+    && ledger.lastObservedFingerprint === binding.sourceFingerprint
+    && pair(ledger.registrationIds) && ids.every(key => ledger.registrationIds.includes(key))
+    && pair(r.attendees) && r.attendees.every(a => matches(registrationIdPattern, a?.registrationId)
+      && ids.includes(a.registrationId) && a.memberName === name(a.memberName)
+      && !!a.memberName && a.memberName.length <= 40 && matches(/^010\d{8}$/, a.memberPhone)
+      && a.paidAmount === binding.price
+      && a.registrationId === instructorLessonRegistrationId(policy.studioId, a.memberPhone, r.lessonDate))
+    && new Set(r.attendees.map(a => a.registrationId)).size === 2
+    && r.attendees.some(a => a.registrationId === ledger.registrationId && a.memberPhone === binding.memberPhone
+      && a.memberName === binding.memberName)
+    && r.approval?.actor && r.approval.basis && Number.isFinite(isoInstant(r.approval.approvedAt)),
+  'JOINT_ORDER_LEDGER_HOLD_OR_ALLOCATION_MISMATCH');
+  return [...r.attendees].sort((a, b) => a.registrationId.localeCompare(b.registrationId));
+}
+
+const unmark = ({ roundCorrection: _one, jointRoundCorrection: _joint, ...rest }) => rest;
+export const JOINT_ROUND_CORRECTION_POLICY = 'imweb_instructor_joint_round_correction_v1';
+
+export function planJointInstructorRoundExchange({ scope, imweb, native, state, now = new Date() }) {
+  validateScope(scope, now);
+  const binding = orderBinding(imweb, scope, now);
+  const { ledger, rows: records } = state || {};
+  const attendees = jointRoundExchangeAttendees(ledger, scope, binding);
+  requireEvidence(pair(records) && matches(hex, native?.proofDigest), 'JOINT_PROOF_OR_BINDING_INCOMPLETE');
+  const resolutionKey = ledger.attendeeResolution.resolutionKey;
+  const common = {
+    studioId: policy.studioId, orderNo: scope.orderNo, itemNo: binding.itemNo,
+    fromLessonDate: scope.fromLessonDate, toLessonDate: scope.toLessonDate,
+    sourceFingerprint: binding.sourceFingerprint, attendeeResolutionKey: resolutionKey,
+  };
+  const rows = attendees.map(a => {
+    const matching = records.filter(row => row?.registration?.registrationId === a.registrationId);
+    requireEvidence(one(matching), 'JOINT_PROOF_OR_BINDING_INCOMPLETE');
+    const row = matching[0], { registration, job, form, destinationExists } = row;
+    const memberScope = { ...scope, registrationId: a.registrationId };
+    const memberBinding = { ...binding, memberName: a.memberName, memberPhone: a.memberPhone };
+    const needsForm = registration.mode === 'new_member';
+    requireEvidence(needsForm ? one(row.formClaims) && row.formClaims[0] === a.registrationId
+      : Array.isArray(row.formClaims) && row.formClaims.length === 0, 'ORIGINAL_FORM_NOT_UNIQUE');
+    const ids = boundOriginalAttendee({ scope: memberScope, binding: memberBinding,
+      registration, job, form, destinationExists, resolutionKey });
+    validateNativeProof(native.proof, memberScope, memberBinding, ids.memberId, ids.ticketId, now);
+    return { marker: { policy: ROUND_CORRECTION_POLICY, status: 'verified',
+      ...common, registrationId: a.registrationId, ...ids },
+    registration, job, form };
+  });
+  requireEvidence(new Set(rows.map(row => row.marker.memberId)).size === 2
+    && new Set(rows.map(row => row.marker.ticketId)).size === 2, 'JOINT_NATIVE_IDENTITIES_NOT_DISTINCT');
+  const joint = { policy: JOINT_ROUND_CORRECTION_POLICY, status: 'verified', ...common,
+    attendees: rows.map(({ marker: { registrationId, memberId, ticketId } }) => ({ registrationId, memberId, ticketId })) };
+  const alreadyApplied = Object.hasOwn(ledger, 'jointRoundCorrection')
+    || rows.some(row => Object.hasOwn(row.registration, 'roundCorrection'));
+  let dates = { verifiedAt: now.toISOString() };
+  if (alreadyApplied) {
+    const { verifiedAt, sourceObservedAt } = ledger.jointRoundCorrection || {};
+    requireEvidence(isoInstant(verifiedAt) <= clock(now) && (sourceObservedAt === undefined
+      || (isoInstant(sourceObservedAt) >= isoInstant(verifiedAt) && isoInstant(sourceObservedAt) <= clock(now))),
+    'EXISTING_CORRECTION_MISMATCH');
+    dates = { verifiedAt, ...(sourceObservedAt !== undefined ? { sourceObservedAt } : {}) };
+    requireEvidence(canonical(ledger.jointRoundCorrection) === canonical({ ...joint, ...dates })
+      && rows.every(row => canonical(row.registration.roundCorrection) === canonical({ ...row.marker, ...dates })),
+    'EXISTING_CORRECTION_MISMATCH');
+  }
+  const digest = sha(canonical({ joint, ledger: unmark(ledger), proofDigest: native.proofDigest,
+    sectionRead: imweb.sectionRead, itemRead: imweb.itemRead,
+    rows: rows.map(row => ({ marker: row.marker, registration: unmark(row.registration), job: row.job, form: row.form })) }));
+  return { digest, alreadyApplied, ledgerMarker: { ...joint, ...dates },
+    markers: rows.map(row => ({ ...row.marker, ...dates })) };
+}
+
+async function runJointInstructorRoundExchange({ db, scope, imweb, binding, native, now }) {
+  return db.runTransaction(async tx => {
+    const ledgerRef = db.doc('imwebInstructorLessonOrders/' + orderLedgerId(scope.orderNo));
+    const ledger = (await tx.get(ledgerRef)).data();
+    const attendees = jointRoundExchangeAttendees(ledger, scope, binding);
+    const corrected = await tx.get(db.collection('instructorLessonRegistrations').where('roundCorrection.toLessonDate', '==', scope.toLessonDate).limit(101));
+    requireEvidence(corrected.docs.length <= 100, 'DESTINATION_CORRECTION_QUERY_LIMIT');
+    const rows = await Promise.all(attendees.map(async a => {
+      const { source, destination } = roundExchangeRefs(db, { ...scope, registrationId: a.registrationId }, a.memberPhone);
+      const [r, job, form, formClaims, dReg, dJob, dForm, dClaims] = await Promise.all(
+        [source.registration, source.job, source.form, source.formClaims,
+          destination.registration, destination.job, destination.form, destination.formClaims].map(ref => tx.get(ref)),
+      );
+      return { ref: source.registration, registration: r.data(), job: job.data(), form: form.data(),
+        formClaims: formClaims.docs.map(d => d.id),
+        destinationExists: dReg.exists || dJob.exists || dForm.exists || !dClaims.empty
+          || corrected.docs.some(d => d.id !== a.registrationId && d.data()?.studioId === policy.studioId
+            && phone(d.data()?.memberPhone) === a.memberPhone) };
+    }));
+    const plan = planJointInstructorRoundExchange({ scope, imweb, native, now: now(), state: { ledger, rows } });
+    if (scope.apply === true) {
+      requireEvidence(plan.digest === scope.digest, 'DRY_RUN_DIGEST_MISMATCH');
+      if (!plan.alreadyApplied) {
+        rows.forEach((row, i) => tx.update(row.ref, { roundCorrection: plan.markers[i] }));
+        tx.update(ledgerRef, { jointRoundCorrection: plan.ledgerMarker });
+      }
+    }
+    return { status: plan.alreadyApplied ? 'already_applied' : scope.apply ? 'applied' : 'dry_run',
+      fromLessonDate: scope.fromLessonDate, toLessonDate: scope.toLessonDate, attendeeCount: 2,
+      digest: plan.digest, changes: plan.alreadyApplied ? [] : [
+        { record: 'registrations', count: 2, field: 'roundCorrection', from: 'absent', to: 'verified' },
+        { record: 'orderLedger', count: 1, field: 'jointRoundCorrection', from: 'absent', to: 'verified' },
+      ] };
   }, scope.apply === true ? { maxAttempts: 1 } : { readOnly: true });
 }

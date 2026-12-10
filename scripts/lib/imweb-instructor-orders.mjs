@@ -149,7 +149,8 @@ export function activeIdentities(registrations, holders, date, bookings, lecture
 
 export async function importInstructorOrder(db, order, { apply = false, now = new Date(), tracked = false } = {}) {
   const allocationLedger = await db.collection('imwebInstructorLessonOrders').doc(orderLedgerId(order.orderNo)).get();
-  if (allocationLedger.data()?.attendeeResolution && !allocationLedger.data()?.roundCorrection) {
+  const binding = allocationLedger.data();
+  if (binding && (Object.hasOwn(binding, 'jointRoundCorrection') || (binding.attendeeResolution && !binding.roundCorrection))) {
     const { reconcileInstructorOrderAttendees } = await import('./imweb-instructor-order-attendees.mjs');
     return reconcileInstructorOrderAttendees(db, order, { apply, now });
   }

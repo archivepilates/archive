@@ -15,6 +15,12 @@ function exactDate(value: unknown): value is string {
 // A correction retires only this historical registration's seat, not native tickets or bookings.
 export function verifiedInstructorRoundCorrection(row: Record<string, any> | null | undefined) {
   const p = row?.roundCorrection;
+  const allocation = p?.attendeeResolutionKey;
+  const validAllocation = allocation === undefined ? !row?.externalOrder?.attendeeResolutionKey
+    : typeof allocation === "string" && digest.test(allocation)
+      && row?.orderAllocation?.resolutionKey === allocation && row?.externalOrder?.attendeeResolutionKey === allocation
+      && row?.externalOrder?.quantity === 2 && row?.externalOrder?.paidAmount === 80000
+      && row?.externalOrder?.totalPaidAmount === 160000 && row?.ticketPrice === 80000;
   if (!row || !p || p.policy !== ROUND_CORRECTION_POLICY || p.status !== "verified"
     || row.status !== "action_required" || row.externalOrderReviewRequired !== true
     || row.cancellation || row.newMemberSimulation || row.evidence?.newMemberSimulation
@@ -26,7 +32,7 @@ export function verifiedInstructorRoundCorrection(row: Record<string, any> | nul
     || row.source?.type !== "imweb_paid_order" || row.source.sourceId !== p.orderNo
     || typeof p.itemNo !== "string" || !p.itemNo.startsWith(p.orderNo + "-")
     || row.source.itemNo !== p.itemNo || row.externalOrder?.itemNo !== p.itemNo
-    || row.externalOrder?.orderNo !== p.orderNo || row.externalOrder.attendeeResolutionKey
+    || row.externalOrder?.orderNo !== p.orderNo || !validAllocation
     || row.externalOrder.registrationId !== p.registrationId
     || row.lessonDate !== p.fromLessonDate || row.externalOrder.lessonDate !== p.fromLessonDate
     || !exactDate(p.fromLessonDate) || !exactDate(p.toLessonDate) || p.fromLessonDate === p.toLessonDate
@@ -41,7 +47,7 @@ export function verifiedInstructorRoundCorrection(row: Record<string, any> | nul
     || Date.parse(p.sourceObservedAt) < Date.parse(p.verifiedAt))) return null;
   return p as { policy: typeof ROUND_CORRECTION_POLICY; status: "verified"; studioId: string;
     registrationId: string; orderNo: string; itemNo: string; fromLessonDate: string; toLessonDate: string;
-    sourceFingerprint: string; memberId: string; ticketId: string; verifiedAt: string; sourceObservedAt?: string };
+    sourceFingerprint: string; memberId: string; ticketId: string; attendeeResolutionKey?: string; verifiedAt: string; sourceObservedAt?: string };
 }
 
 export function freshInstructorRoundCorrection(row: Record<string, any> | null | undefined, now = Date.now()) {

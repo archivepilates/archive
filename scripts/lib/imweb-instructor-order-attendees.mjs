@@ -1,9 +1,10 @@
 import { IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_JOINT_HOLD_REASON, createInstructorOrderAttendeeResolution,
-  validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint } from './imweb-instructor-order-policy.mjs';
+  validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint, assessInstructorOrder } from './imweb-instructor-order-policy.mjs';
 import { registrationDocument, activeIdentities } from './imweb-instructor-orders.mjs';
-import { normalizeInstructorLessonPhone } from './instructor-lesson-registration-contract.mjs';
+import { instructorLessonRegistrationId, normalizeInstructorLessonPhone } from './instructor-lesson-registration-contract.mjs';
 import { memberDispatchWindow } from './member-dispatch-window.mjs';
-import { hasInstructorRoundCorrectionClaim } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
+import { JOINT_ROUND_CORRECTION_POLICY, jointRoundExchangeAttendees } from './instructor-round-exchange-operator.mjs';
+import { ROUND_CORRECTION_POLICY, hasInstructorRoundCorrectionClaim, verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
 
 const ROUND_CORRECTION_QUERY_LIMIT = 101; // Include one result beyond the shared guard's 100-row limit.
 const collection = (db, name, id) => db.collection(name).doc(id);
@@ -24,6 +25,7 @@ export async function admitInstructorOrderAttendees(db, order, attendees,
     const old = ledger.data() || {};
     const rows = [];
     for (const ref of refs) rows.push({ ...ref, regSnap: await tx.get(ref.registration), jobSnap: await tx.get(ref.job) });
+    if (Object.hasOwn(old, 'jointRoundCorrection')) throw new Error('회차 정정 공동 승인 원장 보존: 재접수 금지');
     if (old.attendeeResolution) {
       if (old.attendeeResolution.resolutionKey !== resolution.resolutionKey || old.status !== 'queued') throw new Error('기존 다인 승인 변경·보류: 재승인 검토 필요');
       validateInstructorOrderAttendeeResolution(order, old.attendeeResolution, { now });
@@ -114,6 +116,9 @@ export async function reconcileInstructorOrderAttendees(db, order, { apply = fal
   const ledgerRef = collection(db, 'imwebInstructorLessonOrders', orderLedgerId(order.orderNo));
   return db.runTransaction(async tx => {
     const ledger = await tx.get(ledgerRef), data = ledger.data() || {}, resolution = data.attendeeResolution;
+    if (Object.hasOwn(data, 'jointRoundCorrection')) {
+      return observeJointRoundCorrection({ db, tx, ledgerRef, data, order, apply, now });
+    }
     if (!resolution || !Array.isArray(resolution.attendees) || resolution.attendees.length < 2) throw new Error('공동 승인 원장 구조 확인필요');
     const rows = [];
     for (const ref of refsFor(db, resolution)) {
@@ -144,4 +149,80 @@ export async function reconcileInstructorOrderAttendees(db, order, { apply = fal
     }
     return { status: 'review_required', orderNo: resolution.orderNo, reason };
   });
+}
+
+const jointReview = '공동 강사레슨 회차 정정 이후 주문·수강자 연결 변경: 신규 처리 보류';
+
+async function observeJointRoundCorrection({ db, tx, ledgerRef, data, order, apply, now }) {
+  const correction = data.jointRoundCorrection;
+  const fingerprint = orderFingerprint(order), orderNo = String(order.orderNo);
+  // The protected source rows are bounded even when the ledger has been corrupted. Never admit work here.
+  const ids = [...new Set([...(Array.isArray(data.registrationIds) ? data.registrationIds.slice(0, 2) : []),
+    ...(Array.isArray(correction?.attendees) ? correction.attendees.slice(0, 2).map(a => a?.registrationId) : [])])]
+    .filter(id => typeof id === 'string' && /^ilr_[a-f0-9]{24}$/.test(id));
+  const refs = ids.map(id => collection(db, 'instructorLessonRegistrations', id));
+  const rows = (await Promise.all(refs.map(ref => tx.get(ref)))).map((snap, i) => ({ ref: refs[i], row: snap.data() }));
+  let valid = false;
+  if (correction?.policy === JOINT_ROUND_CORRECTION_POLICY && correction.status === 'verified'
+    && correction.studioId === policy.studioId && correction.orderNo === orderNo
+    && correction.sourceFingerprint === fingerprint && ids.length === 2 && correction.attendees?.length === 2) {
+    const observed = assessInstructorOrder(order, { now });
+    let attendees;
+    // A source fingerprint covers the exact approved Imweb exchange; verify the original allocation and both live marker rows.
+    try {
+      attendees = jointRoundExchangeAttendees(data, { orderNo, registrationIds: ids, fromLessonDate: correction.fromLessonDate },
+        { itemNo: correction.itemNo, price: 80000, sourceFingerprint: fingerprint,
+          memberName: observed.memberName?.replace(/\s+/g, ' '), memberPhone: observed.memberPhone });
+    } catch { /* Missing or inconsistent source and allocation stays blocked. */ }
+    if (attendees && observed.itemNo === correction.itemNo && observed.lessonDate === correction.toLessonDate
+      && correction.attendeeResolutionKey === data.attendeeResolution.resolutionKey
+      && new Set(correction.attendees.map(a => a?.memberId)).size === 2
+      && new Set(correction.attendees.map(a => a?.ticketId)).size === 2) {
+      const destinationClaims = await tx.get(db.collection('instructorLessonRegistrations')
+        .where('roundCorrection.toLessonDate', '==', correction.toLessonDate).limit(ROUND_CORRECTION_QUERY_LIMIT));
+      const blockedByOtherClaim = destinationClaims.docs.length >= ROUND_CORRECTION_QUERY_LIMIT
+        || destinationClaims.docs.some(d => !ids.includes(d.id) && d.data()?.studioId === policy.studioId
+          && attendees.some(a => normalizeInstructorLessonPhone(d.data()?.memberPhone) === a.memberPhone));
+      const destinationsClear = await Promise.all(attendees.map(async a => {
+        const id = instructorLessonRegistrationId(policy.studioId, a.memberPhone, correction.toLessonDate);
+        const [registration, job, form] = await Promise.all(['instructorLessonRegistrations', 'studiomateInstructorLessonJobs',
+          'eformsignInstructorMemberJobs'].map(root => tx.get(collection(db, root, id))));
+        return !registration.exists && !job.exists && !form.exists;
+      }));
+      valid = !blockedByOtherClaim && destinationsClear.every(Boolean) && attendees.every(a => {
+        const original = rows.find(entry => entry.row?.registrationId === a.registrationId)?.row;
+        const marker = verifiedInstructorRoundCorrection(original);
+        const seat = correction.attendees.find(seat => seat?.registrationId === a.registrationId);
+        return marker && seat && original.lastError === INSTRUCTOR_ORDER_JOINT_HOLD_REASON
+          && normalizeInstructorLessonPhone(original.memberPhone) === a.memberPhone && original.memberName === a.memberName
+          && marker.orderNo === orderNo && marker.itemNo === correction.itemNo
+          && marker.attendeeResolutionKey === correction.attendeeResolutionKey && marker.fromLessonDate === correction.fromLessonDate
+          && marker.toLessonDate === correction.toLessonDate && marker.sourceFingerprint === fingerprint
+          && marker.memberId === seat.memberId && marker.ticketId === seat.ticketId
+          && marker.verifiedAt === correction.verifiedAt && marker.sourceObservedAt === correction.sourceObservedAt
+          && Date.parse(marker.sourceObservedAt ?? marker.verifiedAt) <= now.getTime();
+      });
+    }
+  }
+  if (valid) {
+    if (apply && now.getTime() - Date.parse(correction.sourceObservedAt ?? correction.verifiedAt) >= policy.intervalMs) {
+      const sourceObservedAt = now.toISOString();
+      for (const { ref } of rows) tx.update(ref, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
+      tx.update(ledgerRef, { 'jointRoundCorrection.sourceObservedAt': sourceObservedAt });
+    }
+    return { status: 'unchanged', orderNo, roundCorrectionVerified: true };
+  }
+  if (apply) {
+    for (const { ref, row } of rows) {
+      if (row?.source?.type === 'imweb_paid_order' && row.source?.sourceId === orderNo
+        && row.roundCorrection?.orderNo === orderNo && row.roundCorrection?.policy === ROUND_CORRECTION_POLICY
+        && row.roundCorrection?.status === 'verified') {
+        tx.update(ref, { 'roundCorrection.status': 'source_changed' });
+      }
+    }
+    if (correction && (correction.status !== 'source_changed' || correction.reviewSourceFingerprint !== fingerprint)) {
+      tx.update(ledgerRef, { 'jointRoundCorrection.status': 'source_changed', 'jointRoundCorrection.reviewSourceFingerprint': fingerprint });
+    }
+  }
+  return { status: 'review_required', orderNo, reason: jointReview };
 }

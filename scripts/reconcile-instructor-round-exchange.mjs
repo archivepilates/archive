@@ -10,7 +10,7 @@ import {
 
 const projectId = 'archive-pilates';
 const operator = 'archive-codex-operator@archive-pilates.iam.gserviceaccount.com';
-const usage = 'Usage: node scripts/reconcile-instructor-round-exchange.mjs --order-no=<order> --registration-id=<registration> --from-date=YYYY-MM-DD --to-date=YYYY-MM-DD --proof=<absolute-private-file> [--apply --digest=<dry-run-digest>]';
+const usage = 'Usage: node scripts/reconcile-instructor-round-exchange.mjs --order-no=<order> (--registration-id=<registration> | --registration-ids=<registration1>,<registration2>) --from-date=YYYY-MM-DD --to-date=YYYY-MM-DD --proof=<absolute-private-file> [--apply --digest=<dry-run-digest>]';
 
 async function openOperatorApp(root) {
   const keyPath = path.join(root, 'secrets/google/archive-codex-operator.json');
