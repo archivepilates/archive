@@ -382,3 +382,39 @@ test("empty lecture schedules include an empty roster", () => {
   assert.equal(summary.countSource, "none");
   assert.deepEqual(rosterOf(summary), []);
 });
+
+test("two seats from a joint paid order move once each; native discrepancies are still visible", () => {
+  const to = range.endDate;
+  const key = "b".repeat(64);
+  const base = correctionRow();
+  const rows = [1, 2].map(index => {
+    const registrationId = "ilr_" + String(index).repeat(24);
+    const memberId = String(220 + index), ticketId = String(880 + index);
+    return { ...base, ...registration(index, "action_required"), id: registrationId, registrationId, ticketPrice: 80_000,
+      orderAllocation: { resolutionKey: key },
+      externalOrder: { ...base.externalOrder, registrationId, attendeeResolutionKey: key, quantity: 2,
+        paidAmount: 80_000, totalPaidAmount: 160_000 },
+      evidence: { studiomateMemberId: memberId, ticketId },
+      roundCorrection: { ...base.roundCorrection, registrationId, memberId, ticketId, attendeeResolutionKey: key } };
+  });
+  const input = { ...range, studioId: "5330", now: correctionNow, officialDates: [date, to], registrations: rows,
+    lectures: [{ id: "destination", date: to, title: "강사레슨", startAt: to + "T13:00:00+09:00" }] };
+  const [origin, destination] = buildInstructorLessonScheduleSummaries(input);
+  assert.equal(origin.occupiedCount, 0);
+  assert.equal(destination.occupiedCount, 2);
+  assert.equal(destination.waitlistPromotionCapacity, 8);
+  assert.deepEqual(destination.roster?.map(seat => seat.memberId).sort(), rows.map(row => row.evidence.studiomateMemberId));
+  assert.ok(destination.roster?.every(seat => seat.canCancel === false && seat.registrationId === undefined));
+  const [withOldBooking, withDuplicateDestination] = buildInstructorLessonScheduleSummaries({ ...input,
+    bookings: [{ ...booking(1), memberId: rows[0].evidence.studiomateMemberId },
+      { ...booking(2), lectureDate: to, memberId: rows[1].evidence.studiomateMemberId }],
+    ticketHolders: [{ ...holder(2, to), memberId: rows[1].evidence.studiomateMemberId }],
+  });
+  assert.equal(withOldBooking.occupiedCount, 1);
+  assert.equal(withDuplicateDestination.occupiedCount, 2);
+  const [staleOrigin, staleDestination] = buildInstructorLessonScheduleSummaries({ ...input, now: correctionNow + 46 * 60_000 });
+  assert.equal(staleOrigin.occupiedCount, 2);
+  assert.equal(staleDestination.occupiedCount, 2);
+  const invalid = { ...rows[0], externalOrder: { ...rows[0].externalOrder, totalPaidAmount: 80_000 } };
+  assert.equal(buildInstructorLessonScheduleSummaries({ ...input, registrations: [invalid] })[0].occupiedCount, 1);
+});

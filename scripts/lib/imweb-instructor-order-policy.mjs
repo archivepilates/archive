@@ -119,6 +119,13 @@ const resolutionBinding = value => ({
   attendees: value.attendees,
 });
 
+export function hasIntactInstructorOrderAttendeeResolution(resolution) {
+  return resolution?.policy === INSTRUCTOR_ORDER_ATTENDEE_POLICY && resolution.version === 1
+    && resolution.studioId === IMWEB_LESSON_POLICY.studioId
+    && /^[a-f0-9]{64}$/.test(resolution.sourceFingerprint || '')
+    && resolution.resolutionKey === orderFingerprint(resolutionBinding(resolution));
+}
+
 export function createInstructorOrderAttendeeResolution(order, attendees, { actor, basis, now = new Date() } = {}) {
   if (!String(actor || '').trim() || !String(basis || '').trim()) throw new Error('실제 수강자 확인자·승인 근거 필요');
   if (!Array.isArray(attendees) || attendees.length < 2 || attendees.length > IMWEB_LESSON_POLICY.capacity) {
