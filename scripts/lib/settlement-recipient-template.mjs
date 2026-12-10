@@ -7,9 +7,8 @@ export const settlementLogoDataUrl = `data:image/png;base64,${logo.toString('bas
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 
 // Presentation only. Amounts, deductions and class allocation remain with the caller.
-export function renderSettlementRecipientDocument({month, name, role='강사', issuedAt,
-  paymentDate, totalClasses, payout, payoutLabel='최종 지급 기준액', payoutDescription='지급액',
-  metrics=[], sections=[], notes=[]}) {
+export function renderSettlementRecipientDocument({ month, issuedAt, paymentDate, notes = [], ...detail }) {
+  const { name, metrics = [] } = detail;
   if (!/^20\d{2}(0[1-9]|1[0-2])$/.test(month) || !name || metrics.length !== 4)
     throw new Error('Invalid settlement recipient presentation');
   const monthLabel = `${month.slice(0,4)}년 ${Number(month.slice(4))}월`;
@@ -19,13 +18,19 @@ export function renderSettlementRecipientDocument({month, name, role='강사', i
 <article class="statement" data-settlement-template="${SETTLEMENT_TEMPLATE}">
 <header class="brand-row"><div><img class="brand-mark" src="${settlementLogoDataUrl}" alt="ARCHIVE PILATES 공식 로고" width="62" height="62"><div class="eyebrow" style="margin-top:18px">ARCHIVE PILATES</div><h1>정산명세서</h1></div>
 <div class="meta"><strong>${monthLabel} 정산</strong>${issuedAt ? `작성일 ${escape(issuedAt)}<br>` : ''}${payday}</div></header>
-<section class="person"><div class="panel"><div class="label">${escape(role)}</div><div class="name">${escape(name)}</div><div class="role">총 수업 ${escape(totalClasses)}회</div></div>
-<div class="panel"><div class="label">${escape(payoutLabel)}</div><div class="total">${escape(payout)}</div><div class="role">${escape(payoutDescription)}</div></div></section>
-<section class="grid">${metrics.map(m=>`<div class="metric"><div class="label">${escape(m.label)}</div><div class="value${String(m.value).endsWith('원') ? ' money' : ''}">${escape(m.value)}</div>${(m.details || []).map(detail=>`<div class="metric-detail">${escape(detail)}</div>`).join('')}</div>`).join('')}</section>
-${sections.map(s=>`<section>${s.heading ? `<h2>${escape(s.heading)}</h2>` : ''}${s.html}</section>`).join('')}
+  ${renderSettlementRecipientDetail(detail)}
 ${notes.length ? `<section><ul class="note-list">${notes.map(n=>`<li>${escape(n)}</li>`).join('')}</ul></section>` : ''}
 <footer class="footer"><span>ARCHIVE PILATES</span><span>${SETTLEMENT_PAYDAY_RULE}</span><span>정산 관련 문의는 운영자에게 확인해 주세요.</span></footer>
 </article></main></body></html>`;
+}
+
+// The inline index intentionally excludes the standalone notes, including payment-account details.
+export function renderSettlementRecipientDetail({name, role='강사', totalClasses, payout,
+  payoutLabel='최종 지급 기준액', payoutDescription='지급액', metrics=[], sections=[]}) {
+  return `<section class="person"><div class="panel"><div class="label">${escape(role)}</div><div class="name">${escape(name)}</div><div class="role">총 수업 ${escape(totalClasses)}회</div></div>
+<div class="panel"><div class="label">${escape(payoutLabel)}</div><div class="total">${escape(payout)}</div><div class="role">${escape(payoutDescription)}</div></div></section>
+<section class="grid">${metrics.map(m=>`<div class="metric"><div class="label">${escape(m.label)}</div><div class="value${String(m.value).endsWith('원') ? ' money' : ''}">${escape(m.value)}</div>${(m.details || []).map(detail=>`<div class="metric-detail">${escape(detail)}</div>`).join('')}</div>`).join('')}</section>
+${sections.map(s=>`<section>${s.heading ? `<h2>${escape(s.heading)}</h2>` : ''}${s.html}</section>`).join('')}`;
 }
 
 export function settlementRecipientCss() {

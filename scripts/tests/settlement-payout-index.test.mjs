@@ -60,9 +60,11 @@ test('narrow layouts retain payment type labels and no bank details are embedded
 });
 test('generator separates transfer criteria from whole-studio performance and removes invalid prior-basis comparison',()=>{
   const source=readFileSync(new URL('../generate-monthly-settlement-statements.mjs',import.meta.url),'utf8');
-  const start=source.indexOf('function renderIndexHtml('),end=source.indexOf('function renderInstructorHtml(',start),index=source.slice(start,end);
+  const start=source.indexOf('function renderIndexHtml('),end=source.indexOf('function instructorPayrollDocument(',start),index=source.slice(start,end);
   assert(index.includes('renderSettlementPayoutIndex(payoutIndex)'));
-  assert(index.includes('수업 실적 참고 (사업주 포함)'));assert(index.includes('사업주 · 송금 제외'));
+  assert(index.includes('수업 실적 참고 (사업주 포함)'));
+  assert(source.includes("excludedOwner: instructor.name.normalize('NFC') === PAYOUT_EXCLUDED_OWNER_NAME"));
+  assert(index.includes('file.detail'));assert(!index.includes('href='));
   assert(!index.includes('summary.totalPayout'));assert(!index.includes('전월대비'));
   assert(source.includes('readSettlementPayoutComponents({regular:row[regularPayoutIndex]'));
   assert(!source.includes('summary.payoutIndex ='));
