@@ -442,6 +442,32 @@ export function jointRoundExchangeAttendees(ledger, scope, binding) {
   return [...r.attendees].sort((a, b) => a.registrationId.localeCompare(b.registrationId));
 }
 
+// The native collector can read only the two already-issued records of the exact blocked paid order.
+export function jointRoundNativeProofScope(ledger, orderNo, registrationIds, rows) {
+  const r = ledger?.attendeeResolution;
+  return matches(orderNoPattern, orderNo) && pair(registrationIds)
+    && registrationIds.every(id => matches(registrationIdPattern, id))
+    && new Set(registrationIds).size === 2 && pair(rows)
+    && hasIntactInstructorOrderAttendeeResolution(r) && r.status === 'blocked' && pair(r.attendees)
+    && ledger.orderNo === orderNo && r.orderNo === orderNo && r.itemNo === ledger.itemNo
+    && ledger.status === 'review_required' && ledger.reason === INSTRUCTOR_ORDER_JOINT_HOLD_REASON
+    && ledger.fingerprint === r.sourceFingerprint && noCancellation(ledger)
+    && ledger.paymentAmount === 160000 && r.totalPaidAmount === 160000
+    && pair(ledger.registrationIds) && registrationIds.every(id => ledger.registrationIds.includes(id)
+      && rows.some(row => row?.registrationId === id) && r.attendees.some(a => a?.registrationId === id))
+    && rows.every(row => {
+      const a = r.attendees.find(a => a?.registrationId === row?.registrationId);
+      return a && a.paidAmount === 80000 && row.studioId === policy.studioId && row.lessonDate === r.lessonDate
+        && row.ticketPrice === 80000 && row.status === 'action_required' && row.lastError === INSTRUCTOR_ORDER_JOINT_HOLD_REASON
+        && row.externalOrderReviewRequired === true && noCancellation(row) && !row.newMemberSimulation && !row.intakeOnly
+        && !row.evidence?.newMemberSimulation && ['new_member', 'returning_member'].includes(row.mode)
+        && row.source?.type === 'imweb_paid_order' && row.source.sourceId === orderNo && row.source.itemNo === r.itemNo
+        && row.orderAllocation?.resolutionKey === r.resolutionKey && row.externalOrder?.attendeeResolutionKey === r.resolutionKey
+        && row.memberName === a.memberName && phone(row.memberPhone) === a.memberPhone
+        && matches(id, row.evidence?.studiomateMemberId) && matches(id, row.evidence?.ticketId);
+    });
+}
+
 const unmark = ({ roundCorrection: _one, jointRoundCorrection: _joint, ...rest }) => rest;
 export const JOINT_ROUND_CORRECTION_POLICY = 'imweb_instructor_joint_round_correction_v1';
 

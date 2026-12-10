@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   parseRoundExchangeArgs, planInstructorRoundExchange, readRoundExchangeImwebEvidence, readRoundExchangeProofFile,
-  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange, planJointInstructorRoundExchange,
+  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange, planJointInstructorRoundExchange, jointRoundNativeProofScope,
 } from '../lib/instructor-round-exchange-operator.mjs';
 import { IMWEB_LESSON_POLICY as policy, orderFingerprint, orderLedgerId,
   createInstructorOrderAttendeeResolution, INSTRUCTOR_ORDER_JOINT_HOLD_REASON } from '../lib/imweb-instructor-order-policy.mjs';
@@ -487,4 +487,27 @@ test('loss of only the second marker or a new companion reservation invalidates 
     assert.equal(db.docs.get(roots.registration + '/' + registrationId).roundCorrection.status, 'source_changed');
     assert.equal(db.docs.get(ledgerPath).jointRoundCorrection.status, 'source_changed');
   });
+});
+
+test('native proof collector admits both exact paid rows, including returning attendees, only under the explicit joint scope', () => {
+  const f = jointFixture();
+  const registrations = f.state.rows.map(row => row.registration);
+  const allowed = () => jointRoundNativeProofScope(f.state.ledger, orderNo, f.scope.registrationIds, registrations);
+  assert.equal(allowed(), true);
+  for (const row of [registrations[0], registrations[1]]) {
+    row.cancellation = { jobId: 'redirect' };
+    assert.equal(allowed(), false);
+    delete row.cancellation;
+    row.evidence.newMemberSimulation = true;
+    assert.equal(allowed(), false);
+    delete row.evidence.newMemberSimulation;
+    row.ticketPrice = 160000;
+    assert.equal(allowed(), false);
+    row.ticketPrice = 80000;
+  }
+  assert.equal(jointRoundNativeProofScope(f.state.ledger, orderNo, [registrationId], registrations), false);
+  assert.equal(jointRoundNativeProofScope(f.state.ledger, orderNo, f.scope.registrationIds, registrations.slice(1)), false);
+  assert.equal(jointRoundNativeProofScope(f.state.ledger, '202612090000009', f.scope.registrationIds, registrations), false);
+  f.state.ledger.attendeeResolution.status = 'approved';
+  assert.equal(allowed(), false);
 });
