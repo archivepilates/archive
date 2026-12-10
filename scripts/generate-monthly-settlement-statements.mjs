@@ -100,6 +100,7 @@ async function main() {
     readFileSync(reviewIndex).equals(readFileSync(canonicalIndex)) &&
     readFileSync(reviewStatement).equals(readFileSync(statementXlsx)))
     throw new Error("reviewed_finalization_legacy_overwrite_forbidden");
+  if (existsSync(statementXlsx)) readStatementWorkbook(statementXlsx, ym);
   if (rebuildFromRaw || !existsSync(statementXlsx)) checkPreviousReviewedPayroll(rootDir, shiftYyyyMm(ym, -1));
   mkdirSync(targetDir, { recursive: true });
   await ensureInputWorkbooks();
@@ -849,8 +850,10 @@ function readStatementWorkbook(filePath, settlementMonth) {
   const wb = XLSX.readFile(filePath, { cellDates: true });
   const info = rows(wb, "강사정보");
   const ledger = rows(wb, "정산대장");
-  const ledgerHeaders = clean(ledger[0]?.[0]).replace(/\s+/g, " ") === `${formatYm(settlementMonth)} 정산`
-    ? ledger.slice(0, 4) : [];
+  const period = /^(20\d{2})년\s*(\d{1,2})월(?:\s|$)/.exec(clean(ledger[0]?.[0]));
+  if (period && period[1] + period[2].padStart(2, "0") !== settlementMonth)
+    throw new Error("SETTLEMENT_STATEMENT_MONTH_MISMATCH");
+  const ledgerHeaders = period ? ledger.slice(2, 4) : [];
   const infoByName = new Map();
   for (const row of info.slice(4)) {
     const name = clean(row[1]);
@@ -891,7 +894,7 @@ function readStatementWorkbook(filePath, settlementMonth) {
       const freelancerPayout = money(row[freelancerPayoutIndex]);
       const combinedPayout = money(row[combinedPayoutIndex]);
       const regularPayout = money(row[regularPayoutIndex]);
-      const regularGross = readSettlementRegularGross(ledgerHeaders, row, row[regularPayoutIndex]);
+      const regularGross = readSettlementRegularGross(ledgerHeaders, row, row[regularPayoutIndex], regularPayoutIndex);
       const finalPayout = combinedPayout || freelancerPayout;
       return {
         ...base,

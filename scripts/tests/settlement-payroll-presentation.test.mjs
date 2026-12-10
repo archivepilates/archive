@@ -56,7 +56,7 @@ test('standalone and inline details show verified gross amounts side by side wit
   assert(renderInlinePayrollStatement(input,{excludedOwner:true}).includes('사업주 · 송금 제외'));
 });
 test('read only an explicit reviewed gross ledger cell, never prior, net or adjustment values',()=>{
-  const read=(headers,amount,net=950_000)=>readSettlementRegularGross(headers,[950_000,1_050_000,amount],net);
+  const read=(headers,amount,net=950_000)=>readSettlementRegularGross(headers,[950_000,1_050_000,amount],net,1);
   const headers=[[T.regularNet,'정규직 급여 반영액',T.regularGross]];
   assert.equal(read(headers,1_100_000),1_100_000);
   assert.equal(read(headers,1_100_000,0),1_100_000);
@@ -64,6 +64,7 @@ test('read only an explicit reviewed gross ledger cell, never prior, net or adju
   assert.equal(read(headers,1_100_000,''),null);
   assert.equal(read([[T.regularNet,'정규직 급여 반영액']],1_100_000),null);
   assert.equal(read([[T.regularNet,T.regularGross,T.regularGross]],1_100_000),null);
+  assert.equal(read([[T.regularNet,T.regularGross]],1_100_000),null);
 });
 test('all table input fields are escaped and cannot inject markup',()=>{
   const h=renderPayrollTable('<script>',[{label:'<img onerror=1>',description:'<script>x</script>',value:'<b>0</b>'}]);

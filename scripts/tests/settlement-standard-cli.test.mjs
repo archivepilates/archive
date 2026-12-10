@@ -91,15 +91,26 @@ test('monthly CLI defaults to the approved offline payroll format without rewrit
   if (process.env.ARCHIVE_SETTLEMENT_BROWSER_QA === '1')
     await checkBrowserLayouts(payoutIndex, individual);
 
+  const collision = XLSX.readFile(statement);
+  const layout = collision.Sheets['정산대장'];
+  delete layout.S4;
+  layout.R3 = { t: 's', v: '급여 지급총액(세전)' };
+  XLSX.writeFile(collision, statement);
+  const collisionRun = run();
+  assert.equal(collisionRun.status, 0, collisionRun.stderr);
+  const ambiguousPayroll = readFileSync(individual[0], 'utf8');
+  assert.match(ambiguousPayroll, /정규직 급여\(세전\)<\/div><div class="value">확인 필요/);
+  assert(ambiguousPayroll.includes('996,700원'));
+
+  const outputPaths = [payoutIndex, ...individual];
+  const existing = outputPaths.map(file => readFileSync(file));
   const wrongMonth = XLSX.readFile(statement);
   wrongMonth.Sheets['정산대장'].A1 = { t: 's', v: '2026년 10월 정산' };
   XLSX.writeFile(wrongMonth, statement);
   const rerun = run();
-  assert.equal(rerun.status, 0, rerun.stderr);
-  const mismatchedPayroll = readFileSync(individual[0], 'utf8');
-  assert.match(mismatchedPayroll, /정규직 급여\(세전\)<\/div><div class="value">확인 필요/);
-  assert(!mismatchedPayroll.includes('1,100,000원'));
-  assert(mismatchedPayroll.includes('996,700원'));
+  assert.notEqual(rerun.status, 0);
+  assert.match(rerun.stderr, /SETTLEMENT_STATEMENT_MONTH_MISMATCH/);
+  for (const [i, file] of outputPaths.entries()) assert(readFileSync(file).equals(existing[i]));
 });
 
 async function checkBrowserLayouts(payoutIndex, individual) {

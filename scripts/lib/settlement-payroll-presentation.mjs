@@ -18,8 +18,9 @@ export function renderPayrollTable(title, rows) {
   ).join('')}</tbody></table>`;
 }
 
-export function readSettlementRegularGross(headerRows, row, regularNet) {
-  if (!Number.isSafeInteger(regularNet) || regularNet < 0) return null;
+export function readSettlementRegularGross(headerRows, row, regularNet, lastPayoutColumn) {
+  if (!Number.isSafeInteger(regularNet) || regularNet < 0
+    || !Number.isSafeInteger(lastPayoutColumn) || lastPayoutColumn < 0) return null;
   const columns = new Set();
   for (const headers of headerRows) {
     headers.forEach((label, index) => {
@@ -27,7 +28,9 @@ export function readSettlementRegularGross(headerRows, row, regularNet) {
     });
   }
   if (columns.size !== 1) return null;
-  const gross = row[[...columns][0]];
+  const [column] = columns;
+  if (column <= lastPayoutColumn) return null;
+  const gross = row[column];
   return Number.isSafeInteger(gross) && gross > 0 && gross >= regularNet ? gross : null;
 }
 
