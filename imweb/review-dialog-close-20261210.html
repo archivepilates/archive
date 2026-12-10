@@ -1,0 +1,52 @@
+<!-- ARCHIVE-IMWEB-REVIEW-DIALOG-CLOSE:START -->
+<style id="ap-review-dialog-close">
+  #cocoaModal.modal_add_review .modal-header._add_review_wrap > a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    inline-size: 44px;
+    block-size: 44px;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    line-height: 1;
+    color: #202124;
+  }
+
+  #cocoaModal.modal_add_review .modal-header._add_review_wrap > a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+  }
+
+  @media (min-width: 768px) {
+    #cocoaModal.modal_add_review .modal-header._add_review_wrap {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background-color: #fff;
+    }
+  }
+
+  @media (max-width: 767px) {
+    #cocoaModal.modal_add_review .modal-header._add_review_wrap {
+      --ap-review-safe-top: env(safe-area-inset-top, 0px);
+      box-sizing: border-box;
+      height: calc(50px + var(--ap-review-safe-top));
+      padding-top: var(--ap-review-safe-top);
+      padding-right: calc(56px + env(safe-area-inset-right, 0px));
+      padding-left: calc(56px + env(safe-area-inset-left, 0px));
+      z-index: 2;
+    }
+
+    #cocoaModal.modal_add_review .modal-header._add_review_wrap > a {
+      top: calc(25px + var(--ap-review-safe-top));
+      right: calc(8px + env(safe-area-inset-right, 0px));
+    }
+
+    #cocoaModal.modal_add_review .modal-body._add_review_wrap {
+      padding-top: calc(74px + env(safe-area-inset-top, 0px));
+    }
+  }
+</style>
+<!-- ARCHIVE-IMWEB-REVIEW-DIALOG-CLOSE:END -->
