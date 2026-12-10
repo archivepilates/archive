@@ -75,19 +75,25 @@ test("staff grade and active staff phone are excluded without treating instructo
   );
 });
 
-test("member care cooldown is symmetric between renewal and long absence", () => {
-  const renewal = candidate("remaining_low", { payload: { renewalCaseId: "renewal-1", ticketName: "그룹 30회" } });
+test("prior absence cannot suppress any factual ticket notice; absence remains lower priority", () => {
   const absence = candidate("long_absence");
-  assert.equal(memberCareCandidatesConflict(renewal, absence), true);
-  assert.equal(memberCareCandidatesConflict(absence, renewal), true);
+  for (const type of ["remaining_low", "ticket_expiring", "private_count_low", "private_ticket_expiring"] as const) {
+    const notice = candidate(type, { payload: { renewalCaseId: "renewal-1" } });
+    assert.equal(memberCareCandidatesConflict(notice, absence), false, type);
+    assert.equal(memberCareCandidatesConflict(absence, notice), true, type);
+  }
+  assert.equal(memberCareCandidatesConflict(absence, candidate("long_absence")), true);
 });
 
-test("renewal messages share a cooldown only for the same renewal case", () => {
-  const count = candidate("remaining_low", { payload: { renewalCaseId: "renewal-1", ticketName: "그룹 30회" } });
-  const expiry = candidate("ticket_expiring", { payload: { renewalCaseId: "renewal-1", ticketName: "그룹 30회" } });
-  const other = candidate("ticket_expiring", { payload: { renewalCaseId: "renewal-2", ticketName: "그룹 30회" } });
-  assert.equal(memberCareCandidatesConflict(count, expiry), true);
+test("factual ticket reminders share a cooldown only for the same pass and type", () => {
+  const payload = { renewalCaseId: "renewal-1", ticketName: "그룹 30회" };
+  const count = candidate("remaining_low", { payload });
+  const expiry = candidate("ticket_expiring", { payload });
+  const other = candidate("remaining_low", { payload: { ...payload, renewalCaseId: "renewal-2" } });
+  assert.equal(memberCareCandidatesConflict(count, expiry), false);
+  assert.equal(memberCareCandidatesConflict(expiry, count), false);
   assert.equal(memberCareCandidatesConflict(count, other), false);
+  assert.equal(memberCareCandidatesConflict(count, candidate("remaining_low", { payload })), true);
   assert.equal(renewalReminderIdentity(count), "case:renewal-1");
 });
 
