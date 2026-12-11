@@ -68,7 +68,7 @@ export const scheduledProcessAlimtalkQueue = onSchedule(
     schedule: "every 10 minutes",
   },
   async () => {
-    await processAlimtalkQueue();
+    await processAlimtalkQueue({ scheduledReturning: true });
   },
 );
 

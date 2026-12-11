@@ -271,7 +271,7 @@ function nativeBoundary(tree, name, { includePreparation = false } = {}) {
   const statements = [...declaration(tree, name).body.statements];
   const mark = statements.findIndex(n => n.getText(tree).includes('await startExternalEffect('));
   const click = statements.findIndex((n, i) => i > mark && n.getText(tree).includes('.click()'));
-  const verify = statements.findLastIndex((n, i) => i < mark && /^await verifyInstructorPaidOrder\(db, job\);$/.test(n.getText(tree)));
+  const verify = statements.findLastIndex((n, i) => i < mark && /^(?:const paidBefore = )?await verifyInstructorPaidOrder\(db, job\);$/.test(n.getText(tree)));
   assert.ok(mark >= 2 && click > mark);
   assert.ok(verify >= 0 && verify < mark);
   assert.match(statements[verify].getText(tree), /await verifyInstructorPaidOrder\(db, job\)/);
@@ -318,7 +318,7 @@ function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fill
     getByRole: () => ({ ...button, count: async () => 1, isEnabled: async () => true }),
     waitForResponse: async () => ({}),
   };
-  return { config, page, dialog: { getByRole: () => button }, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
+  return { config, page, dialog: { getByRole: () => button }, returningMember: false, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
     assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
     isInstructorMemberGrade, isStudioMateInstructorTicketIssueResponse, URL };
 }
@@ -379,10 +379,11 @@ for (const name of ['createInstructorMember', 'issueInstructorLessonTicket']) {
 }
 
 function queueApi(f, clock) {
-  return evaluate(parsed(WORKER), ['claimJob', 'restoreFields', 'deferClaim', 'startExternalEffect', 'commitClaimedState'], {
+  return evaluate(parsed(WORKER), ['claimJob', 'eligibleNightJob', 'restoreFields', 'deferClaim', 'startExternalEffect', 'commitClaimedState'], {
     db: f.db, registration: id => f.db.collection('instructorLessonRegistrations').doc(id), FieldValue: f.db.fieldValue,
     Timestamp: { fromMillis: ms => new Date(ms).toISOString() }, timestampMillis: value => Date.parse(value) || 0,
     memberDispatchWindow: () => memberDispatchWindow(clock()), randomUUID: () => 'synthetic-claim',
+    config: { jobId: '' }, canCheckReturningTicket: () => assert.fail('attempted joint-order job cannot use returning preflight'),
     os: { hostname: () => 'synthetic-host' }, process: { pid: 1 },
     stepValue: (status, label, detail) => ({ status, label, detail }), stepLabel: name => name,
     registrationStepName: name => name, isInstructorLessonWaitlist,

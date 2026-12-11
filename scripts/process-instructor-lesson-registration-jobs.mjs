@@ -14,6 +14,7 @@ import { syncImwebInstructorOrders } from "./lib/imweb-instructor-orders.mjs";
 import { publishHistoricalDisplayProof } from "./lib/instructor-order-display-proof.mjs";
 import { sanitizeImwebFailureDetails } from "./lib/imweb-read-failure.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
+import { orderFingerprint, orderLedgerId } from "./lib/imweb-instructor-order-policy.mjs";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./lib/member-dispatch-window.mjs";
 import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
 import { processInstructorLessonCancellations } from "./lib/instructor-lesson-cancellation-worker.mjs";
@@ -37,6 +38,10 @@ import {
 
 const require = createRequire(import.meta.url);
 const admin = require("../firebase/kangsain-functions/functions/node_modules/firebase-admin");
+const { require: requireTs } = createRequire(new URL("../firebase/kangsain-functions/functions/package.json", import.meta.url))("tsx/cjs/api");
+const { RETURNING_CONFIRMATION_POLICY, canCheckReturningTicket, exactSingleOrderLedger,
+  recentSingleInstructorOrder, returningTicketJobMatches } =
+  requireTs("../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationPolicy.ts", import.meta.url);
 
 const args = new Set(process.argv.slice(2));
 const apply = args.has("--apply");
@@ -195,7 +200,7 @@ async function runCandidate(candidate, page) {
     else summary.waiting += 1;
   } catch (error) {
     if ((isMemberDispatchDeferred(error) || error.code === "STUDIOMATE_REGISTRATION_MAINTENANCE") && !nativeDispatch.attempted) {
-      await deferClaim(candidate.ref, claimed, error.nextAllowedAt, error.code);
+      await deferClaim(candidate.ref, claimed, error.nextAllowedAt, error.code, claimed.nightPreflight === true);
       summary.processed -= 1;
       summary.deferred = (summary.deferred || 0) + 1;
       summary.jobs.push({ ...item, ...memberDispatchWindow(), status: "deferred",
@@ -226,7 +231,8 @@ async function processStudioMateRegistration(page, ref, job) {
   let memberId = String(job.studiomateMemberId || "");
   let mode = String(job.mode || "unresolved");
   let simulatedNewMember = false;
-  if (!memberId || job.currentStep === "member") {
+  let returningMember = false;
+  if (!memberId || job.currentStep === "member" || job.nightPreflight) {
     const lookup = await lookupExactMember(page, job);
     if (lookup.matches.length > 1) {
       throw new Error("같은 전화번호의 StudioMate 회원이 2명 이상입니다. 회원카드를 먼저 병합·확인하세요.");
@@ -245,8 +251,13 @@ async function processStudioMateRegistration(page, ref, job) {
       } else {
         memberId = detail.memberId;
         mode = job.memberCreatedByRegistration === true ? "new_member" : "returning_member";
+        returningMember = !config.jobId && mode === "returning_member" &&
+          normalizeInstructorLessonName(selected.name) === normalizeInstructorLessonName(job.memberName) &&
+          lookup.apiMemberName === normalizeInstructorLessonName(job.memberName) &&
+          (!job.studiomateMemberId || job.studiomateMemberId === memberId);
       }
     } else {
+      assertMemberDispatchAllowed();
       if (!lookup.verifiedZero) {
         throw new Error("StudioMate 검색 결과가 있으나 전화번호 정확 일치를 증명하지 못해 신규 생성을 중단했습니다.");
       }
@@ -254,6 +265,7 @@ async function processStudioMateRegistration(page, ref, job) {
       memberId = created.memberId;
       mode = "new_member";
     }
+    if (!returningMember && !job.nativeDispatch.attempted) assertMemberDispatchAllowed();
     await completeStep(ref, job.claimToken, "member", {
       mode,
       studiomateMemberId: memberId,
@@ -280,16 +292,19 @@ async function processStudioMateRegistration(page, ref, job) {
     }
   }
   let ticketId = String(job.ticketId || "");
+  let returningFirstConfirmation;
   if (activeTicket) {
     ticketId = activeTicket.ticketId || ticketId;
   } else {
     if (job.ticketId || job.ticketIssueReceipt) throw new Error("기존 발급 증거가 있어 새 수강권 발급을 차단했습니다. 원본 연결 확인이 필요합니다.");
-    const issued = await issueInstructorLessonTicket(page, ref, { ...job, mode, studiomateMemberId: memberId });
+    const issued = await issueInstructorLessonTicket(page, ref, { ...job, mode, studiomateMemberId: memberId }, returningMember);
     ticketId = issued.ticketId;
+    returningFirstConfirmation = issued.returningFirstConfirmation;
   }
   const completedOrder = await verifyInstructorPaidOrder(db, job);
   await completeStep(ref, job.claimToken, "ticket", {
     ticketId,
+    returningFirstConfirmation,
     ...(completedOrder ? { ticketPaymentAmount: completedOrder.assessment.paidAmount } : {}),
     detail: (activeTicket ? "기존 동일 수강일 수강권 재사용" : "강사레슨 (2T) 발급 검증 완료")
       + (job.externalOrder ? ` · 홈페이지 ${job.externalOrder.paidAmount.toLocaleString("ko-KR")}원 / 주문 ${job.externalOrder.orderNo}` : ""),
@@ -367,6 +382,7 @@ async function lookupExactMember(page, job) {
     matches,
     candidates,
     apiMemberId: apiMatches.length === 1 ? String(apiMatches[0].id || "") : "",
+    apiMemberName: apiMatches.length === 1 ? normalizeInstructorLessonName(apiMatches[0].name) : "",
     verifiedZero: apiMembers.length === 0 && candidates.length === 0,
   };
 }
@@ -459,7 +475,19 @@ async function findActiveInstructorTicket(page, lessonDate, refreshed = false) {
   return matches[0] || null;
 }
 
-async function issueInstructorLessonTicket(page, ref, job) {
+async function freshReturningTicketOrder(ref, job, paid) {
+  if (!paid || !recentSingleInstructorOrder(job)) return null;
+  const source = (await registration(ref.id).get()).data();
+  if (!source || !recentSingleInstructorOrder(source) || !returningTicketJobMatches(job, source)
+    || source.mode !== "returning_member" || source.evidence?.studiomateMemberId !== job.studiomateMemberId
+    || source.evidence?.memberCreatedByRegistration !== false || source.steps?.member?.status !== "verified") return null;
+  const ledger = (await db.collection("imwebInstructorLessonOrders").doc(orderLedgerId(job.externalOrder.orderNo)).get()).data();
+  const fingerprint = orderFingerprint(paid.order);
+  return exactSingleOrderLedger(source, ledger, job.externalOrder) && ledger.fingerprint === fingerprint
+    ? { fingerprint, checkedAt: new Date().toISOString() } : null;
+}
+
+async function issueInstructorLessonTicket(page, ref, job, returningMember) {
   assertStudioMateRegistrationAvailable();
   const cards = page
     .locator(".member-basic__user-tickets")
@@ -508,13 +536,14 @@ async function issueInstructorLessonTicket(page, ref, job) {
     assertInstructorWebsitePaymentForm(fields, assessment.paidAmount);
   }
 
-  await verifyInstructorPaidOrder(db, job);
+  const paidBefore = await verifyInstructorPaidOrder(db, job);
+  const returningProof = returningMember ? await freshReturningTicketOrder(ref, job, paidBefore) : null;
   assertStudioMateRegistrationAvailable();
-  assertMemberDispatchAllowed();
-  await startExternalEffect(ref, job.claimToken, "ticket", "ticket_issue");
+  if (!returningProof) assertMemberDispatchAllowed();
+  await startExternalEffect(ref, job.claimToken, "ticket", "ticket_issue", {}, returningProof);
   const responsePromise = page.waitForResponse(isStudioMateInstructorTicketIssueResponse, { timeout: 15_000 })
     .catch(() => null);
-  assertMemberDispatchAllowed();
+  if (!returningProof || Date.now() - Date.parse(returningProof.checkedAt) > 60_000) assertMemberDispatchAllowed();
   assertStudioMateRegistrationAvailable();
   job.nativeDispatch.attempted = true;
   await dialog.getByRole("button", { name: "완료", exact: true }).click();
@@ -541,15 +570,21 @@ async function issueInstructorLessonTicket(page, ref, job) {
   await openMemberDetail(page, job.studiomateMemberId);
   const verified = await findActiveInstructorTicket(page, job.lessonDate);
   if (!verified) throw new Error("발급 후 StudioMate 상세에서 강사레슨 (2T) 수강권을 확인하지 못했습니다.");
+  let paidAfter;
   if (job.externalOrder) {
-    const { assessment } = await verifyInstructorPaidOrder(db, job);
+    paidAfter = await verifyInstructorPaidOrder(db, job);
+    const { assessment } = paidAfter;
     const payment = verified.text.match(/결제\s*금액\s*([\d,]+)\s*원/);
     if (!payment || Number(payment[1].replaceAll(",", "")) !== assessment.paidAmount) {
       throw new Error("발급 후 홈페이지 결제금액과 수강권 결제금액 불일치: 자동 재발급 금지");
     }
   }
   if (verified.ticketId && verified.ticketId !== responseTicketId) throw new Error("발급 응답과 원본 수강권 고유번호 불일치: 자동 재발급 금지");
-  return { ticketId: responseTicketId };
+  const proof = returningProof && /^\d+$/.test(responseTicketId || "") && await freshReturningTicketOrder(ref, job, paidAfter);
+  return { ticketId: responseTicketId, returningFirstConfirmation: proof ? {
+    ...proof, policy: RETURNING_CONFIRMATION_POLICY, orderNo: job.externalOrder.orderNo, itemNo: job.externalOrder.itemNo,
+    memberId: job.studiomateMemberId, ticketId: responseTicketId, lessonDate: job.lessonDate, paidAmount: paidAfter.assessment.paidAmount,
+  } : undefined };
 }
 
 async function preparePostTicketSteps(ref, claimToken, job) {
@@ -707,11 +742,22 @@ async function loadCandidates(limit) {
       db.collection("studiomateInstructorLessonJobs").where("status", "==", status).get()),
   );
   const now = Date.now();
+  const window = memberDispatchWindow(now);
   return snapshots.flatMap((snapshot) => snapshot.docs)
     .map((doc) => ({ ref: doc.ref, data: doc.data() }))
-    .filter(({ data }) => !data.nextRunAt || timestampMillis(data.nextRunAt) <= now)
+    .filter(({ data }) => window.allowed
+      ? !data.nextRunAt || timestampMillis(data.nextRunAt) <= now
+      : eligibleNightJob(data, window, now))
     .sort((a, b) => timestampMillis(a.data.createdAt) - timestampMillis(b.data.createdAt))
     .slice(0, limit);
+}
+
+function eligibleNightJob(data, window, now) {
+  return !config.jobId && window.nextAllowedAt != null && data.status === "pending"
+    && data.attempts === 0 && !data.claimToken && canCheckReturningTicket(data, now)
+    && data.nightReturningCheckedUntil !== window.nextAllowedAt
+    && (!data.nextRunAt || timestampMillis(data.nextRunAt) <= now ||
+      (data.nextAllowedAt === window.nextAllowedAt && timestampMillis(data.nextRunAt) === Date.parse(window.nextAllowedAt)));
 }
 
 async function claimJob(ref) {
@@ -739,7 +785,15 @@ async function claimJob(ref) {
         nextAction: "반배정 접수 원본 확인", lastError: message, updatedAt: FieldValue.serverTimestamp() });
       return { ...data, blocked: true };
     }
-    if (data.nextRunAt && timestampMillis(data.nextRunAt) > Date.now()) return null;
+    const nowMs = Date.now();
+    const window = memberDispatchWindow(nowMs);
+    const nightCandidate = !window.allowed && eligibleNightJob(data, window, nowMs);
+    const nightPreflight = nightCandidate && recentSingleInstructorOrder(r, nowMs) && returningTicketJobMatches(data, r);
+    if (nightCandidate && !nightPreflight) {
+      transaction.update(ref, { nightReturningCheckedUntil: window.nextAllowedAt });
+      return null;
+    }
+    if (data.nextRunAt && timestampMillis(data.nextRunAt) > nowMs && !nightPreflight) return null;
     if (data.externalEffectStarted || data.effectStartedAt) {
       const message = "외부 작업 실행 흔적이 있어 자동 재시도를 차단했습니다.";
       const stateStep = registrationStepName(data.currentStep);
@@ -762,8 +816,7 @@ async function claimJob(ref) {
       });
       return { ...data, blocked: true };
     }
-    const window = memberDispatchWindow();
-    if (!window.allowed) {
+    if (!window.allowed && !nightPreflight) {
       transaction.update(ref, {
         nextRunAt: Timestamp.fromMillis(Date.parse(window.nextAllowedAt)),
         nextAllowedAt: window.nextAllowedAt,
@@ -788,7 +841,7 @@ async function claimJob(ref) {
       status: "processing",
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
-    return { ...data, attempts, claimToken, dispatchUndo: restoreFields(data,
+    return { ...data, attempts, claimToken, nightPreflight, dispatchUndo: restoreFields(data,
       ["status", "attempts", "claimToken", "claimedBy", "claimedAt", "leaseExpiresAt", "lastError"]) };
   });
 }
@@ -797,7 +850,7 @@ function restoreFields(data, fields) {
   return Object.fromEntries(fields.map(field => [field, data[field] === undefined ? FieldValue.delete() : data[field]]));
 }
 
-async function deferClaim(ref, job, nextAllowedAt = memberDispatchWindow().nextAllowedAt, reason = "MEMBER_DISPATCH_DEFERRED") {
+async function deferClaim(ref, job, nextAllowedAt = memberDispatchWindow().nextAllowedAt, reason = "MEMBER_DISPATCH_DEFERRED", checkedNight = false) {
   await db.runTransaction(async transaction => {
     const snapshot = await transaction.get(ref);
     const source = await transaction.get(registration(ref.id));
@@ -812,6 +865,7 @@ async function deferClaim(ref, job, nextAllowedAt = memberDispatchWindow().nextA
       effectStartedAt: null,
       nextRunAt: Timestamp.fromMillis(Date.parse(nextAllowedAt)),
       nextAllowedAt,
+      ...(checkedNight && reason !== "STUDIOMATE_REGISTRATION_MAINTENANCE" ? { nightReturningCheckedUntil: nextAllowedAt } : {}),
       updatedAt: FieldValue.serverTimestamp(),
       dispatchDeferrals: [...(current.dispatchDeferrals || []), {
         claimToken: job.claimToken, claimedAt: current.claimedAt,
@@ -838,7 +892,7 @@ async function deferClaim(ref, job, nextAllowedAt = memberDispatchWindow().nextA
   });
 }
 
-async function startExternalEffect(ref, claimToken, stepName, effectType, extraJobValues = {}) {
+async function startExternalEffect(ref, claimToken, stepName, effectType, extraJobValues = {}, returningProof = null) {
   const now = FieldValue.serverTimestamp();
   await commitClaimedState(ref, claimToken, {
     status: "processing",
@@ -853,7 +907,7 @@ async function startExternalEffect(ref, claimToken, stepName, effectType, extraJ
     nextAction: `${effectType} 결과 확인 중`,
     [`steps.${stepName}`]: stepValue("processing", stepLabel(stepName), "외부 작업 실행 중"),
     updatedAt: now,
-  });
+  }, returningProof);
 }
 
 async function completeStep(ref, claimToken, stepName, values = {}) {
@@ -862,6 +916,7 @@ async function completeStep(ref, claimToken, stepName, values = {}) {
   if (values.studiomateMemberId) evidence.studiomateMemberId = values.studiomateMemberId;
   if (values.ticketId) evidence.ticketId = values.ticketId;
   if (Number.isFinite(values.ticketPaymentAmount)) evidence.ticketPaymentAmount = values.ticketPaymentAmount;
+  if (values.returningFirstConfirmation) evidence.returningFirstConfirmation = values.returningFirstConfirmation;
   await commitClaimedState(ref, claimToken, {
     status: "processing",
     currentStep: values.nextStep || stepName,
@@ -896,7 +951,7 @@ async function completeStep(ref, claimToken, stepName, values = {}) {
   });
 }
 
-async function commitClaimedState(ref, claimToken, jobPatch, registrationPatch) {
+async function commitClaimedState(ref, claimToken, jobPatch, registrationPatch, returningProof = null) {
   await db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const registrationSnapshot = await transaction.get(registration(ref.id));
@@ -906,6 +961,19 @@ async function commitClaimedState(ref, claimToken, jobPatch, registrationPatch) 
     const current = snapshot.data() || {};
     if (!snapshot.exists || current.status !== "processing" || current.claimToken !== claimToken) {
       throw new Error("강사레슨 작업 임대가 변경되어 외부 작업 결과 반영을 중단했습니다.");
+    }
+    if (returningProof) {
+      const row = registrationSnapshot.data() || {};
+      const order = current.externalOrder;
+      const ledger = order && (await transaction.get(db.collection("imwebInstructorLessonOrders").doc(orderLedgerId(order.orderNo)))).data();
+      if (!recentSingleInstructorOrder(current) || !recentSingleInstructorOrder(row) || !returningTicketJobMatches(current, row)
+        || !exactSingleOrderLedger(row, ledger, order)
+        || ledger.fingerprint !== returningProof.fingerprint || current.ticketId || current.ticketIssueReceipt
+        || current.externalEffectStarted || current.effectStartedAt || current.mode !== "returning_member"
+        || row.mode !== current.mode || row.evidence?.studiomateMemberId !== current.studiomateMemberId
+        || row.evidence?.memberCreatedByRegistration !== false) {
+        throw new Error("재수강 결제·회원 원본 또는 발급 선점 변경: 저장 중단");
+      }
     }
     if (current.bookingAutomation === "same_group_pair_v1" && !pairedBookingSourceMatches(current, registrationSnapshot.data(), ref.id)) {
       throw new Error("자동 반배정 승인 원본이 변경되었습니다.");

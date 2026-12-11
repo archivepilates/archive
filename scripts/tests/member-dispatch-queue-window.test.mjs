@@ -192,6 +192,10 @@ function harness(at = DAY) {
     "../privateLessonChart/privateLessonReportRevision": {}, "./ticketNoticePolicy": load("alimtalk/ticketNoticePolicy.ts"),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => h.approvalIssue },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},
+    "../instructorLessonRegistration/returningInstructorConfirmationTransport": {
+      isFirstReturningConfirmation: () => false,
+      returningConfirmationTransportRef: () => assert.fail("non-instructor candidate entered the instructor transport"),
+    },
     "../instructorLessonRegistration/instructorLessonConfirmation": { syncInstructorLessonConfirmationOutcome: async () => {} },
   });
   h.setClock = value => { h.clock = Date.parse(value); };

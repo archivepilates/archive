@@ -84,7 +84,7 @@ function harness(quantity = 2) {
   };
   const snap = (path: string) => {
     reads.push(path);
-    assert.ok(path === LEDGER || /^(instructorLessonRegistrations|alimtalkCandidates|alimtalkSends)\/[^/]+$/.test(path));
+    assert.ok(path === LEDGER || /^(instructorLessonRegistrations|alimtalkCandidates|alimtalkSends|instructorLessonConfirmationTransports)\/[^/]+$/.test(path));
     if (readFailure && path.startsWith(readFailure)) throw new Error("private raw failure must not escape");
     const data = get(path);
     return { exists: data !== undefined, id: path.split("/").at(-1), ref: doc(path), data: () => clone(data) };
@@ -147,6 +147,7 @@ function harness(quantity = 2) {
       `ilr_${createHash("sha256").update(`${studio}|${phone}|${date}`).digest("hex").slice(0, 24)}` },
     "./instructorLessonRegistrationState": state, "./instructorLessonCancellationPolicy": cancellation,
     "./instructorLessonWaitlist": waitlist,
+    "./returningInstructorConfirmationPolicy": evaluate("instructorLessonRegistration/returningInstructorConfirmationPolicy", {}),
     "./instructorLessonNotionSchedule": { resolveNotionLessonSchedule: async () => schedule },
   }, { Date: Clock, fetch: async () => ({ ok: true, text: async () =>
     `BEGIN:VCALENDAR\nDTSTART:${schedule.icsStart}\nDTEND:${schedule.icsEnd}\nLOCATION:ARCHIVE PILATES 명지` }) });
@@ -200,6 +201,11 @@ function harness(quantity = 2) {
     "./ticketNoticePolicy": evaluate("alimtalk/ticketNoticePolicy", { "node:crypto": crypto }),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => "" },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},
+    "../instructorLessonRegistration/returningInstructorConfirmationTransport": {
+      isFirstReturningConfirmation: () => false,
+      returningConfirmationTransportRef: (id: string) => doc(`instructorLessonConfirmationTransports/${id}`),
+      claimReturningConfirmationTransport: () => fail("single-order transport on allocated candidate"),
+    },
     "../instructorLessonRegistration/instructorLessonConfirmation": { ...confirmation,
       instructorLessonConfirmationAllocationSendabilityIssue: async (c: any) => {
         if (preflightThrow) throw new Error("private connection details");
