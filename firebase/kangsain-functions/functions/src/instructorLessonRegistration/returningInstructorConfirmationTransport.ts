@@ -14,7 +14,7 @@ import { RETURNING_CONFIRMATION_POLICY, returningConfirmationSourceMatches } fro
 type Candidate = AlimtalkCandidateDoc & { queueLeaseId?: string };
 type Read = (ref: DocumentReference) => Promise<DocumentSnapshot>;
 
-export const returningConfirmationTransportRef = (id: string) => db.doc(`instructorLessonConfirmationTransports/${id}`);
+export const returningConfirmationTransportRef = (registrationId: string) => db.doc(`instructorLessonConfirmationTransports/${registrationId}`);
 
 export function isFirstReturningConfirmation(candidate: unknown): boolean {
   const c = candidate as Candidate | null | undefined;
@@ -58,8 +58,9 @@ export async function mayQueueFirstReturningConfirmation(candidate: Candidate, t
 export class ReturningConfirmationTransportHeld extends Error {}
 
 export async function claimReturningConfirmationTransport(candidate: Candidate, scheduled: boolean): Promise<boolean> {
+  if (!isFirstReturningConfirmation(candidate)) throw new ReturningConfirmationTransportHeld("재수강 최초 확정 안내 원본 확인필요");
   const matches = await db.runTransaction(async tx => {
-    const claim = returningConfirmationTransportRef(candidate.candidateId);
+    const claim = returningConfirmationTransportRef(String(candidate.payload!.registrationId));
     const live = (await tx.get(refs.alimtalkCandidate(candidate.candidateId))).data() as Candidate | undefined;
     if (!live || live.status !== "processing" || !candidate.queueLeaseId || live.queueLeaseId !== candidate.queueLeaseId
       || !isFirstReturningConfirmation(live)
@@ -71,7 +72,7 @@ export async function claimReturningConfirmationTransport(candidate: Candidate, 
     const freshSource = scheduled && await currentSourceMatches(live, ref => tx.get(ref), true);
     if (!memberDispatchWindow().allowed && !freshSource) throw new MemberDispatchDeferredError();
     // This claim is never released: a crash or unknown SOLAPI result is not permission to POST again.
-    tx.create(claim, { policy: RETURNING_CONFIRMATION_POLICY, registrationId: live.payload!.registrationId,
+    tx.create(claim, { policy: RETURNING_CONFIRMATION_POLICY, registrationId: live.payload!.registrationId, candidateId: live.candidateId,
       ticketId: live.payload!.ticketId, leaseId: live.queueLeaseId, startedAt: nowTimestamp() });
     return freshSource;
   });

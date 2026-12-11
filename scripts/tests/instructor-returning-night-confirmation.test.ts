@@ -99,9 +99,16 @@ test("23:00 boundary, unauthorized entry, and concurrent claim: an unknown POST 
     claimReturningConfirmationTransport(candidate, true), claimReturningConfirmationTransport(candidate, true),
   ]);
   assert.equal(attempts.filter(outcome => outcome.status === "fulfilled").length, 1);
-  assert.equal(store.has(`instructorLessonConfirmationTransports/${candidateId}`), true);
+  assert.equal(store.has(`instructorLessonConfirmationTransports/${registrationId}`), true);
   // No provider receipt, as when the network drops after the POST. The next worker still cannot claim.
   assert.equal(store.has(`alimtalkSends/${candidateId}`), false);
   clock = Date.parse("2026-12-12T00:00:00Z");
   await assert.rejects(claimReturningConfirmationTransport(candidate, true), /선점 확인필요/);
+  const changedSchedule = "updated";
+  const newID = instructorLessonConfirmationCandidateId({ phone, lessonDate, managementNumber: changedSchedule });
+  const changedCandidate = { ...candidate, candidateId: newID, sourceActionKey: newID,
+    payload: { ...candidate.payload, managementNumber: changedSchedule } };
+  store.set(`alimtalkCandidates/${newID}`, changedCandidate);
+  store.get(`instructorLessonRegistrations/${registrationId}`).evidence.confirmationCandidateId = newID;
+  await assert.rejects(claimReturningConfirmationTransport(changedCandidate, true), /선점 확인필요/);
 });

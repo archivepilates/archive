@@ -1242,7 +1242,9 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
     const snap = await tx.get(ref);
     const current = snap.data();
     if (!current) return null;
-    if (current.type === "instructor_lesson_confirmation" && (await tx.get(returningConfirmationTransportRef(current.candidateId))).exists) {
+    const confirmationRegistration = current.type === "instructor_lesson_confirmation" ? String(current.payload?.registrationId || "") : "";
+    if (/^ilr_[a-f0-9]{24}$/.test(confirmationRegistration)
+      && (await tx.get(returningConfirmationTransportRef(confirmationRegistration))).exists) {
       if (current.status === "queued" || (current.status === "processing" && isStaleProcessing(current))) {
         tx.update(ref, { status: "reviewed", queueLeaseId: null, reasonCode: "instructor_confirmation_transport_review",
           lastError: "최초 전송 선점 기록이 있어 기존 SOLAPI 결과 확인이 필요합니다. 재전송하지 않습니다.", updatedAt: nowTimestamp() });

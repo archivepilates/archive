@@ -154,7 +154,7 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
     const candidateSnapshot = await transaction.get(candidateRef);
     const existingCandidate = candidateSnapshot.data();
     const started = (await transaction.get(
-      db.doc(`instructorLessonConfirmationTransports/${candidateId}`)
+      db.doc(`instructorLessonConfirmationTransports/${registrationId}`)
     )).exists;
     const order = freshRegistration.externalOrder;
     const firstReturningConfirmation = !candidateSnapshot.exists && context.source === "ticket_verified_trigger"
@@ -171,14 +171,12 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
       existingCandidate?.reasonCode !== "duplicate_send_blocked";
     const shouldWriteCandidate = !started && (!candidateSnapshot.exists || retryableSourceBlock || managerRetry);
     const existingStatus = String(existingCandidate?.status || "");
-    const confirmationStatus =
-      shouldWriteCandidate || ["queued", "processing"].includes(existingStatus)
-        ? "queued"
-        : existingStatus === "sent" || existingCandidate?.reasonCode === "duplicate_send_blocked"
-          ? "verified"
-          : started || ["failed", "skipped"].includes(existingStatus)
-            ? "review_required"
-            : "queued";
+    const alreadySent = existingStatus === "sent" || existingCandidate?.reasonCode === "duplicate_send_blocked"
+      || (started && Boolean(freshRegistration.evidence?.confirmationSolapiMessageId));
+    const confirmationStatus = !shouldWriteCandidate && alreadySent ? "verified"
+      : started ? "review_required"
+      : shouldWriteCandidate || !["failed", "skipped"].includes(existingStatus) ? "queued"
+      : "review_required";
     const memberId = cleanText(freshRegistration.evidence?.studiomateMemberId, 80);
     const ticketId = cleanText(freshRegistration.evidence?.ticketId, 80);
     const nextSteps = {
@@ -205,8 +203,7 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
         steps: nextSteps,
         evidence: {
           ...(freshRegistration.evidence || {}),
-          confirmationCandidateId: candidateId,
-          confirmationManagementNumber: config.managementNumber,
+          ...(started ? {} : { confirmationCandidateId: candidateId, confirmationManagementNumber: config.managementNumber }),
         },
         status: nextState.status,
         nextAction: nextState.nextAction,

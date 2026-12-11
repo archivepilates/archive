@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "de1a1afb4156019bdf76f3b6a2e86d6f0cf606b72f9b8590cb6369e891b1bde8",
+  "policyFingerprint": "89b9927de1e474df1b336e9f0020a1162edca19dba9d9542610be71aa6bc1f41",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -46,7 +46,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue.ts",
-      "sha256": "7473a35146a8fd80736bc6f225f8871f3cb7d7c0ab5eebb219591dd5bccff575"
+      "sha256": "10eae2603112b48ee225cba5f4c022217616fcfb7e830b4f0eb3190b1750fb2e"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/queueDailyAlimtalk.ts",
