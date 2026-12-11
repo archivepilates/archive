@@ -94,10 +94,14 @@ test('professional text omits sensitive, blank and overlong fields independently
   const f = fixture();
   assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation:'해당 없음',career:'개인 수업  \n  5년'}),
     ['강사 경력 요약: 개인 수업 5년']);
-  for (const value of ['010.1111.2222','900102','주소: 예시구 예시로 540','<script>','http://example.invalid',
-    'contact@example.invalid','병력 있음','센터\u202e아이디','가'.repeat(101)]) {
+  for (const value of ['010.1111.2222','(010) 1111-2222','900102','2001년 3월 9일','주소: 예시구 예시로 540','<script>',
+    'http://example.invalid','contact@example.invalid','병력 있음','수술 이력 있는 센터','센터\u202e아이디','가'.repeat(101)]) {
     assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation:value}),['강사 경력 요약: 5년']);
   }
+  assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,career:'강사 5년; 임의 문장'}),
+    ['소속: 합성 필라테스']);
+  assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,career:'개인 수업 5년 3개월, 그룹 수업 2년'}),
+    ['소속: 합성 필라테스','강사 경력 요약: 개인 수업 5년 3개월 · 그룹 수업 2년']);
   assert.deepEqual(instructorProfessionalSummaryLines(completionOnlySignupProfileV2(f.source)),[]);
 });
 
@@ -117,6 +121,7 @@ test('bounded historical plan preserves original sync and stores only the metada
   assert(!plan.journalContent.includes('합성 필라테스'));
   assert(plan.nativeContent.endsWith('소속: 합성 필라테스\n강사 경력 요약: 5년'));
   assert.throws(() => planInstructorSummaryBackfill({...input,start:completionMs+1}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,start:completionMs-33*86400_000}));
   assert.throws(() => planInstructorSummaryBackfill({...input,end:completionMs-1}));
   assert.throws(() => planInstructorSummaryBackfill({...input,now:NOW.getTime()+30*60_000+1}));
   assert.throws(() => planInstructorSummaryBackfill({...input,originalJob:{...input.originalJob,memoWriteState:'intent'}}));

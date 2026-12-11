@@ -6,7 +6,8 @@ import { freshInstructorRoundCorrection } from '../../firebase/kangsain-function
 export function planInstructorSummaryBackfill({ source, originalJob, originalMemo, registration, signedProfile, completion, start, end, now, orderProof }) {
   const completed = Date.parse(completion?.providerCompletedAt);
   const age = now - Date.parse(completion?.observedAt);
-  assert(Number.isFinite(completed) && completed >= start && completed <= end && age >= 0 && age <= 30 * 60_000, 'BACKFILL_WINDOW_OR_PROOF_STALE');
+  assert(Number.isFinite(completed) && completed >= start && completed <= end && end - start <= 32 * 86400_000
+    && age >= 0 && age <= 30 * 60_000, 'BACKFILL_WINDOW_OR_PROOF_STALE');
   assert(source?.profileReadStatus === 'verified' && source.completionProof?.providerCompletedAt === completion.providerCompletedAt
     && registration?.evidence?.eformsignDocumentId === source.documentId, 'BACKFILL_COMPLETION_OR_REGISTRATION_UNVERIFIED');
   if (registration.externalOrderReviewRequired) {

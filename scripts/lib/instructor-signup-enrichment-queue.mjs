@@ -143,10 +143,11 @@ function existingMemoAndJob(memo, job, source, projection) {
   sameMember(memo, source); sameMember(job, source);
   assert(memo.memoId === projection.memoId && memo.memoType === 'member_note' && memo.visibility === 'manager_only'
     && memo.content === projection.content && (!memo.documentId || memo.documentId === source.documentId), 'Existing memo differs');
+  const { memoFormat, ...existingProfileUpdate } = job.profileUpdate || {};
   assert(job.jobId === projection.memoId && job.source === 'instructor_member_eformsign'
     && job.studiomateMemberId === source.studiomateMemberId && phone(job.memberPhone) === source.memberPhone
     && job.writeMode === 'playwright' && job.content === projection.content
-    && isDeepStrictEqual(job.profileUpdate, projection.profileUpdate), 'Existing profile job differs; never requeue');
+    && isDeepStrictEqual(existingProfileUpdate, projection.profileUpdate), 'Existing profile job differs; never requeue');
 }
 
 function existingSource(existing, source, job, now) {
@@ -162,7 +163,7 @@ function existingSource(existing, source, job, now) {
   assert(instant(existing.completionProof.providerCompletedAt) === instant(source.completionProof.providerCompletedAt), 'Existing completion time differs');
   const original = signupV2Projection({ job: existing, profile: existing.submittedProfile,
     completion: existing.completionProof, memberId: source.studiomateMemberId, registrationId: existing.registrationId,
-    now: new Date(existing.completionProof.observedAt) });
+    now: new Date(existing.completionProof.observedAt), memoFormat: job.profileUpdate.memoFormat });
   assert(original.content === job.content && isDeepStrictEqual(original.profileUpdate, job.profileUpdate), 'Existing source projection differs');
 }
 
