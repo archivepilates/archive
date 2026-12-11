@@ -49,7 +49,7 @@ test("date bounds are exactly 120 KST calendar dates including today, not a mont
   assert.throws(() => instructorTicketIntakeBounds(NaN));
   const result = run({ profiles: [profile({ activeTickets: [
     ticket({ availableFrom: bounds.startDate, expiresAt: bounds.startDate }),
-    ticket({ availableFrom: bounds.endDate, expiresAt: bounds.endDate }),
+    ticket({ availableFrom: bounds.endDate, expiresAt: bounds.endDate, paymentAmount: 80000 }),
     ticket({ availableFrom: "2027-02-26", expiresAt: "2027-02-26" }),
   ] })] });
   assert.equal(result.counts.missing_canonical_registration, 2);
@@ -271,7 +271,7 @@ const healthSource = readFileSync(new URL("../run-system-health-check.mjs", impo
 const checkSource = healthSource.slice(healthSource.indexOf("async function checkInstructorTicketIntakeCoverage()"),
   healthSource.indexOf("async function inspectQueue(input)"));
 
-test("existing health integration performs only two bounded canonical reads and existing finding/complete hooks", async () => {
+test("existing health integration performs only three bounded canonical reads and existing finding/complete hooks", async () => {
   const reads = [];
   const checked = [], findings = [], completedChecks = new Set();
   const db = { collection(name) {
@@ -291,6 +291,9 @@ test("existing health integration performs only two bounded canonical reads and 
       ["activeTicketNames", "array-contains", "강사레슨 (2T)"], ["limit", 501]] },
     { name: "instructorLessonRegistrations", clauses: [
       ["lessonDate", ">=", "2026-10-29"], ["lessonDate", "<=", "2027-02-25"], ["limit", 501]] },
+    { name: "instructorLessonRegistrations", clauses: [
+      ["roundCorrection.toLessonDate", ">=", "2026-10-29"],
+      ["roundCorrection.toLessonDate", "<=", "2027-02-25"], ["limit", 501]] },
   ]);
   assert.equal(findings.length, 1);
   assert.equal(checked[0].counts.missing_canonical_registration, 1);
@@ -312,4 +315,89 @@ test("health query errors are redacted incomplete findings, not source absence",
   assert.equal(findings.length, 1);
   assert.equal(checked[0].complete, false);
   assert.equal(JSON.stringify({ findings, checked }).includes(phone), false);
+});
+
+
+const newDate = "2027-01-09";
+const newId = instructorLessonRegistrationId("5330", phone, newDate);
+const paid2027 = (patch = {}) => profile({ activeTickets: [ticket({
+  availableFrom: newDate, expiresAt: newDate, paymentAmount: 80000, ...patch,
+})] });
+const registration2027 = () => registration({ registrationId: newId, lessonDate: newDate }, newId);
+
+test("2027 lesson is priced per the Imweb source; independent registration and payment diagnostics do not mask each other", () => {
+  const clean = run({ profiles: [paid2027()], registrations: [registration2027()] });
+  assert.equal(clean.counts.covered, 1);
+  assert.equal(clean.registrationCounts.present, 1);
+  assert.equal(clean.paymentReviewCount, 0);
+  const missing = run({ profiles: [paid2027()] });
+  assert.equal(missing.counts.missing_canonical_registration, 1);
+  assert.equal(missing.registrationCounts.missing, 1);
+  assert.equal(missing.paymentReviewCount, 0);
+  const wrongAmount = run({ profiles: [paid2027({ paymentAmount: 70000 })] });
+  assert.equal(wrongAmount.counts.operator_review, 1);
+  assert.equal(wrongAmount.registrationCounts.missing, 1);
+  assert.equal(wrongAmount.paymentReviewCount, 1);
+  assert.match(wrongAmount.findings[0].cause, /등록 원본 미연결=1.*결제 검토=1/);
+  const zero = run({ profiles: [paid2027({ paymentAmount: 0 })] });
+  assert.equal(zero.registrationCounts.missingStaffOrComplimentary, 1);
+  const stale = run({ profiles: [paid2027({ paymentAmount: 70000 })], sourceEvidence: {} });
+  assert.equal(stale.registrationCounts.missing, null);
+  assert.match(stale.findings[1].cause, /조회 불완전으로 미집계/);
+  assert.equal(run({ profiles: [paid2027({ status: "환불" })] }).registrationCounts.missing, 0);
+});
+
+function verifiedCorrection(fromLessonDate = "2026-10-24", toLessonDate = newDate) {
+  const id = instructorLessonRegistrationId("5330", phone, fromLessonDate);
+  const orderNo = "202610240000001", itemNo = orderNo + "-1";
+  const allocationKey = "b".repeat(64);
+  return registration({ registrationId: id, lessonDate: fromLessonDate, status: "action_required", externalOrderReviewRequired: true,
+    source: { type: "imweb_paid_order", sourceId: orderNo, itemNo },
+    ticketPrice: 80000, orderAllocation: { resolutionKey: allocationKey },
+    externalOrder: { orderNo, itemNo, registrationId: id, lessonDate: fromLessonDate,
+      quantity: 2, paidAmount: 80000, totalPaidAmount: 160000, attendeeResolutionKey: allocationKey },
+    evidence: { studiomateMemberId: "10001", ticketId: "760001" },
+    steps: { member: { status: "verified" }, ticket: { status: "verified" }, confirmation: { status: "verified" } },
+    roundCorrection: { policy: "imweb_instructor_round_correction_v1", status: "verified", studioId: "5330", registrationId: id,
+      orderNo, itemNo, fromLessonDate, toLessonDate, sourceFingerprint: "a".repeat(64), attendeeResolutionKey: allocationKey,
+      memberId: "10001", ticketId: "760001", verifiedAt: new Date(nowMs - 3600000).toISOString() },
+  }, id);
+}
+
+test("a verified effective round can enter the current date window; raw/projection copies dedupe and old seat is not counted", () => {
+  const outside = verifiedCorrection();
+  const future = run({ profiles: [paid2027()], roundCorrections: [outside] });
+  assert.equal(future.counts.covered, 1);
+  assert.equal(future.registrationCounts.verifiedRoundCorrections, 1);
+  assert.equal(future.items[0].effectiveDateCorrection, true);
+  assert.ok(future.items[0].sourceRefs.includes("instructorLessonRegistrations/" + outside.id));
+  const inside = verifiedCorrection(lessonDate);
+  const old = run({ registrations: [inside], roundCorrections: [inside] });
+  assert.equal(old.registrationCounts.missing, 1);
+  const destination = run({ profiles: [paid2027()], registrations: [inside], roundCorrections: [inside] });
+  assert.equal(destination.counts.covered, 1);
+  const conflict = run({ profiles: [paid2027()], registrations: [registration2027()], roundCorrections: [inside] });
+  assert.equal(conflict.counts.operator_review, 1);
+  assert.equal(conflict.registrationCounts.verifiedRoundCorrections, 0);
+});
+
+test("unverified or incomplete correction evidence cannot silently cover missing seats", () => {
+  for (const mutate of [
+    (r) => { r.data.roundCorrection.status = "source_changed"; },
+    (r) => { r.data.cancellation = true; },
+    (r) => { r.data.roundCorrection.sourceObservedAt = new Date(nowMs + 1000).toISOString(); },
+    (r) => { r.data.orderAllocation.resolutionKey = "c".repeat(64); },
+    (r) => { r.id = "fake-id"; },
+  ]) {
+    const row = verifiedCorrection();
+    mutate(row);
+    assert.equal(run({ profiles: [paid2027()], roundCorrections: [row] }).registrationCounts.missing, 1);
+  }
+  for (const patch of [{ correctionQueryFailed: true },
+    { roundCorrections: Array.from({ length: 501 }, () => verifiedCorrection()) }]) {
+    const input = run({ profiles: [paid2027({ paymentAmount: 70000 })], ...patch });
+    assert.equal(input.complete, false);
+    assert.equal(input.registrationCounts.missing, null);
+    assert.deepEqual(input.completedCheckKeys, []);
+  }
 });

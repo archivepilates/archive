@@ -771,8 +771,10 @@ async function checkInstructorTicketIntakeCoverage() {
   const bounds = instructorTicketIntakeBounds(now.getTime());
   let profiles = [];
   let registrations = [];
+  let roundCorrections = [];
   let profileQueryFailed = false;
   let registrationQueryFailed = false;
+  let correctionQueryFailed = false;
   try {
     const snap = await db.collection("memberProfiles").where("studioId", "==", bounds.studioId)
       .where("activeTicketNames", "array-contains", "강사레슨 (2T)")
@@ -786,11 +788,17 @@ async function checkInstructorTicketIntakeCoverage() {
       .limit(bounds.limit).get();
     registrations = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() }));
   } catch { registrationQueryFailed = true; }
-  const result = classifyInstructorTicketIntakeCoverage({ profiles, registrations, nowMs: now.getTime(),
-    sourceEvidence: syncEvidence.get("studiomate-excel-sync"), profileQueryFailed, registrationQueryFailed });
+  try {
+    const snap = await db.collection("instructorLessonRegistrations")
+      .where("roundCorrection.toLessonDate", ">=", bounds.startDate)
+      .where("roundCorrection.toLessonDate", "<=", bounds.endDate).limit(bounds.limit).get();
+    roundCorrections = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() }));
+  } catch { correctionQueryFailed = true; }
+  const result = classifyInstructorTicketIntakeCoverage({ profiles, registrations, roundCorrections, nowMs: now.getTime(),
+    sourceEvidence: syncEvidence.get("studiomate-excel-sync"), profileQueryFailed, registrationQueryFailed, correctionQueryFailed });
   const { findings: intakeFindings, completedCheckKeys, items, ...summary } = result;
   // Keep only counts and canonical reference paths, never source profile/phone/payment contents.
-  checked.push({ ...summary, reviewRefs: [...new Set(items.flatMap((item) => item.sourceRefs))].slice(0, 5) });
+  checked.push({ ...summary, reviewRefs: [...new Set(items.filter((item) => !["covered", "incomplete_source"].includes(item.state)).flatMap((item) => item.sourceRefs))].slice(0, 5) });
   for (const key of completedCheckKeys) completedChecks.add(key);
   for (const finding of intakeFindings) addFinding(finding);
 }
