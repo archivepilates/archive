@@ -1,9 +1,10 @@
 import {
   INSTRUCTOR_LESSON_TICKET_NAME,
-  INSTRUCTOR_LESSON_TICKET_PRICE,
   instructorLessonRegistrationId,
   normalizeInstructorLessonPhone,
 } from "./instructor-lesson-registration-contract.mjs";
+import { expectedInstructorOrderUnitPrice } from "./imweb-instructor-order-policy.mjs";
+import { verifiedInstructorRoundCorrection } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts";
 
 export const INSTRUCTOR_INTAKE_LIMIT = 501;
 export const INSTRUCTOR_INTAKE_DAYS = 120;
@@ -22,16 +23,18 @@ export function instructorTicketIntakeBounds(nowMs) {
 
 // Only canonical collection snapshots enter this comparison. Absence is not delivery evidence.
 export function classifyInstructorTicketIntakeCoverage({
-  profiles = [], registrations = [], nowMs, sourceEvidence = {}, profileQueryFailed = false,
-  registrationQueryFailed = false,
+  profiles = [], registrations = [], roundCorrections = [], nowMs, sourceEvidence = {}, profileQueryFailed = false,
+  registrationQueryFailed = false, correctionQueryFailed = false,
 }) {
   const bounds = instructorTicketIntakeBounds(nowMs);
   const profileCoverage = { complete: !profileQueryFailed && profiles.length < bounds.limit,
     size: profiles.length, limit: bounds.limit, queryFailed: Boolean(profileQueryFailed),
     queryScope: "studio5330_activeTicketNames_exact_instructor_2T_holders_only" };
-  const registrationCoverage = { complete: !registrationQueryFailed && registrations.length < bounds.limit,
-    size: registrations.length, limit: bounds.limit, queryFailed: Boolean(registrationQueryFailed),
-    queryScope: "lessonDate_range_all_studios_filtered_to_5330; other_studios_consume_cap" };
+  const registrationCoverage = { complete: !registrationQueryFailed && !correctionQueryFailed
+      && registrations.length < bounds.limit && roundCorrections.length < bounds.limit,
+    size: registrations.length, correctionSize: roundCorrections.length, limit: bounds.limit,
+    queryFailed: Boolean(registrationQueryFailed), correctionQueryFailed: Boolean(correctionQueryFailed),
+    queryScope: "original_and_verified_correction_date_ranges_all_studios_filtered_to_5330; other_studios_consume_caps" };
   const sourceTime = instant(sourceEvidence.sourceObservedAt);
   const ageMinutes = Number.isFinite(sourceTime) ? (nowMs - sourceTime) / 60_000 : null;
   const sourceFresh = sourceEvidence.latestAttemptSucceeded === true && sourceEvidence.stale === false
@@ -48,13 +51,24 @@ export function classifyInstructorTicketIntakeCoverage({
   }
   const registrationGroups = new Map();
   const registrationsById = new Map();
-  for (const row of registrations.slice(0, bounds.limit)) {
-    const data = row.data || {};
+  const originalIds = new Set(registrations.slice(0, bounds.limit).map(({ id }) => id));
+  const registrationRows = new Map([...registrations.slice(0, bounds.limit), ...roundCorrections.slice(0, bounds.limit)]
+    .map((row) => [row.id, row]));
+  for (const { id, data = {} } of registrationRows.values()) {
     const phone = validPhone(data.memberPhone);
-    if (String(data.studioId) !== STUDIO_ID || !inRange(data.lessonDate, bounds)) continue;
-    registrationsById.set(row.id, row);
+    if (String(data.studioId) !== STUDIO_ID) continue;
+    const originalKey = phone && data.lessonDate && day(data.lessonDate) === data.lessonDate
+      && instructorLessonRegistrationId(STUDIO_ID, phone, data.lessonDate);
+    const marker = verifiedInstructorRoundCorrection(data);
+    const corrected = Boolean(marker && id === originalKey && Date.parse(marker.verifiedAt) <= nowMs
+      && Date.parse(marker.sourceObservedAt ?? marker.verifiedAt) <= nowMs && !cancellation(data));
+    const effectiveDate = corrected ? marker.toLessonDate : data.lessonDate;
+    if (!inRange(effectiveDate, bounds) || (!corrected && !originalIds.has(id))) continue;
+    const row = { id, data, effectiveDate, corrected, originalKey };
+    // Preserve contradiction detection for raw IDs, but do not count a verified moved seat at the old date.
+    if (!corrected) registrationsById.set(id, row);
     if (!phone) continue;
-    const key = instructorLessonRegistrationId(STUDIO_ID, phone, data.lessonDate);
+    const key = instructorLessonRegistrationId(STUDIO_ID, phone, effectiveDate);
     if (!registrationGroups.has(key)) registrationGroups.set(key, []);
     registrationGroups.get(key).push(row);
   }
@@ -94,9 +108,10 @@ export function classifyInstructorTicketIntakeCoverage({
       .map((row) => [row.id, row])).values()];
     const refs = [...group.sourceRefs, ...matched.map(({ id }) => reference("instructorLessonRegistrations", id))];
     const reasons = [];
-    const bound = matched.length === 1 && matched[0].id === group.key
-      && matched[0].data.registrationId === group.key && validPhone(matched[0].data.memberPhone) === group.phone
-      && matched[0].data.lessonDate === group.date && matched[0].data.steps?.member?.status === 'verified'
+    const expectedKey = (row) => row.corrected ? row.originalKey : group.key;
+    const canonical = (row) => row.id === expectedKey(row) && row.data.registrationId === expectedKey(row);
+    const bound = matched.length === 1 && canonical(matched[0]) && validPhone(matched[0].data.memberPhone) === group.phone
+      && matched[0].effectiveDate === group.date && matched[0].data.steps?.member?.status === 'verified'
       && matched[0].data.steps?.ticket?.status === 'verified' && Boolean(numericMemberId(matched[0].data.evidence?.studiomateMemberId));
     const boundRegistration = bound ? matched[0].data : null;
     const complimentary = boundRegistration?.source?.type === 'studiomate_existing_complimentary_ticket_operator'
@@ -117,12 +132,12 @@ export function classifyInstructorTicketIntakeCoverage({
       const amount = ticket.paymentAmount;
       if (amount === 0) { if (!complimentary) reasons.push("zero_payment_review"); }
       else if (typeof amount !== "number" || !Number.isFinite(amount)) reasons.push("payment_source_unknown");
-      else if (amount !== INSTRUCTOR_LESSON_TICKET_PRICE || /미수|분납|partial|refund|환불/i.test(String(ticket.paymentType || ""))) reasons.push("unsupported_payment_review");
+      else if (amount !== expectedInstructorOrderUnitPrice(group.date) || /미수|분납|partial|refund|환불/i.test(String(ticket.paymentType || ""))) reasons.push("unsupported_payment_review");
       if (!/^(사용전|사용중|사용예정|사용 전|사용 중|사용 예정|active|scheduled|available)$/i.test(String(ticket.status || ""))) reasons.push("unsupported_ticket_status");
       if ((!profileNativeMemberId(profile) || profile.profileKind === "reservation_only") && !bound) reasons.push("native_identity_unresolved");
     }
-    if (matched.length > 1 || matched.some(({ id, data }) => id !== group.key || data.registrationId !== group.key)) reasons.push("noncanonical_registration_identity");
-    if (matched.some(({ data }) => validPhone(data.memberPhone) !== group.phone || data.lessonDate !== group.date)) reasons.push("registration_binding_mismatch");
+    if (matched.length > 1 || matched.some((row) => !canonical(row))) reasons.push("noncanonical_registration_identity");
+    if (matched.some(({ data, effectiveDate }) => validPhone(data.memberPhone) !== group.phone || effectiveDate !== group.date)) reasons.push("registration_binding_mismatch");
     if (matched.some(({ data }) => {
       const registrationMemberId = numericMemberId(data.evidence?.studiomateMemberId);
       return registrationMemberId && group.tickets.some(({ profile }) => {
@@ -131,31 +146,47 @@ export function classifyInstructorTicketIntakeCoverage({
       });
     })) reasons.push("registration_member_identity_mismatch");
     if (matched.some(({ data }) => data.ticketName !== INSTRUCTOR_LESSON_TICKET_NAME)) reasons.push("unsupported_registration_ticket");
-    const registrationState = matched.length ? "present" : registrationCoverage.complete ? "missing" : "unknown_incomplete_query";
+    const registrationState = matched.length ? "present" : complete ? "missing" : "unknown_incomplete_query";
     let state = "covered";
     if (ambiguous) state = "ambiguous_identity";
     else if (cancelled) state = "cancelled";
     else if (reasons.length) state = "operator_review";
     else if (!complete) state = "incomplete_source";
     else if (!matched.length) state = "missing_canonical_registration";
-    items.push({ state, registrationId: group.key, registrationState, reasons: [...new Set(reasons)],
-      sourceRefs: [...new Set([...refs, `instructorLessonRegistrations/${group.key}`])] });
+    items.push({ state, registrationId: group.key, registrationState,
+      effectiveDateCorrection: matched.length === 1 && matched[0].corrected,
+      reasons: [...new Set(reasons)],
+      sourceRefs: [...new Set(matched.length ? refs : [...refs, `instructorLessonRegistrations/${group.key}`])] });
   }
   const counts = {};
   for (const item of items) counts[item.state] = (counts[item.state] || 0) + 1;
+  // Membership of this count does not depend on precedence of a payment/identity reason.
+  const missing = items.filter((item) => item.registrationState === "missing"
+    && !["ambiguous_identity", "cancelled"].includes(item.state));
+  const registrationCounts = {
+    missing: complete ? missing.length : null,
+    missingStaffOrComplimentary: complete ? missing.filter((item) =>
+      item.reasons.some((reason) => ["staff_review", "zero_payment_review"].includes(reason))).length : null,
+    present: items.filter((item) => item.registrationState === "present").length,
+    verifiedRoundCorrections: items.filter((item) => item.effectiveDateCorrection).length,
+  };
+  const paymentReviewCount = items.filter((item) => item.reasons.some((reason) =>
+    ["unsupported_payment_review", "zero_payment_review", "payment_source_unknown"].includes(reason))).length;
   const findings = [];
   if (!complete) findings.push(finding("coverage", "강사레슨 수강권 접수 점검 범위 확인 필요",
     `프로필 조회 완전성=${profileCoverage.complete}, 등록 조회 완전성=${registrationCoverage.complete}, Excel 소스 신선도=${sourceFresh}.`,
     ["memberProfiles", "instructorLessonRegistrations"]));
   const attention = items.filter((item) => item.state !== "covered" && item.state !== "incomplete_source");
   if (attention.length) findings.push(finding("review", "강사레슨 수강권·등록 연결 운영자 확인 필요",
-    `등록 원본 누락=${counts.missing_canonical_registration || 0}, 동일 연락처 모호=${counts.ambiguous_identity || 0}, 취소/취소대기=${counts.cancelled || 0}, 기타 검토=${counts.operator_review || 0}.`,
+    `등록 원본 미연결=${registrationCounts.missing ?? "조회 불완전으로 미집계"}${complete
+      ? ` (직원·0원권 검토 ${registrationCounts.missingStaffOrComplimentary}건 포함)` : ""}, 결제 검토=${paymentReviewCount} (등록 미연결과 중복 가능), 동일 연락처 모호=${counts.ambiguous_identity || 0}, 취소/취소대기=${counts.cancelled || 0}, 운영자 검토=${counts.operator_review || 0}.`,
     [...new Set(attention.flatMap((item) => item.sourceRefs))].slice(0, 5)));
   return {
     id: CHECK_KEY, bounds, profileCoverage, registrationCoverage,
     freshness: { fresh: sourceFresh, ageMinutes, maxAgeMinutes: INSTRUCTOR_INTAKE_MAX_AGE_MINUTES,
       basis: "successful_complete_excel_sync_download_not_profile_updatedAt" },
-    complete, healthy: complete && !attention.length, counts, duplicateTickets, ignoredTickets, items, findings,
+    complete, healthy: complete && !attention.length, counts, registrationCounts, paymentReviewCount,
+    duplicateTickets, ignoredTickets, items, findings,
     staffEligibility: "not_verified_from_memberProfiles_only; explicit_staff_requires_review",
     duplicateIdentityScope: "bounded_queried_ticket_holders_only; nonholders_and_unqueried_profiles_not_checked",
     verificationScope: "canonical_snapshot_intake_only_not_live_ticket_payment_staff_or_delivery_verification",
