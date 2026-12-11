@@ -11,6 +11,7 @@ import { beforeEach, test } from 'node:test';
 import { applySignupProfileV2, splitSignupPostalAddress, SIGNUP_ADDRESS_LOOKUP_APPROVED,
   signupPostalAddressKey, postalReadbackKeys, waitForNativePostalAddress } from '../lib/instructor-signup-profile-v2-writer.mjs';
 import { signupProfileMemoPresent } from '../lib/instructor-signup-profile.mjs';
+import { instructorCompletionNativeMemo } from '../lib/instructor-signup-professional-summary.mjs';
 
 const NOW = new Date('2026-10-30T03:00:00Z');
 const MEMBER = '9000001', DOC = 'a'.repeat(32), REG = 'ilr_' + 'b'.repeat(24);
@@ -781,6 +782,7 @@ function memoOrchestrator(j, m) {
   const ctx = { db, Date, config: { baseUrl: BASE }, admin: { firestore: { Timestamp: { now: () => NOW } } },
     resolveStudioMateMemberId: async () => MEMBER,
     assertSignupProfileV2Source: () => {}, // The actual validator is covered in the integration suite.
+    instructorCompletionNativeMemo,
     applySignupProfileV2: (page, job, memberId, baseUrl, options) => applySignupProfileV2(page, job, memberId, baseUrl, { ...options, lookupApproved: false }),
     studioMateMemoExists: async (_page, _memberId, content) => memos.has(content),
     writeMemoViaBrowserRequest: async () => assert.fail('v2 must use native memo UI only'),

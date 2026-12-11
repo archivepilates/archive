@@ -13,6 +13,7 @@ import { appendIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { deriveInstructorLessonRegistrationState } from "./lib/instructor-lesson-registration-contract.mjs";
 import { applySignupBirthDate, assertSignupProfileSource, signupProfileMemoPresent } from "./lib/instructor-signup-profile.mjs";
 import { assertSignupProfileV2Source } from "./lib/instructor-signup-profile-v2.mjs";
+import { instructorCompletionNativeMemo, INSTRUCTOR_SUMMARY_BACKFILL_SOURCE } from "./lib/instructor-signup-professional-summary.mjs";
 import { applySignupProfileV2 } from "./lib/instructor-signup-profile-v2-writer.mjs";
 import { assertHoldingMemoWriteSource, holdingMemoContentPresent, assertHoldingMemoMemberProfile, pendingHoldingMemoAlerts, settleHoldingMemoAlert } from "./lib/holding-delivery-memo.mjs";
 import { preparePendingMemberOperations } from "./lib/member-operation-service.mjs";
@@ -275,7 +276,7 @@ async function loadPendingJobs(max) {
     const doc = await db.collection("studiomateMemoWriteJobs").doc(jobId).get();
     if (!doc.exists) return [];
     const data = doc.data();
-    if (!["pending", "retry"].includes(String(data?.status || ""))) return [];
+    if (data?.source === INSTRUCTOR_SUMMARY_BACKFILL_SOURCE || !["pending", "retry"].includes(String(data?.status || ""))) return [];
     return [{ ref: doc.ref, data }];
   }
   const snap = await db
@@ -284,6 +285,7 @@ async function loadPendingJobs(max) {
     .get();
   return snap.docs
     .map((doc) => ({ ref: doc.ref, data: doc.data() }))
+    .filter(({ data }) => data.source !== INSTRUCTOR_SUMMARY_BACKFILL_SOURCE)
     .sort((a, b) => timestampMillis(a.data.updatedAt || a.data.createdAt) - timestampMillis(b.data.updatedAt || b.data.createdAt))
     .slice(0, max);
 }
@@ -293,6 +295,7 @@ async function claimMemoJob(ref) {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists || !["pending", "retry"].includes(String(snapshot.data()?.status || ""))) return null;
     const data = snapshot.data() || {};
+    if (data.source === INSTRUCTOR_SUMMARY_BACKFILL_SOURCE) return null;
     if (data.source === "holding_notice_delivery") {
       const id=String(data.holdingNoticeId || "");
       if (!/^holding_operator_notice_[a-f0-9]{64}$/.test(id)) throw new Error("holding_delivery_memo_source_mismatch");
@@ -575,7 +578,7 @@ function encodeMimeHeader(value) {
 
 async function writeMemo(page, job, authorization) {
   const memberId = String(job.memberId || "");
-  const content = String(job.content || "");
+  let content = String(job.content || "");
   if (!memberId || !content) throw new Error("memberId/content is required");
   const studiomateMemberId = await resolveStudioMateMemberId(page, job);
   let profileStatus;
@@ -586,7 +589,8 @@ async function writeMemo(page, job, authorization) {
       const registration = job.registrationId ? (await db.collection("instructorLessonRegistrations").doc(String(job.registrationId)).get()).data() : null;
       if (job.profileUpdate.version === 2) {
         profileStage='signed_source_validation';
-        assertSignupProfileV2Source(job, source, registration);
+        const signedProfile = assertSignupProfileV2Source(job, source, registration);
+        content = instructorCompletionNativeMemo(content, signedProfile, job.profileUpdate.memoFormat);
         profileStage='native_profile_read_or_save';
         profileStatus = await applySignupProfileV2(page, job, studiomateMemberId, config.baseUrl, { recordProgress: async progress => {
           profileStage='profile_progress_claim';

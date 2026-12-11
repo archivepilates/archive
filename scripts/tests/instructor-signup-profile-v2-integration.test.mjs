@@ -5,6 +5,8 @@ import { signupProfileV2Id, parseSignupProfileV2, readCompletedSignupProfileV2,
   signupV2Projection, assertSignupProfileV2Source,completionOnlySignupProfileV2 } from '../lib/instructor-signup-profile-v2.mjs';
 import { parseCompletedRecipientStatus } from '../lib/instructor-signup-order-identity.mjs';
 import { SIGNUP_PROFILE_FIELDS } from '../lib/instructor-signup-profile.mjs';
+import { INSTRUCTOR_SIGNUP_MEMO_FORMAT, instructorProfessionalSummaryLines, instructorCompletionNativeMemo } from '../lib/instructor-signup-professional-summary.mjs';
+import { planInstructorSummaryBackfill } from '../lib/instructor-signup-professional-backfill.mjs';
 
 const NOW = new Date('2026-10-30T03:00:00Z');
 const DOC = 'a'.repeat(32), OTHER_DOC = 'c'.repeat(32);
@@ -70,6 +72,70 @@ test('v2 parse preserves unguessed raw field values, document identity and sourc
   assert.equal(parseSignupProfileV2(f.profile, f.source, DOC), f.profile);
   assert.equal(f.profile.birthDateRaw, '900102');
   assert.deepEqual(f, before);
+});
+test('new format extends the StudioMate memo only and accepts unchanged legacy queue content', () => {
+  const f = fixture();
+  assert.equal(instructorCompletionNativeMemo(f.projection.content,f.profile),f.projection.content);
+  const updated = signupV2Projection({job:f.source,profile:f.profile,completion:f.completion,memberId:f.job.memberId,
+    registrationId:f.source.registrationId,now:NOW,memoFormat:INSTRUCTOR_SIGNUP_MEMO_FORMAT});
+  assert.equal(updated.content,f.projection.content);
+  assert.equal(updated.memoId,f.projection.memoId);
+  assert.equal(updated.profileUpdate.sourceHash,f.projection.profileUpdate.sourceHash);
+  const job = {...f.job,profileUpdate:updated.profileUpdate};
+  const profile = assertSignupProfileV2Source(job,f.source,f.registration);
+  const native = instructorCompletionNativeMemo(job.content,profile,job.profileUpdate.memoFormat);
+  assert(native.endsWith('소속: 합성 필라테스\n강사 경력 요약: 5년'));
+  assert.doesNotMatch(native,/900102|테헤란로|01000000001|동의|건강/);
+  assert.throws(() => assertSignupProfileV2Source({...job,content:native},f.source,f.registration));
+  assert.throws(() => instructorCompletionNativeMemo(job.content,profile,'unknown'));
+});
+
+test('professional text omits sensitive, blank and overlong fields independently', () => {
+  const f = fixture();
+  assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation:'해당 없음',career:'개인 수업  \n  5년'}),
+    ['강사 경력 요약: 개인 수업 5년']);
+  for (const value of ['010.1111.2222','900102','주소: 예시구 예시로 540','<script>','http://example.invalid',
+    'contact@example.invalid','병력 있음','센터\u202e아이디','가'.repeat(101)]) {
+    assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation:value}),['강사 경력 요약: 5년']);
+  }
+  assert.deepEqual(instructorProfessionalSummaryLines(completionOnlySignupProfileV2(f.source)),[]);
+});
+
+test('bounded historical plan preserves original sync and stores only the metadata in CORE', () => {
+  const f = fixture();
+  const source = {...f.source,profileReadStatus:'verified'};
+  const completionMs = Date.parse(f.completion.providerCompletedAt);
+  const originalMemo = {memoId:f.job.jobId,syncStatus:'synced',visibility:'manager_only',studioId:'5330',memberId:f.job.memberId,
+    content:f.job.content};
+  const input = {source,originalMemo,originalJob:{...f.job,status:'done',memoWriteState:'verified'},
+    registration:{...f.registration,evidence:{eformsignDocumentId:DOC}},signedProfile:f.profile,completion:f.completion,
+    start:completionMs,end:completionMs,now:NOW.getTime()};
+  const snapshot = clone(input), plan = planInstructorSummaryBackfill(input);
+  assert.equal(plan.memoId,'instructor_member_summary_'+DOC);
+  assert.notEqual(plan.originalMemoId,plan.memoId);
+  assert.deepEqual(input,snapshot);
+  assert(!plan.journalContent.includes('합성 필라테스'));
+  assert(plan.nativeContent.endsWith('소속: 합성 필라테스\n강사 경력 요약: 5년'));
+  assert.throws(() => planInstructorSummaryBackfill({...input,start:completionMs+1}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,end:completionMs-1}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,now:NOW.getTime()+30*60_000+1}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,originalJob:{...input.originalJob,memoWriteState:'intent'}}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,signedProfile:{...f.profile,career:'다른 경력'}}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,registration:{...input.registration,externalOrderReviewRequired:true}}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,registration:{...input.registration,cancellation:{jobId:'test'}}}));
+  const orderNo = '202612110000001', itemNo = orderNo+'-1', fromLessonDate = '2027-01-09';
+  const correction = {policy:'imweb_instructor_round_correction_v1',status:'verified',verifiedAt:NOW.toISOString(),
+    studioId:'5330',registrationId:REG,orderNo,itemNo,fromLessonDate,toLessonDate:'2027-02-28',
+    sourceFingerprint:'e'.repeat(64),memberId:f.job.memberId,ticketId:'12345678'};
+  const registration = {...input.registration,status:'action_required',externalOrderReviewRequired:true,roundCorrection:correction,
+    source:{type:'imweb_paid_order',sourceId:orderNo,itemNo},
+    externalOrder:{orderNo,itemNo,registrationId:REG,lessonDate:fromLessonDate},lessonDate:fromLessonDate,
+    evidence:{...input.registration.evidence,studiomateMemberId:correction.memberId,ticketId:correction.ticketId},
+    steps:{member:{status:'verified'},ticket:{status:'verified'},confirmation:{status:'verified'}}};
+  const orderProof = {checkedAt:NOW.toISOString(),registrationId:REG,memberId:correction.memberId,sourceFingerprint:correction.sourceFingerprint};
+  assert.equal(planInstructorSummaryBackfill({...input,registration,orderProof}).memoId,plan.memoId);
+  assert.throws(() => planInstructorSummaryBackfill({...input,registration,orderProof:{...orderProof,sourceFingerprint:'changed'}}));
+  assert.throws(() => planInstructorSummaryBackfill({...input,registration,orderProof:{...orderProof,checkedAt:'2026-10-30T02:54:59.000Z'}}));
 });
 for (const [label, change] of Object.entries({
   version: f => { f.profile.version = 1; }, document: f => { f.profile.documentId = OTHER_DOC; },

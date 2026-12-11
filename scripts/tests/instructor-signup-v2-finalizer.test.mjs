@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { beforeEach, test } from 'node:test';
 import { canonicalSignupPhone } from '../lib/instructor-signup-profile.mjs';
 import { parseSignupProfileV2, signupV2Projection } from '../lib/instructor-signup-profile-v2.mjs';
+import { INSTRUCTOR_SIGNUP_MEMO_FORMAT, instructorProfessionalSummaryLines } from '../lib/instructor-signup-professional-summary.mjs';
 import { parseCompletedRecipientStatus } from '../lib/instructor-signup-order-identity.mjs';
 import { resolvedEformErrorPatch } from '../lib/eformsign-send-readiness.mjs';
 import { deriveInstructorLessonRegistrationState, normalizeInstructorLessonName,
@@ -111,6 +112,7 @@ function fakeFirestore(f) {
       }
     } };
   const context = vm.createContext({ db, Date, canonicalSignupPhone, parseSignupProfileV2, signupV2Projection,
+    INSTRUCTOR_SIGNUP_MEMO_FORMAT, instructorProfessionalSummaryLines,
     resolvedEformErrorPatch, deriveInstructorLessonRegistrationState, normalizeInstructorLessonName,
     normalizeInstructorLessonPhone, FieldValue: { serverTimestamp: () => NOW.toISOString(),
       arrayUnion: (...values) => ({ $arrayUnion: values }) } });
@@ -126,6 +128,8 @@ test('regular v2 creates exactly three downstream documents and binds real provi
   assert.equal(m.writes.length, 5);
   assert.deepEqual(m.writes.map(w => w.path).sort(), [CONSENT, MEMO_PATH, QUEUE_PATH, sourcePath(REG), registrationPath(REG)].sort());
   const queue = m.docs.get(QUEUE_PATH), source = m.docs.get(sourcePath(REG)), memo = m.docs.get(MEMO_PATH);
+  assert.equal(queue.profileUpdate.memoFormat, INSTRUCTOR_SIGNUP_MEMO_FORMAT);
+  assert(!/소속:|강사 경력 요약:/.test(memo.content));
   assert.equal(queue.status, 'pending'); assert.equal(queue.attempts, 0); assert.equal(queue.maxAttempts, 3);
   assert.equal(queue.source, 'instructor_member_eformsign'); assert.equal(queue.profileSourceJobId, REG);
   assert.deepEqual(queue.registrationIds, [REG]); assert.equal(queue.registrationId, REG);
