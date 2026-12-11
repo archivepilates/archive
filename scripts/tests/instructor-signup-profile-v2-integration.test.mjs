@@ -28,7 +28,7 @@ function fixture({ baseline = false } = {}) {
     documentName: '2025-12-30_강사회원가입서_합성회원', status: 'done', externalEffectStarted: true,
     ...(baseline ? { source: 'completed_signup_profile_baseline_v2', sendAllowed: false, baselineOnly: true } : {}) };
   const fields = { memberName: source.memberName, memberPhone: '+82 10-0000-0001', birthDate: '900102',
-    address: '서울특별시 강남구 테헤란로 123 합성빌딩 704호', career: '5년', affiliation: '합성 필라테스' };
+    address: '서울특별시 강남구 테헤란로 123 합성빌딩 704호', career: '5년', affiliation: '프리랜서' };
   const profile = { version: 2, documentId: DOC, templateId: TEMPLATE, memberName: source.memberName,
     memberPhone: source.memberPhone, birthDateRaw: fields.birthDate, addressRaw: fields.address,
     career: fields.career, affiliation: fields.affiliation };
@@ -84,7 +84,7 @@ test('new format extends the StudioMate memo only and accepts unchanged legacy q
   const job = {...f.job,profileUpdate:updated.profileUpdate};
   const profile = assertSignupProfileV2Source(job,f.source,f.registration);
   const native = instructorCompletionNativeMemo(job.content,profile,job.profileUpdate.memoFormat);
-  assert(native.endsWith('소속: 합성 필라테스\n강사 경력 요약: 5년'));
+  assert(native.endsWith('소속: 프리랜서\n강사 경력 요약: 5년'));
   assert.doesNotMatch(native,/900102|테헤란로|01000000001|동의|건강/);
   assert.throws(() => assertSignupProfileV2Source({...job,content:native},f.source,f.registration));
   assert.throws(() => instructorCompletionNativeMemo(job.content,profile,'unknown'));
@@ -98,10 +98,14 @@ test('professional text omits sensitive, blank and overlong fields independently
     'http://example.invalid','contact@example.invalid','병력 있음','수술 이력 있는 센터','센터\u202e아이디','가'.repeat(101)]) {
     assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation:value}),['강사 경력 요약: 5년']);
   }
+  for (const affiliation of ['당뇨가 있습니다 필라테스','합성 센터']) {
+    assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,affiliation}),
+      ['소속: 가입서 원본 확인 필요','강사 경력 요약: 5년']);
+  }
   assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,career:'강사 5년; 임의 문장'}),
-    ['소속: 합성 필라테스']);
+    ['소속: 프리랜서']);
   assert.deepEqual(instructorProfessionalSummaryLines({...f.profile,career:'개인 수업 5년 3개월, 그룹 수업 2년'}),
-    ['소속: 합성 필라테스','강사 경력 요약: 개인 수업 5년 3개월 · 그룹 수업 2년']);
+    ['소속: 프리랜서','강사 경력 요약: 개인 수업 5년 3개월 · 그룹 수업 2년']);
   assert.deepEqual(instructorProfessionalSummaryLines(completionOnlySignupProfileV2(f.source)),[]);
 });
 
@@ -118,8 +122,8 @@ test('bounded historical plan preserves original sync and stores only the metada
   assert.equal(plan.memoId,'instructor_member_summary_'+DOC);
   assert.notEqual(plan.originalMemoId,plan.memoId);
   assert.deepEqual(input,snapshot);
-  assert(!plan.journalContent.includes('합성 필라테스'));
-  assert(plan.nativeContent.endsWith('소속: 합성 필라테스\n강사 경력 요약: 5년'));
+  assert(!plan.journalContent.includes('프리랜서'));
+  assert(plan.nativeContent.endsWith('소속: 프리랜서\n강사 경력 요약: 5년'));
   assert.throws(() => planInstructorSummaryBackfill({...input,start:completionMs+1}));
   assert.throws(() => planInstructorSummaryBackfill({...input,start:completionMs-33*86400_000}));
   assert.throws(() => planInstructorSummaryBackfill({...input,end:completionMs-1}));
