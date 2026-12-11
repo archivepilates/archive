@@ -56,8 +56,8 @@ function refs(plan) {
   return { source: 'eformsignInstructorMemberJobs/' + plan.source.jobId,
     memo: 'memberMemos/' + plan.projection.memoId, job: 'studiomateMemoWriteJobs/' + plan.projection.memoId };
 }
-async function seeded() {
-  const plan = buildSignupEnrichmentPlan(row(), { now: NOW }), db = memoryDb();
+async function seeded(input = row()) {
+  const plan = buildSignupEnrichmentPlan(input, { now: NOW }), db = memoryDb();
   await applySignupEnrichmentPlan({ db, plan, stamp: 'synthetic-stamp', apply: true });
   db.events.length = 0; db.committed.length = 0;
   return { plan, db, paths: refs(plan) };
@@ -174,8 +174,8 @@ for (const [label, mutate] of Object.entries({
   assert.deepEqual([...db.docs], before); assert.deepEqual(db.committed, []);
 });
 
-async function regular() {
-  const value = await seeded(), { plan, db, paths } = value;
+async function regular(input) {
+  const value = await seeded(input), { plan, db, paths } = value;
   const source = db.docs.get(paths.source); db.docs.delete(paths.source);
   Object.assign(source, { jobId: REG, registrationId: REG });
   for (const key of ['baselineOnly', 'sendAllowed', 'source', 'sourceAuditHash']) delete source[key];
@@ -194,6 +194,20 @@ test('known regular source-backed v2 is preserved without creating a baseline or
   assert.equal((await applySignupEnrichmentPlan({ db, plan, apply: true })).status, 'existing_preserved');
   assert.deepEqual([...db.docs], before); assert.equal(db.docs.has(paths.source), false);
   assert.deepEqual(db.committed, []); assert.equal(db.events.filter(([kind]) => kind === 'get').length, 5);
+});
+
+test('professional memo format is verified while preserving the existing regular job', async () => {
+  const input = row();
+  input.profile.career = '5년';
+  const { plan, db, paths } = await regular(input);
+  db.docs.get(paths.job).profileUpdate.memoFormat = 'professional_summary_v1';
+  const before = clone([...db.docs]);
+  assert.equal((await applySignupEnrichmentPlan({ db, plan, apply: true })).status, 'existing_preserved');
+  assert.deepEqual([...db.docs], before);
+  assert.deepEqual(db.committed, []);
+  db.docs.get(paths.job).profileUpdate.memoFormat = 'unverified';
+  await assert.rejects(applySignupEnrichmentPlan({ db, plan, apply: true }));
+  assert.deepEqual(db.committed, []);
 });
 
 for (const mismatch of ['missingSource', 'missingRegistration', 'wrongRegistrationMember', 'cancelled', 'wrongProfile']) {

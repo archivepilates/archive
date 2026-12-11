@@ -16,6 +16,7 @@ import { appendIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
 import { readCompletedSignupProfile, signupProfileMemo, SIGNUP_PROFILE_VERSION, canonicalSignupPhone, parseSignupProfile } from "./lib/instructor-signup-profile.mjs";
 import { readCompletedSignupProfileV2, parseSignupProfileV2, signupV2Projection,completionOnlySignupProfileV2 } from "./lib/instructor-signup-profile-v2.mjs";
+import { INSTRUCTOR_SIGNUP_MEMO_FORMAT, instructorProfessionalSummaryLines } from "./lib/instructor-signup-professional-summary.mjs";
 import { buildOrderContactBinding, canRecheckCompletedSignup, readCompletedRecipientEvidence, readSignupMemberIdentity } from "./lib/instructor-signup-order-identity.mjs";
 import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs";
 import { instructorReminderScheduled, runInstructorSignatureReminder } from "./lib/instructor-signature-reminder-runtime.mjs";
@@ -1139,6 +1140,7 @@ async function finalizeCompletedDocument(ref, job, evidence, profile, completion
         if (existing.jobId !== memoId || existing.source !== "instructor_member_eformsign"
           || String(existing.studiomateMemberId) !== memberId || existing.profileUpdate?.version !== 2
           || existing.profileUpdate?.documentId !== documentId || !existing.profileSourceJobId
+          || (existing.profileUpdate.memoFormat !== undefined && existing.profileUpdate.memoFormat !== INSTRUCTOR_SIGNUP_MEMO_FORMAT)
           || existing.profileUpdate.sourceHash!==profileUpdate.sourceHash
           || existing.profileUpdate.birthDateRaw!==profileUpdate.birthDateRaw || existing.profileUpdate.addressRaw!==profileUpdate.addressRaw) {
           throw new Error("같은 가입서 문서의 기존 정보 반영 작업 확인필요");
@@ -1197,7 +1199,9 @@ async function finalizeCompletedDocument(ref, job, evidence, profile, completion
         registrationId: ref.id,
         ...(isV2 ? { profileSourceJobId: ref.id, completionProof: projection.completionProof,
           registrationIds: FieldValue.arrayUnion(ref.id) } : {}),
-        profileUpdate,
+        // Existing canonical completion records and pending jobs keep their original format.
+        profileUpdate: isV2 && !memoSnapshot.exists && instructorProfessionalSummaryLines(profile).length
+          ? { ...profileUpdate, memoFormat: INSTRUCTOR_SIGNUP_MEMO_FORMAT } : profileUpdate,
         studiomateMemberId: memberId,
         memberId,
         memberName: job.memberName,

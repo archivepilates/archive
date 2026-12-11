@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID as TEMPLATE,normalizeInstructorLessonName as name,normalizeInstructorLessonPhone as phone } from './instructor-lesson-registration-contract.mjs';
 import { SIGNUP_PROFILE_FIELDS } from './instructor-signup-profile.mjs';
 import { assertOrderContactBinding } from './instructor-signup-order-identity.mjs';
+import { INSTRUCTOR_SIGNUP_MEMO_FORMAT, instructorCompletionNativeMemo } from './instructor-signup-professional-summary.mjs';
 
 export const signupProfileV2Id = doc => {assert(/^[a-f0-9]{32}$/.test(doc));return `instructor_member_completion_${doc}`;};
 const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==='object'
@@ -47,7 +48,7 @@ export async function readCompletedSignupProfileV2(page,job,evidence,{verifyOrde
     birthDateRaw:fields.birthDate,addressRaw:fields.address,career:fields.career,affiliation:fields.affiliation,
     ...(binding?{orderContactBinding:binding}:{})},job,job.documentId);
 }
-export function signupV2Projection({job,profile,completion,memberId,registrationId='',now=new Date()}) {
+export function signupV2Projection({job,profile,completion,memberId,registrationId='',now=new Date(),memoFormat}) {
   parseSignupProfileV2(profile,job,job.documentId);
   assert(!registrationId || registrationId===job.registrationId,'Completion registration binding mismatch');
   assert(completion?.status==='completed'&&completion.documentId===job.documentId&&completion.templateId===TEMPLATE
@@ -59,7 +60,12 @@ export function signupV2Projection({job,profile,completion,memberId,registration
   // member profile is independently reopened by the existing writer before any change.
   const kst=new Date(completed+9*3600000).toISOString().replace('T',' ').replace(/Z$/,'');
   const content=['[ARCHIVE PILATES 강사회원 가입서 완료]',`완료 시각: ${kst} KST`,`문서 ID: ${job.documentId}`].join('\n');
+  if(memoFormat!==undefined){
+    assert(memoFormat===INSTRUCTOR_SIGNUP_MEMO_FORMAT);
+    instructorCompletionNativeMemo(content,profile,memoFormat);
+  }
   return {memoId:signupProfileV2Id(job.documentId),content,profileUpdate:{version:2,documentId:job.documentId,
+    ...(memoFormat!==undefined?{memoFormat}:{}),
     ...(profile.mode==='completion_only'?{mode:'completion_only',fieldReviewReason:profile.fieldReviewReason}
       :{birthDateRaw:profile.birthDateRaw,addressRaw:profile.addressRaw}),sourceHash:sha(profile)},completionProof:completion};
 }
@@ -77,7 +83,7 @@ export function assertSignupProfileV2Source(job,source,registration) {
   assert(job.profileUpdate.documentId===source.documentId&&job.profileUpdate.sourceHash===sha(profile)
     &&job.profileUpdate.birthDateRaw===profile.birthDateRaw&&job.profileUpdate.addressRaw===profile.addressRaw);
   const original=signupV2Projection({job:source,profile,completion:source.completionProof,memberId:job.memberId,
-    registrationId:source.registrationId||'',now:new Date(source.completionProof.observedAt)});
+    registrationId:source.registrationId||'',now:new Date(source.completionProof.observedAt),memoFormat:job.profileUpdate.memoFormat});
   assert(job.content===original.content&&sha(job.profileUpdate)===sha(original.profileUpdate));
   if(source.baselineOnly===true) assert(source.source==='completed_signup_profile_baseline_v2'&&source.sendAllowed===false
     &&source.registrationId===''&&job.registrationId==='');
