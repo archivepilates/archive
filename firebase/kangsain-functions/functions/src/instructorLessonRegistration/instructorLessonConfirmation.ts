@@ -14,6 +14,7 @@ import { deriveInstructorLessonRegistrationState, hasVerifiedPairedInstructorBoo
 import { resolveNotionLessonSchedule } from "./instructorLessonNotionSchedule";
 import { cancellationBlocksRegistration } from "./instructorLessonCancellationPolicy";
 import { isInstructorLessonWaitlist } from "./instructorLessonWaitlist";
+import { RETURNING_CONFIRMATION_POLICY, returningConfirmationSourceMatches } from "./returningInstructorConfirmationPolicy";
 
 const REGISTRATIONS = "instructorLessonRegistrations";
 const TICKET_NAME = "강사레슨 (2T)";
@@ -152,6 +153,15 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
     const candidateRef = refs.alimtalkCandidate(candidateId);
     const candidateSnapshot = await transaction.get(candidateRef);
     const existingCandidate = candidateSnapshot.data();
+    const started = (await transaction.get(
+      db.doc(`instructorLessonConfirmationTransports/${candidateId}`)
+    )).exists;
+    const order = freshRegistration.externalOrder;
+    const firstReturningConfirmation = !candidateSnapshot.exists && context.source === "ticket_verified_trigger"
+      && freshRegistration.evidence?.returningFirstConfirmation && /^\d{15}$/.test(order?.orderNo || "")
+      && returningConfirmationSourceMatches(freshRegistration, (await transaction.get(
+        db.doc(`imwebInstructorLessonOrders/imweb_${order.orderNo}`)
+      )).data(), Date.now(), false);
     const retryableSourceBlock =
       existingCandidate?.status === "skipped" &&
       existingCandidate.reasonCode === "instructor_lesson_confirmation_source_blocked";
@@ -159,14 +169,14 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
       context.allowRetry === true &&
       ["failed", "skipped"].includes(String(existingCandidate?.status || "")) &&
       existingCandidate?.reasonCode !== "duplicate_send_blocked";
-    const shouldWriteCandidate = !candidateSnapshot.exists || retryableSourceBlock || managerRetry;
+    const shouldWriteCandidate = !started && (!candidateSnapshot.exists || retryableSourceBlock || managerRetry);
     const existingStatus = String(existingCandidate?.status || "");
     const confirmationStatus =
       shouldWriteCandidate || ["queued", "processing"].includes(existingStatus)
         ? "queued"
         : existingStatus === "sent" || existingCandidate?.reasonCode === "duplicate_send_blocked"
           ? "verified"
-          : ["failed", "skipped"].includes(existingStatus)
+          : started || ["failed", "skipped"].includes(existingStatus)
             ? "review_required"
             : "queued";
     const memberId = cleanText(freshRegistration.evidence?.studiomateMemberId, 80);
@@ -233,10 +243,11 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
           operatorStaffId: cleanText(context.operatorStaffId || freshRegistration.createdBy?.staffId, 80),
           operatorUid: cleanText(context.operatorUid, 160),
           queueSource: context.source,
+          ...(firstReturningConfirmation ? { firstConfirmationPolicy: RETURNING_CONFIRMATION_POLICY } : {}),
           scheduleSnapshot: JSON.stringify(config),
         },
         attempts: 0,
-        maxAttempts: 2,
+        maxAttempts: firstReturningConfirmation ? 1 : 2,
         queuedBy: "auto",
         reviewedByUid:
           context.source === "ticket_verified_trigger"
@@ -251,7 +262,7 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
     }
     return {
       duplicate: candidateSnapshot.exists,
-      requeued: retryableSourceBlock || managerRetry,
+      requeued: shouldWriteCandidate && (retryableSourceBlock || managerRetry),
       candidateStatus: shouldWriteCandidate ? "queued" : existingStatus || "queued",
       memberId,
       ticketId,

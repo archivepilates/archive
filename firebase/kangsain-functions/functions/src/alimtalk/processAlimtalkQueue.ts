@@ -53,6 +53,10 @@ import {
 import { RECOMMENDED_MEAL_REQUEST_COLLECTION } from "../mealPlan/recommendedMealSurvey";
 import { candidateDispatchWindow, assertCandidateDispatchAllowed } from "./recommendedMealTestWindow";
 import {
+  claimReturningConfirmationTransport, isFirstReturningConfirmation, mayQueueFirstReturningConfirmation,
+  returningConfirmationTransportRef,
+} from "../instructorLessonRegistration/returningInstructorConfirmationTransport";
+import {
   syncInstructorLessonConfirmationOutcome,
   instructorLessonConfirmationAllocationSendabilityIssue,
 } from "../instructorLessonRegistration/instructorLessonConfirmation";
@@ -96,7 +100,7 @@ export interface AlimtalkCandidateProcessResult {
   nextEligibleAt?: string | null;
 }
 
-export async function processAlimtalkQueue(): Promise<{
+export async function processAlimtalkQueue({ scheduledReturning = false } = {}): Promise<{
   processed: number;
   sent: number;
   failed: number;
@@ -111,9 +115,11 @@ export async function processAlimtalkQueue(): Promise<{
     );
     await reconcileHoldingNoticeQueue().catch(error => logger.error("Holding reconciliation unavailable", { error: errorMessage(error) }));
   }
+  const nightReturningOnly = scheduledReturning && !memberDispatchWindow().allowed;
+  const query = refs.alimtalkCandidates().where("status", "in", ["queued", "processing"]);
   const candidates = await selectHoldingQueueCandidates(
-    refs.alimtalkCandidates().where("status", "in", ["queued", "processing"]),
-    (candidate) => !needsNativeHolding(candidate),
+    nightReturningOnly ? query.where("type", "==", "instructor_lesson_confirmation") : query,
+    (candidate) => !needsNativeHolding(candidate) && (!nightReturningOnly || isFirstReturningConfirmation(candidate)),
   );
 
   let processed = 0;
@@ -126,7 +132,7 @@ export async function processAlimtalkQueue(): Promise<{
   for (const candidateSnap of candidates) {
     if (needsNativeHolding(candidateSnap.data())) continue;
     const window = memberDispatchWindow();
-    if (!window.allowed) {
+    if (!window.allowed && !(scheduledReturning && isFirstReturningConfirmation(candidateSnap.data()))) {
       await deferMemberDispatchCandidate(candidateSnap.data(), window);
       deferred += 1;
       continue;
@@ -138,7 +144,7 @@ export async function processAlimtalkQueue(): Promise<{
       if (membershipProcessed) continue;
       membershipProcessed = true;
     }
-    const claimed = await claimCandidate(candidateSnap.data());
+    const claimed = await claimCandidate(candidateSnap.data(), undefined, scheduledReturning);
     if (!claimed) {
       if (!memberDispatchWindow().allowed) deferred += 1;
       continue;
@@ -327,7 +333,7 @@ export async function processAlimtalkQueue(): Promise<{
         );
         continue;
       }
-      const result = await sendSolapiAlimtalk(claimed);
+      const result = await sendSolapiAlimtalk(claimed, undefined, scheduledReturning);
       const attempts = (claimed.attempts || 0) + 1;
       await refs.alimtalkCandidate(claimed.candidateId).set(
         {
@@ -1229,12 +1235,20 @@ async function processClaimedHoldingNotice(candidate: AlimtalkCandidateDoc): Pro
   }
 }
 
-export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader): Promise<AlimtalkCandidateDoc | null> {
+export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader,
+  scheduledReturning = false): Promise<AlimtalkCandidateDoc | null> {
   return db.runTransaction(async (tx) => {
     const ref = refs.alimtalkCandidate(candidate.candidateId);
     const snap = await tx.get(ref);
     const current = snap.data();
     if (!current) return null;
+    if (current.type === "instructor_lesson_confirmation" && (await tx.get(returningConfirmationTransportRef(current.candidateId))).exists) {
+      if (current.status === "queued" || (current.status === "processing" && isStaleProcessing(current))) {
+        tx.update(ref, { status: "reviewed", queueLeaseId: null, reasonCode: "instructor_confirmation_transport_review",
+          lastError: "최초 전송 선점 기록이 있어 기존 SOLAPI 결과 확인이 필요합니다. 재전송하지 않습니다.", updatedAt: nowTimestamp() });
+      }
+      return null;
+    }
     if (readNative && !validLongAbsenceNativeTarget(current)) return null;
     if (needsNativeHolding(current)) {
       if (!readNative || !validLongAbsenceNativeTarget(current) || current.status !== "queued"
@@ -1242,12 +1256,15 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
         || (await tx.get(refs.alimtalkSend(current.candidateId))).exists) return null;
     }
     const window = await candidateDispatchWindow(current, ref => tx.get(ref));
-    if (!window.allowed) {
+    const nightReturning = !window.allowed && scheduledReturning && isFirstReturningConfirmation(current)
+      && await mayQueueFirstReturningConfirmation(current, tx);
+    if (!window.allowed && !nightReturning) {
       if (current.status === "queued") tx.update(db.doc(ref.path), quietHoursPatch(window));
       return null;
     }
     const nextEligibleAt = (current as DispatchCandidate).nextEligibleAt;
-    if (nextEligibleAt != null && !(Date.parse(nextEligibleAt) <= Date.now())) return null;
+    if (nextEligibleAt != null && !(Date.parse(nextEligibleAt) <= Date.now())
+      && !(nightReturning && nextEligibleAt === window.nextAllowedAt && current.reasonCode === window.reason)) return null;
     if (isHoldingNoticeCandidate(current)) {
       // Only a manager-authenticated queued review may capture an approval binding.
       // Processing/attempted rows are never automatically reclaimed for this action.
@@ -1345,8 +1362,9 @@ function isStaleProcessing(candidate: AlimtalkCandidateDoc): boolean {
 export async function sendSolapiAlimtalk(
   candidate: AlimtalkCandidateDoc,
   readNative?: NativeHoldingReader,
+  scheduledReturning = false,
 ): Promise<{ messageId: string; variables: Record<string, string> }> {
-  await assertCandidateDispatchAllowed(candidate);
+  if (!(scheduledReturning && isFirstReturningConfirmation(candidate))) await assertCandidateDispatchAllowed(candidate);
   if (needsNativeHolding(candidate)) {
     if (!readNative || !validLongAbsenceNativeTarget(candidate)) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
     return sendSolapiMessage(candidate, readNative);
@@ -1355,10 +1373,10 @@ export async function sendSolapiAlimtalk(
   if (candidate.type === "membership_welcome" || candidate.templateCode === MEMBERSHIP_WELCOME_TEMPLATE.templateId) {
     return sendMembershipWelcome(candidate, () => sendSolapiMessage(candidate));
   }
-  return sendSolapiMessage(candidate);
+  return sendSolapiMessage(candidate, undefined, scheduledReturning);
 }
 
-async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader): Promise<{ messageId: string; variables: Record<string, string> }> {
+async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader, scheduledReturning = false): Promise<{ messageId: string; variables: Record<string, string> }> {
   if (needsNativeHolding(candidate) && !readNative) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
   const to = normalizePhone(candidate.memberPhone);
   if (!to) throw new Error("member phone is empty");
@@ -1408,7 +1426,12 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
       throw new InstructorOrderAttendeePreflightError("instructor_order_attendee_source_read_failed");
     }
   }
-  await assertCandidateDispatchAllowed(candidate, true);
+  if (candidate.type === "instructor_lesson_confirmation" && isFirstReturningConfirmation(candidate)) {
+    const nightSourceVerified = await claimReturningConfirmationTransport(candidate, scheduledReturning);
+    if (!nightSourceVerified) assertMemberDispatchAllowed();
+  } else {
+    await assertCandidateDispatchAllowed(candidate, true);
+  }
   if (isTicketExpiryNotice(candidate.type)) {
     const releaseProvenUnsent = await claimTicketExpiryTransport(candidate);
     try {
