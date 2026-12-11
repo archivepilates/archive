@@ -506,11 +506,15 @@ async function checkLaunchAgents() {
       launchState.runs > 0 &&
       launchState.lastExitCode !== null &&
       launchState.lastExitCode !== 0));
-    if (settlement?.finalExists && !stale && !missingEvidence && !executionFailed) {
+    let settlementFinalReadable = false;
+    if (settlement?.finalExists && !stale && !missingEvidence) {
+      try { settlementFinalReadable = readFileSync(settlement.finalPath).length > 0; }
+      catch { /* A missing, locked, or empty index cannot prove the confirmed artifact exists. */ }
+    }
+    if (settlementFinalReadable && !executionFailed) {
       // Resolve only the exact observed month's readable artifacts, never unrelated historical alerts.
+      completedChecks.add(settlement.finalPath);
       try {
-        if (!readFileSync(settlement.finalPath).length) throw new Error("empty_settlement_index");
-        completedChecks.add(settlement.finalPath);
         if (settlement.reviewExists && readFileSync(settlement.reviewPath).length) completedChecks.add(settlement.reviewPath);
       } catch { /* Unreadable sources cannot close a prior finding. */ }
     }
@@ -618,13 +622,17 @@ async function checkLaunchAgents() {
           : `LaunchAgent last exit code ${launchState.lastExitCode}`),
         impact: pipeline
           ? `마지막 정상 동기화 ${pipeline.lastSuccessAt || "확인 불가"} · 연속 실패 ${pipeline.consecutiveFailures}${pipeline.failureCountIsLowerBound ? "회 이상" : "회"}`
-          : settlement ? "최근 예약 실행의 실패 기록이 남아 있습니다. 이번 점검시각은 새 실패 발생시각이 아닙니다."
+          : settlement ? (settlementFinalReadable
+            ? `${settlement.month.slice(0, 4)}년 ${Number(settlement.month.slice(4))}월 정산 확정본을 확인했습니다. 자동 실행의 마지막 실패 기록은 별개이며 이번 점검에서 새로 발생한 실패가 아닙니다.`
+            : "최근 예약 실행의 실패 기록이 남아 있습니다. 이번 점검시각은 새 실패 발생시각이 아닙니다.")
           : `${item.title}의 최근 예약 실행이 정상 완료되지 않았습니다.`,
         suggestedAction: pipeline?.missingBrowserExecutable
           ? headlessRuntime.ok
             ? "브라우저 실행 파일은 현재 존재합니다. 중단 기간을 포함해 동기화를 재실행하고 DB 반영 성공을 확인하세요."
             : "누락된 Playwright 실행 파일을 복구한 뒤 중단 기간을 포함해 동기화를 재실행하세요."
-          : "실패 단계와 실행 결과를 확인하고 정상 반영 완료 후 다시 점검하세요.",
+          : settlementFinalReadable
+            ? "이미 확정한 월은 재실행하지 마세요. 다음 월 정기 실행에서 자동화 성공 여부를 별도로 확인하세요."
+            : "실패 단계와 실행 결과를 확인하고 정상 반영 완료 후 다시 점검하세요.",
         sourceRefs: [latest.path || item.plist],
         autoRepairable: false,
       });
@@ -652,7 +660,9 @@ async function checkLaunchAgents() {
       });
     }
 
-    if (checkKey) completedChecks.add(`${checkKey}:execution`);
+    // A missing service, in-flight execution, or an unobserved exit cannot prove recovery.
+    if (checkKey && (!settlement || (launchState.loaded && launchState.state !== "running" &&
+      launchState.runs > 0 && launchState.lastExitCode === 0))) completedChecks.add(`${checkKey}:execution`);
     if (!READ_ONLY) await recordAutomationStatus(db, {
       automationId: item.id,
       title: item.title,

@@ -16,23 +16,25 @@ const home = "/synthetic";
 const finalPath = monthlySettlementIndexPath(home, now);
 const stamp = "2026-11-02T00:00:00Z";
 
-async function inspect({ finalExists = false, reviewExists = true, exitCode = 1, plistExists = true, loaded = true } = {}) {
+async function inspect({ finalExists = false, reviewExists = true, exitCode = 1, plistExists = true, loaded = true, state = "not running", runs = 1, finalReadable = finalExists } = {}) {
   const findings = [], checked = [], statuses = [];
   const item = { id: "monthly-settlement-statements", label: "synthetic", title: "월말정산 명세서",
     area: "settlement", resultFile: finalPath, maxAgeMinutes: 40 * 24 * 60, plist: "/synthetic/worker.plist", repair: "none" };
-  const inspect = vm.runInNewContext(`${declaration.getText(tree)}\ncheckLaunchAgents`, {
+  const context = {
     HOME: home, now, AUTOMATIONS: [item], checked, completedChecks: new Set(),
     existsSync: () => plistExists,
     monthlySettlementArtifacts: (home, date) => monthlySettlementArtifacts(home, date,
       file => file.endsWith("_INDEX_검토본.html") ? reviewExists : finalExists),
-    launchAgentState: () => ({ loaded, state: "not running", runs: 1, lastExitCode: exitCode }),
+    launchAgentState: () => ({ loaded, state, runs, lastExitCode: exitCode }),
     latestEvidence: () => ({ path: finalPath, exists: finalExists, ageMinutes: finalExists ? 10 : null,
       mtimeIso: finalExists ? stamp : null }),
+    readFileSync: () => { if (!finalReadable) throw new Error("unreadable"); return Buffer.from("synthetic"); },
     addFinding: finding => findings.push(finding), REPAIR: false, READ_ONLY: false, runId: "synthetic",
     db: {}, recordAutomationStatus: async (_db, status) => { statuses.push(status); },
-  });
+  };
+  const inspect = vm.runInNewContext(`${declaration.getText(tree)}\ncheckLaunchAgents`, context);
   await inspect();
-  return { findings, checked, statuses };
+  return { findings, checked, statuses, completedChecks: context.completedChecks };
 }
 
 test("review evidence improves explanations without changing legacy settlement finding identities", async () => {
@@ -72,4 +74,25 @@ test("missing or unloaded LaunchAgents also preserve their historical finding id
   const unloaded = await inspect({ loaded: false });
   assert.equal(unloaded.findings[0].title, "Monthly settlement statements LaunchAgent 미로드");
   assert.equal(unloaded.findings[0].cause, "launchctl print에서 서비스를 찾지 못했습니다.");
+});
+
+test("readable final index does not cause a retry or erase the scheduler failure", async () => {
+  const confirmed = await inspect({ finalExists: true });
+  assert.match(confirmed.findings[0].impact, /2026년 10월 정산 확정본/);
+  assert.match(confirmed.findings[0].suggestedAction, /재실행하지 마세요/);
+  assert.equal(confirmed.completedChecks.has("settlement:monthly-statements:execution"), false);
+  const locked = await inspect({ finalExists: true, finalReadable: false });
+  assert.doesNotMatch(locked.findings[0].impact, /확정본을 확인/);
+});
+
+test("settlement recovery requires an observed successful scheduled exit", async () => {
+  const check = "settlement:monthly-statements:execution";
+  for (const state of [{ loaded: false }, { state: "running" }, { runs: 0 }, { exitCode: null }]) {
+    const result = await inspect({ finalExists: true, exitCode: 0, ...state });
+    assert.equal(result.completedChecks.has(check), false);
+  }
+  const success = await inspect({ finalExists: true, exitCode: 0 });
+  assert.equal(success.completedChecks.has(check), true);
+  assert.equal(success.completedChecks.has(finalPath), true);
+  assert.equal(success.findings.length, 0);
 });
