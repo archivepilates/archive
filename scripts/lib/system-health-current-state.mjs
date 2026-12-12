@@ -6,7 +6,7 @@ const STUDIO_MATE_SYNC_SOURCE = "studiomate_excel_emergency_mode";
 const HELP_ROSTER_STEP = "helpMemberRoster";
 const RECEIPT_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const HELP_ROSTER_FAILURE_CODES = new Set([
-  "roster_catalog_unverified", "roster_generation_unverified", "writer_config_invalid",
+  "roster_catalog_unverified", "roster_generation_unverified", "roster_product_review_unverified", "writer_config_invalid",
   "writer_config_missing", "writer_readback_invalid", "scheduled_apply_required", "snapshot_not_verified",
   "native_roster_unverified", "LIVE_BUSY", "LIVE_CHANGED", "LIVE_IDENTITY_MISMATCH", "LIVE_TIMEOUT",
   "LIVE_LOGIN_REQUIRED", "LIVE_CLEANUP_REQUIRED", "LIVE_UNAVAILABLE", "LIVE_INCOMPLETE",
@@ -64,7 +64,11 @@ function helpRosterAttempt(report, nowMs) {
     return { state: "unverified", reason: "publish_receipt_unverified" };
   }
   // The receipt's observedAt dates the source snapshot; the parent completion bounds when readback was verified.
-  return { state: "verified", verifiedBy: new Date(finishedAt).toISOString(), sourceObservedAt: new Date(observedAt).toISOString() };
+  const { unreviewedProducts, heldProductMembers } = receipt;
+  const review = Number.isSafeInteger(unreviewedProducts) && unreviewedProducts >= 0 &&
+    Number.isSafeInteger(heldProductMembers) && heldProductMembers >= 0 &&
+    (unreviewedProducts > 0) === (heldProductMembers > 0) ? { unreviewedProducts, heldProductMembers } : null;
+  return { state: "verified", verifiedBy: new Date(finishedAt).toISOString(), sourceObservedAt: new Date(observedAt).toISOString(), review };
 }
 
 export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinutes, monitorHelpRoster = false } = {}) {
@@ -95,6 +99,7 @@ export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinute
     helpRoster = {
       state: latestAttempt.state,
       reason: latestAttempt.reason || "",
+      ...(latestAttempt.review ? { productReview: latestAttempt.review } : {}),
       lastVerifiedPublishAt: lastPublish?.verifiedBy || "",
       lastPublishedSourceObservedAt: lastPublish?.sourceObservedAt || "",
     };

@@ -522,10 +522,12 @@ async function checkLaunchAgents() {
     const staffEmploymentIssues = pipeline?.staffEmploymentIssues || [];
     const helpRoster = pipeline?.helpRoster;
     const helpRosterIssue = ["failed", "unverified"].includes(helpRoster?.state);
+    const helpProductReview = helpRoster?.productReview;
     const sidecarWarnings = [
       contractIssues.length ? "회원 계약 확인 필요" : "",
       staffEmploymentIssues.length ? "강사 근무명단 확인 필요" : "",
       helpRosterIssue ? "Help 수강권 게시 확인 필요" : "",
+      helpProductReview?.unreviewedProducts ? "Help 수강권 상품 검토 필요" : "",
     ].filter(Boolean);
     if (pipeline) {
       const staffCheckKey = `${checkKey}:staff-employment`;
@@ -536,6 +538,16 @@ async function checkLaunchAgents() {
         cause: staffEmploymentIssues.map((issue) => `${issue.name}: ${issue.reason}`).join("; "),
         impact: "회원·예약 동기화와 별개로 CORE 강사 근무 상태는 이전 명단을 유지합니다.",
         suggestedAction: "StudioMate 직원 탭 전체 명단과 브라우저 잠금을 확인하세요. 다음 정기 실행에서 재확인하며 퇴사 처리나 로그인 권한 변경은 하지 않습니다.",
+        sourceRefs: [pipeline.latestPath], autoRepairable: false,
+      });
+      const helpProductCheckKey = `${checkKey}:help-member-products`;
+      if (helpProductReview?.unreviewedProducts === 0) completedChecks.add(helpProductCheckKey);
+      if (helpProductReview?.unreviewedProducts > 0) addFinding({
+        checkKey: helpProductCheckKey, area: item.area, severity: "warning",
+        title: "Help 수강권 상품 검토 필요",
+        cause: `이번 원천에 미검토 또는 변경된 상품 ${helpProductReview.unreviewedProducts}개가 있습니다.`,
+        impact: `정상 대상은 게시됐습니다. 영향을 받은 ${helpProductReview.heldProductMembers}명의 수강권 조회는 보류했습니다.`,
+        suggestedAction: "맥미니의 Help 상품 검토 목록에서 상품 ID를 확인하고 StudioMate 원본과 대조하세요. 확인 전에는 노출하지 마세요.",
         sourceRefs: [pipeline.latestPath], autoRepairable: false,
       });
       const contractCheckKey = `${checkKey}:membership-contract`;
@@ -558,7 +570,9 @@ async function checkLaunchAgents() {
         impact: `회원·예약 가져오기와 별개로 Help에 새 수강권 스냅샷이 게시됐는지 확인되지 않았습니다. 게시 재조회가 확인된 마지막 실행 완료 시각: ${helpRoster.lastVerifiedPublishAt || "확인 불가"}`,
         suggestedAction: helpRoster.reason === "roster_generation_unverified"
           ? "Help 게시 대상, 원천 연락처 수 정합성, 상품 검토 상태를 확인하세요. 검증 조건을 우회하거나 전체 가져오기를 재실행하지 마세요."
-          : "Help 게시 단계의 오류와 게시 영수증을 확인하세요. 건너뛴 실행이나 회원·예약 가져오기 성공은 게시 증거가 아닙니다.",
+          : helpRoster.reason === "roster_product_review_unverified"
+            ? "Help 검토 목록의 파일 권한·형식과 관측 시각을 확인하세요. 검토 기록을 비우거나 게시를 반복하지 마세요."
+            : "Help 게시 단계의 오류와 게시 영수증을 확인하세요. 건너뛴 실행이나 회원·예약 가져오기 성공은 게시 증거가 아닙니다.",
         sourceRefs: [pipeline.latestPath], autoRepairable: false,
       });
     }
@@ -687,6 +701,7 @@ async function checkLaunchAgents() {
         ...contractIssues.map((issue) => `${issue.name}: ${issue.reason}`),
         ...staffEmploymentIssues.map((issue) => `${issue.name}: ${issue.reason}`),
         helpRosterIssue ? `helpMemberRoster: ${helpRoster.reason}` : "",
+        helpProductReview?.unreviewedProducts ? `Help 상품 검토 ${helpProductReview.unreviewedProducts}개` : "",
         helpRoster?.lastVerifiedPublishAt ? `last verified Help publish by ${helpRoster.lastVerifiedPublishAt}` : "",
         pipeline?.lastSuccessAt ? `last success ${pipeline.lastSuccessAt}` : "",
       ].filter(Boolean),
