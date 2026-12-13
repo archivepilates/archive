@@ -14,7 +14,7 @@ import { deriveInstructorLessonRegistrationState, hasVerifiedPairedInstructorBoo
 import { resolveNotionLessonSchedule } from "./instructorLessonNotionSchedule";
 import { cancellationBlocksRegistration } from "./instructorLessonCancellationPolicy";
 import { isInstructorLessonWaitlist } from "./instructorLessonWaitlist";
-import { RETURNING_CONFIRMATION_POLICY, returningConfirmationSourceMatches } from "./returningInstructorConfirmationPolicy";
+import { firstConfirmationProof, returningConfirmationSourceMatches } from "./returningInstructorConfirmationPolicy";
 
 const REGISTRATIONS = "instructorLessonRegistrations";
 const TICKET_NAME = "강사레슨 (2T)";
@@ -157,8 +157,9 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
       db.doc(`instructorLessonConfirmationTransports/${registrationId}`)
     )).exists;
     const order = freshRegistration.externalOrder;
-    const firstReturningConfirmation = !candidateSnapshot.exists && context.source === "ticket_verified_trigger"
-      && freshRegistration.evidence?.returningFirstConfirmation && /^\d{15}$/.test(order?.orderNo || "")
+    const proof = firstConfirmationProof(freshRegistration);
+    const firstConfirmation = !candidateSnapshot.exists && context.source === "ticket_verified_trigger"
+      && proof && /^\d{15}$/.test(order?.orderNo || "")
       && returningConfirmationSourceMatches(freshRegistration, (await transaction.get(
         db.doc(`imwebInstructorLessonOrders/imweb_${order.orderNo}`)
       )).data(), Date.now(), false);
@@ -240,11 +241,11 @@ export async function queueInstructorLessonConfirmationForIssuedTicket(
           operatorStaffId: cleanText(context.operatorStaffId || freshRegistration.createdBy?.staffId, 80),
           operatorUid: cleanText(context.operatorUid, 160),
           queueSource: context.source,
-          ...(firstReturningConfirmation ? { firstConfirmationPolicy: RETURNING_CONFIRMATION_POLICY } : {}),
+          ...(firstConfirmation ? { firstConfirmationPolicy: proof.policy } : {}),
           scheduleSnapshot: JSON.stringify(config),
         },
         attempts: 0,
-        maxAttempts: firstReturningConfirmation ? 1 : 2,
+        maxAttempts: firstConfirmation ? 1 : 2,
         queuedBy: "auto",
         reviewedByUid:
           context.source === "ticket_verified_trigger"

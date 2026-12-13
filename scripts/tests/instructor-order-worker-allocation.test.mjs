@@ -318,7 +318,7 @@ function nativeBoundaryContext(job, button, { phoneFields = [LEGACY_PHONE], fill
     getByRole: () => ({ ...button, count: async () => 1, isEnabled: async () => true }),
     waitForResponse: async () => ({}),
   };
-  return { config, page, dialog: { getByRole: () => button }, returningMember: false, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
+  return { config, page, dialog: { getByRole: () => button }, verifiedInstructor: false, assertNewMemberForm, getNewMemberGradeInput, getNewMemberPhoneInput,
     assertStudioMateRegistrationAvailable, normalizeInstructorLessonName, normalizeInstructorLessonPhone,
     isInstructorMemberGrade, isStudioMateInstructorTicketIssueResponse, URL };
 }
@@ -387,6 +387,85 @@ function queueApi(f, clock) {
     os: { hostname: () => 'synthetic-host' }, process: { pid: 1 },
     stepValue: (status, label, detail) => ({ status, label, detail }), stepLabel: name => name,
     registrationStepName: name => name, isInstructorLessonWaitlist,
+  });
+}
+
+for (const scenario of ['first', 'crossing', 'deferred', 'prepared', 'attempted', 'checked', 'withdrawn', 'ambiguous', 'changed']) {
+  test(`night enrollment: single paid order, ${scenario}`, async t => {
+    t.mock.timers.setTime(NIGHT);
+    const policy = require('tsx/cjs/api').require(
+      '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationPolicy.ts', import.meta.url);
+    const { order, db, verify } = fixture({ quantity: 1 });
+    order.payments[0].paymentCompleteTime = new Date(NIGHT - 60_000).toISOString();
+    const input = assessInstructorOrder(order, { now: new Date(NIGHT) });
+    const { registrationId: id } = input;
+    const ref = db.doc(`studiomateInstructorLessonJobs/${id}`);
+    const reg = db.doc(`instructorLessonRegistrations/${id}`);
+    const common = { registrationId: id, externalOrder: input, studioId: '5330', memberPhone: input.memberPhone,
+      memberName: input.memberName, lessonDate: input.lessonDate, ticketPrice: input.paidAmount,
+      ticketName: INSTRUCTOR_LESSON_TICKET_NAME, paymentMethod: 'card' };
+    const pending = { ...common, jobId: id, status: 'pending', currentStep: 'member', attempts: 0, externalEffectStarted: false };
+    const source = { ...common, mode: 'unresolved', status: 'processing', source: { type: 'imweb_paid_order',
+      sourceId: ORDER, itemNo: input.itemNo, siteCode: 'S20260516852c71a014d08' },
+      operatorChecks: { seatConfirmed: true, paymentConfirmed: true },
+      steps: Object.fromEntries(['member','ticket','eformsign','memo','confirmation'].map(k => [k,{status:'pending'}])) };
+    if (!['first','crossing'].includes(scenario)) Object.assign(pending, { nextRunAt: NEXT, nextAllowedAt: NEXT, nightReturningCheckedUntil: NEXT,
+      dispatchDeferrals: [{ reason: 'member_dispatch_deferred', deferredStep: 'member', nextAllowedAt: NEXT,
+        providerPostCount: scenario === 'attempted' ? 1 : 0, effectPreparedAt: scenario === 'prepared' ? 'started' : null }] });
+    if (scenario === 'checked') pending.nightEnrollmentCheckedUntil = NEXT;
+    db.rows.set(ref.path, pending);
+    db.rows.set(reg.path, source);
+    const ledger = db.rows.get(`imwebInstructorLessonOrders/${orderLedgerId(ORDER)}`);
+    ledger.fingerprint = orderFingerprint(order);
+    let creates = 0, issued = 0;
+    const form = nativeBoundaryContext(pending, { click: async () => { creates++; } }, { phoneFields: [NEW_PHONE] });
+    const globals = { ...form, ...policy, db, registration: () => reg, FieldValue: db.fieldValue,
+      Timestamp: { fromMillis: ms => new Date(ms).toISOString() },
+      memberDispatchWindow, assertMemberDispatchAllowed, randomUUID: () => 'night-lease', os: { hostname: () => 'fixture' },
+      process: { pid: 1 }, isInstructorLessonWaitlist, orderLedgerId, orderFingerprint, verifyInstructorPaidOrder: verify,
+      INSTRUCTOR_LESSON_TICKET_NAME, deriveInstructorLessonRegistrationState, observeMemberSave: async () => ({memberId:'123'}),
+      lookupExactMember: async () => creates ? {apiMemberId:'123', apiMemberName:input.memberName,
+        matches:[{name:input.memberName,locator:{click: async()=>{}}}]} : {matches:[],verifiedZero:scenario!=='ambiguous'},
+      readVerifiedMemberDetail: async () => ({memberId:'123',gradeText:'강사회원'}),
+      openMemberDetail: async () => {}, findActiveInstructorTicket: async () => null };
+    const api = evaluate(parsed(WORKER), ['claimJob','eligibleNightJob','restoreFields','timestampMillis','processStudioMateRegistration',
+      'createInstructorMember','startExternalEffect','completeStep','commitClaimedState','stepValue','stepLabel','nextStepLabel',
+      'preparePostTicketSteps','completeStudioMateRegistration','freshInstructorTicketOrder'], {
+      ...globals, issueInstructorLessonTicket: async (_, ref, job, verified) => {
+        assert.equal(verified, true);
+        const proof = await api.freshInstructorTicketOrder(ref, job, await verify(db, job));
+        assert.equal(proof.policy, policy.NEW_CONFIRMATION_POLICY);
+        await api.startExternalEffect(ref,job.claimToken,'ticket','ticket_issue',{},proof);
+        issued++;
+        return { ticketId: '456', firstConfirmation: { ...proof, memberId: '123', ticketId:'456',
+          orderNo:ORDER,itemNo:input.itemNo,paidAmount:input.paidAmount,lessonDate:input.lessonDate } };
+      },
+    });
+    if (scenario === 'crossing') t.mock.timers.setTime(NIGHT - 1);
+    const job = await api.claimJob(ref);
+    t.mock.timers.setTime(NIGHT);
+    if (['prepared','attempted','checked'].includes(scenario)) return assert.equal(job, null);
+    assert.equal(job.nightPreflight, scenario !== 'crossing');
+    assert.equal(job.enrollmentPreflight, true);
+    assert.equal(await api.claimJob(ref), null);
+    if (scenario === 'withdrawn') source.operatorChecks.seatConfirmed = false;
+    if (scenario === 'changed') ledger.fingerprint = 'b'.repeat(64);
+    const run = () => api.processStudioMateRegistration(form.page,ref,{...job,nativeDispatch:{attempted:false}});
+    if (['withdrawn','changed','ambiguous'].includes(scenario)) {
+      await assert.rejects(run(), /저장 중단|신규 생성을 중단/);
+      assert.deepEqual([creates, issued], [0,0]);
+      return;
+    }
+    assert.equal((await run()).status, 'waiting_signature');
+    assert.equal(source.steps.eformsign.status, 'queued');
+    assert.equal(source.steps.memo.status, 'waiting_external');
+    assert.equal(source.evidence.newMemberFirstConfirmation.ticketId, '456');
+    const formJob = db.rows.get(`eformsignInstructorMemberJobs/${id}`);
+    assert.deepEqual([formJob.status,formJob.attempts,formJob.externalEffectStarted], ['pending',0,false]);
+    assert.equal(await api.claimJob(ref), null);
+    t.mock.timers.setTime(Date.parse(NEXT));
+    assert.equal(await api.claimJob(ref), null);
+    assert.deepEqual([creates,issued],[1,1]);
   });
 }
 

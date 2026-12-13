@@ -89,7 +89,7 @@ export function codebasesForFile(file) {
   if (normalized.startsWith("firebase/kangsain-functions/functions/src/climate/")) return ["functions-app"];
   if (normalized.includes("/onboarding/")) return ["functions-app"];
   if (normalized.startsWith("firebase/kangsain-functions/functions/src/memberInquiries/")) return ["functions-app"];
-  if (/\/instructorLessonRegistration\/instructorLesson(Confirmation|NotionSchedule|CancellationPolicy)\.ts$/.test(normalized)) {
+  if (/\/instructorLessonRegistration\/(instructorLesson(Confirmation|NotionSchedule|CancellationPolicy)|returningInstructorConfirmation(Policy|Transport))\.ts$/.test(normalized)) {
     return ["functions-alimtalk", "functions-app"];
   }
   if (normalized.includes("/instructorLessonRegistration/")) return ["functions-app"];

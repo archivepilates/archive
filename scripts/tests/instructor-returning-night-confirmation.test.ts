@@ -3,9 +3,9 @@ import test from "node:test";
 import { db } from "../../firebase/kangsain-functions/functions/src/config/firebase";
 import { ALIMTALK_TEMPLATES } from "../../firebase/kangsain-functions/functions/src/alimtalk/templates";
 import { instructorLessonConfirmationCandidateId } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonConfirmation";
-import { RETURNING_CONFIRMATION_POLICY, canCheckReturningTicket, returningConfirmationSourceMatches,
+import { NEW_CONFIRMATION_POLICY, RETURNING_CONFIRMATION_POLICY, canCheckReturningTicket, returningConfirmationSourceMatches,
   returningTicketJobMatches } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationPolicy";
-import { claimReturningConfirmationTransport, isFirstReturningConfirmation } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationTransport";
+import { claimReturningConfirmationTransport, isFirstReturningConfirmation, mayQueueFirstReturningConfirmation } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationTransport";
 import { isMemberDispatchDeferred } from "../../firebase/kangsain-functions/functions/src/memberSignup/memberDispatchWindow";
 import type { AlimtalkCandidateDoc } from "../../firebase/kangsain-functions/functions/src/types/models";
 
@@ -69,18 +69,56 @@ test("confirmation source fails closed for a changed order, ticket, role, or non
   assert.equal(isFirstReturningConfirmation({ ...candidate, type: "instructor_lesson_material" }), false);
 });
 
-test("23:00 boundary, unauthorized entry, and concurrent claim: an unknown POST is never replayed at 09:00", async t => {
+for (const created of [false, true]) test(`${created ? "new" : "returning"}: 23:00 boundary, concurrent claim, unknown POST never replayed at 09:00`, async t => {
   let clock = Date.parse("2026-12-11T14:00:00Z");
   t.mock.method(Date, "now", () => clock);
   const store = new Map<string, any>([
     [`instructorLessonRegistrations/${registrationId}`, structuredClone(registration)],
     [`imwebInstructorLessonOrders/imweb_${orderNo}`, ledger],
-    [`alimtalkCandidates/${candidateId}`, candidate],
+    [`alimtalkCandidates/${candidateId}`, structuredClone(candidate)],
     [`studiomateInstructorLessonJobs/${registrationId}`, { status: "done", currentStep: "complete", mode: "returning_member",
       studiomateMemberId: "123", ticketId: "456", externalOrder, ticketIssueReceipt: { ticketId: "456", orderNo } }],
   ]);
-  store.get(`instructorLessonRegistrations/${registrationId}`).evidence.returningFirstConfirmation.checkedAt =
-    "2026-12-11T14:00:00Z";
+  const source = store.get(`instructorLessonRegistrations/${registrationId}`);
+  const job = store.get(`studiomateInstructorLessonJobs/${registrationId}`);
+  const live = store.get(`alimtalkCandidates/${candidateId}`);
+  source.evidence.returningFirstConfirmation.checkedAt = "2026-12-11T14:00:00Z";
+  if (created) {
+    source.mode = "new_member";
+    source.status = "waiting_signature";
+    source.evidence.memberCreatedByRegistration = true;
+    source.evidence.newMemberFirstConfirmation = { ...source.evidence.returningFirstConfirmation, policy: NEW_CONFIRMATION_POLICY };
+    delete source.evidence.returningFirstConfirmation;
+    source.steps.eformsign.status = "queued";
+    source.steps.memo.status = "waiting_external";
+    source.steps.confirmation = { status: "queued" };
+    Object.assign(job, { registrationId, mode: "new_member", memberCreatedByRegistration: true,
+      studioId: "5330", memberName: "Test", memberPhone: phone, lessonDate, ticketPrice: 80000 });
+    Object.assign(job.ticketIssueReceipt, { memberId: "123", lessonDate, paidAmount: 80000 });
+    live.payload.firstConfirmationPolicy = NEW_CONFIRMATION_POLICY;
+    const tx = { get: async (ref: { path: string }) => ({ exists: store.has(ref.path), data: () => store.get(ref.path) }) } as any;
+    assert.equal(await mayQueueFirstReturningConfirmation(live, tx), true);
+    assert.equal(await mayQueueFirstReturningConfirmation(candidate, tx), false);
+    for (const [row, key, value] of [[source, "cancellation", {}], [source, "externalOrderReviewRequired", true],
+      [source.evidence, "memberCreatedByRegistration", false], [source.evidence, "newMemberSimulation", true],
+      [source.steps.eformsign, "status", "not_required"], [source.steps.memo, "status", "not_required"],
+      [job, "memberCreatedByRegistration", false], [job, "status", "processing"], [job.ticketIssueReceipt, "memberId", "999"],
+      [job.ticketIssueReceipt, "paidAmount", 0], [job.ticketIssueReceipt, "lessonDate", "2027-01-09"],
+      [source.evidence.newMemberFirstConfirmation, "checkedAt", "2026-12-11T13:34:00Z"]] as const) {
+      const before = row[key];
+      row[key] = value;
+      assert.equal(await mayQueueFirstReturningConfirmation(live, tx), false, key);
+      row[key] = before;
+    }
+    store.set(`alimtalkSends/${candidateId}`, { status: "unknown" });
+    assert.equal(await mayQueueFirstReturningConfirmation(live, tx), false);
+    store.delete(`alimtalkSends/${candidateId}`);
+    const afterSignup = structuredClone(source);
+    afterSignup.steps.eformsign.status = "sent";
+    afterSignup.evidence.eformsignDocumentId = "synthetic-only";
+    assert.equal(returningConfirmationSourceMatches(afterSignup, ledger, clock, true), false);
+    assert.equal(returningConfirmationSourceMatches(afterSignup, ledger, Date.parse("2026-12-12T00:00:00Z"), false), true);
+  }
   let last = Promise.resolve();
   t.mock.method(db, "runTransaction", (fn: (tx: any) => Promise<void>) => {
     const next = last.then(() => fn({
@@ -93,21 +131,21 @@ test("23:00 boundary, unauthorized entry, and concurrent claim: an unknown POST 
     last = next.catch(() => {});
     return next;
   });
-  await assert.rejects(claimReturningConfirmationTransport(candidate, false), isMemberDispatchDeferred);
-  await assert.rejects(claimReturningConfirmationTransport({ ...candidate, queueLeaseId: "other" }, true), /선점 확인필요/);
+  await assert.rejects(claimReturningConfirmationTransport(live, false), isMemberDispatchDeferred);
+  await assert.rejects(claimReturningConfirmationTransport({ ...live, queueLeaseId: "other" }, true), /선점 확인필요/);
   const attempts = await Promise.allSettled([
-    claimReturningConfirmationTransport(candidate, true), claimReturningConfirmationTransport(candidate, true),
+    claimReturningConfirmationTransport(live, true), claimReturningConfirmationTransport(live, true),
   ]);
   assert.equal(attempts.filter(outcome => outcome.status === "fulfilled").length, 1);
-  assert.equal(store.has(`instructorLessonConfirmationTransports/${registrationId}`), true);
+  assert.equal(store.get(`instructorLessonConfirmationTransports/${registrationId}`).policy, live.payload.firstConfirmationPolicy);
   // No provider receipt, as when the network drops after the POST. The next worker still cannot claim.
   assert.equal(store.has(`alimtalkSends/${candidateId}`), false);
   clock = Date.parse("2026-12-12T00:00:00Z");
-  await assert.rejects(claimReturningConfirmationTransport(candidate, true), /선점 확인필요/);
+  await assert.rejects(claimReturningConfirmationTransport(live, true), /선점 확인필요/);
   const changedSchedule = "updated";
   const newID = instructorLessonConfirmationCandidateId({ phone, lessonDate, managementNumber: changedSchedule });
-  const changedCandidate = { ...candidate, candidateId: newID, sourceActionKey: newID,
-    payload: { ...candidate.payload, managementNumber: changedSchedule } };
+  const changedCandidate = { ...live, candidateId: newID, sourceActionKey: newID,
+    payload: { ...live.payload, managementNumber: changedSchedule } };
   store.set(`alimtalkCandidates/${newID}`, changedCandidate);
   store.get(`instructorLessonRegistrations/${registrationId}`).evidence.confirmationCandidateId = newID;
   await assert.rejects(claimReturningConfirmationTransport(changedCandidate, true), /선점 확인필요/);
