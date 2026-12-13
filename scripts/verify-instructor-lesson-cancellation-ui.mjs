@@ -5,11 +5,12 @@ import { chromium } from "playwright";
 const root = new URL("../", import.meta.url);
 const app = await fs.readFile(new URL("core/assets/app.js", root), "utf8");
 const html = await fs.readFile(new URL("core/instructor-lessons/index.html", root), "utf8");
-const css = await fs.readFile(new URL("core/assets/styles.css", root), "utf8")
-  + await fs.readFile(new URL("core/assets/interface.css", root), "utf8");
+const css = (await Promise.all(["styles", "design-tokens", "interface", "core-desk-theme", "core-soft-lines"]
+  .map(name => fs.readFile(new URL(`core/assets/${name}.css`, root), "utf8")))).join("\n");
 const functions = new Map([...app.matchAll(/^(?:async )?function (\w+)\([^]*?^\}/gm)].map(m => [m[1], m[0]]));
 const names = ["qs", "setText", "escapeHtml", "instructorLessonStepStatusLabel", "instructorLessonScheduleSourceLabel",
   "instructorLessonScheduleDateLabel", "instructorLessonMethodTitle", "renderInstructorLessonRoster", "instructorLessonCancellationKey",
+  "toNumber", "renderInstructorLessonSchedule",
   "instructorLessonCancellationStatusLabel", "canCancelInstructorLesson", "findInstructorLessonCancellationTarget",
   "setInstructorLessonCancellationMessage", "handleInstructorLessonCancellationOpen", "closeInstructorLessonCancellation",
   "handleInstructorLessonCancellationClose", "refreshInstructorLessonCancellationDashboard", "handleInstructorLessonCancellationSubmit",
@@ -34,14 +35,14 @@ try {
         const member = { memberKey: "synthetic", memberId: "101", memberName: "합성 강사 이름", canCancel: true };
         const waiter = { registrationId:"ilr_"+"0".repeat(24), memberName:"합성 대기자", position:1, alreadyOnRoster:false };
         const schedule={date:"2026-11-28", startAt:"2099-11-28T04:00:00Z", roster:[member], countSource:"tickets",
-          waitlist:[waiter], waitlistCount:1, waitlistPromotionCapacity:1};
+          occupiedCount:1,capacity:10,remainingSeats:9,waitlist:[waiter], waitlistCount:1, waitlistPromotionCapacity:1};
         const state = { instructorLessonRegistrationDashboard: { items: [], schedule: { items: [schedule] } } };
         let selectedInstructorLessonDate="2026-11-28", instructorLessonCancellationTarget=null, instructorLessonCancellationBusy=false;
         const instructorLessonCancellationReceipts=new Map();
         let instructorWaitlistPromotionTarget=null,instructorWaitlistPromotionBusy=false;
         const instructorWaitlistPromotionAttempts=new Set();
         const readUnavailable=()=>false, setReadState=()=>{}, coreHref=p=>"/"+p;
-        const renderInstructorLessonRegistrationDashboard=()=>renderInstructorLessonRoster(state.instructorLessonRegistrationDashboard.schedule.items[0]);
+        const renderInstructorLessonRegistrationDashboard=()=>renderInstructorLessonSchedule();
         let queueCount=0,promotionCount=0,promotionPayload;
         const initFirebase=async()=>({functionsClient:{},httpsCallable:(_client,name)=>async(payload)=>{
           if(name==="getInstructorLessonRegistrationDashboard")return {data:state.instructorLessonRegistrationDashboard};
@@ -65,6 +66,7 @@ try {
         renderInstructorLessonRegistrationDashboard();
       ` });
       const cancel = page.getByRole("button", { name: "합성 강사 이름 · 2026-11-28 예약 취소", exact: true });
+      assert.equal(await page.locator(".instructor-seat-item > #instructorLessonScheduleDetail").count(), 1);
       await cancel.scrollIntoViewIfNeeded();
       assert.ok((await cancel.boundingBox()).height >= 44);
       await cancel.click();

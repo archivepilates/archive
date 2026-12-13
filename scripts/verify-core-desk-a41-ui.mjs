@@ -50,6 +50,16 @@ const firebasePattern = /^https:\/\/www\.gstatic\.com\/firebasejs\/\d+\.\d+\.\d+
 const firebaseConfig = 'window.KANGSAIN_FIREBASE_CONFIG = { apiKey: "qa-not-a-key", projectId: "qa-no-project", functionsRegion: "qa-only" };';
 const fixture = {
   date, roleName,
+  schedule: ["2027-01-09", "2027-01-10", "2027-02-28"].map((date, index) => {
+    const roster = Array.from({ length: [5, 2, 1][index] }, (_, i) => ({
+      memberId: "qa-" + i, memberKey: date + "-" + i, memberName: "QA 수강생 " + (i + 1), canCancel: true,
+    }));
+    const externalRosterCount = roster.length;
+    if (!index) roster.push({ memberName: "QA 내부 테스트", internalStaff: true });
+    return { date, courseKind: "standard", capacity: 10, countSource: "tickets",
+      occupiedCount: roster.length, externalRosterCount, internalStaffCount: roster.length - externalRosterCount,
+      remainingSeats: 10 - roster.length, startAt: date + "T13:00:00+09:00", endAt: date + "T15:30:00+09:00", roster };
+  }),
   record: { id: "qa-inquiry", category: "other", memberName: "QA 합성 문의", maskedPhone: "010-****-0000",
     status: "received", revision: 1, createdAt: "2026-12-06T00:00:00Z", answers: {}, review: {} },
   dutyRoster: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((weekday, index) => ({
@@ -117,9 +127,7 @@ function mockSdk(origin, bundle) {
         if (name === "getParkingDashboard") return { data: { vehicles: [], jobs: [], config: null } };
         if (name === "getInstructorLessonRegistrationDashboard") return { data: {
           counts: { completed: 1 }, items: [],
-          schedule: { items: [{ date: "2027-01-09", courseKind: "standard", capacity: 10,
-            occupiedCount: 6, externalRosterCount: 5, internalStaffCount: 1, remainingSeats: 4,
-            roster: [{ memberName: "QA 내부 테스트", internalStaff: true }] }] },
+          schedule: { items: fixture.schedule },
         } };
         if (["getInstagramContentDashboard", "getVideoWatchDashboard", "getStudioMateReferralDashboard", "getInstructorEvaluationQuiz"].includes(name)) {
           return { data: { ok: true, items: [], campaigns: [], queues: [], quiz: null, staff: [] } };
@@ -358,6 +366,11 @@ async function matrixCheck(page, result, label) {
   } else await openEntry(page, role, entry);
   result.layout = await geometry(page);
   assert.ok(result.layout.docWidth <= result.layout.viewport + 2, `Document overflow: ${JSON.stringify(result.layout)}`);
+  if (width <= 768) {
+    result.externalButtonHeights = await page.locator('main a[target="_blank"]:visible').evaluateAll(nodes =>
+      nodes.filter(node => getComputedStyle(node).display !== "inline").map(node => Math.round(node.getBoundingClientRect().height)));
+    assert.ok(result.externalButtonHeights.every(h => h <= 88), `Oversized external links: ${result.externalButtonHeights}`);
+  }
   const studio = page.frames().find(frame => /\/sequence\/studio\.html/.test(frame.url()));
   if (studio) {
     result.editorLayout = await geometry(studio);
@@ -409,10 +422,7 @@ async function matrixCheck(page, result, label) {
       assert.equal(await page.locator(".instructor-annual-program").evaluate(el => getComputedStyle(el).borderTopColor), "rgb(216, 210, 198)");
       const card = page.locator(".instructor-seat-item").first();
       await card.getByText("잔여 4석", { exact: true }).waitFor();
-      await card.getByRole("button", { name: "수강 명단 보기" }).click();
-      await page.locator("#instructorLessonScheduleDetail").getByText("QA 내부 테스트").waitFor();
-      await card.locator("button").click();
-      await page.locator("#instructorLessonScheduleDetail").getByText("QA 내부 테스트").waitFor({ state: "hidden" });
+      await checkInlineRoster(page, page, label, false);
       const complete = page.locator('[data-instructor-registration-filter="completed"]');
       await complete.click();
       assert.equal(await complete.getAttribute("aria-pressed"), "true");
@@ -432,6 +442,84 @@ async function matrixCheck(page, result, label) {
   if (role === "manager" || (width === 390 && (role === "signed-out" || instructorRoutes.has(route)))) {
     result.screenshot = await snapshot(page, label);
   }
+}
+
+async function checkInlineRoster(page, scope, label, touch) {
+  const detail = scope.locator("#instructorLessonScheduleDetail");
+  const triggers = scope.locator("[data-instructor-schedule-date]");
+  const activate = async button => {
+    if (touch) return button.tap();
+    await button.focus();
+    await button.press("Enter");
+    assert.ok(await button.evaluate(el => el === document.activeElement));
+  };
+  for (const [i, item] of fixture.schedule.entries()) {
+    const button = triggers.nth(i);
+    assert.equal(await button.innerText(), "수강 명단 보기");
+    await activate(button);
+    assert.equal(await button.innerText(), "수강 명단 접기");
+    assert.equal(await scope.locator('[data-instructor-schedule-date][aria-expanded="true"]').count(), 1);
+    assert.equal(await button.evaluate(el => el.nextElementSibling?.id), "instructorLessonScheduleDetail");
+    assert.equal(await detail.locator(".instructor-lesson-roster-row").count(), item.roster.length);
+    assert.equal(await detail.getByText("QA 내부 테스트").count(), item.internalStaffCount);
+    assert.equal(await detail.locator("[data-instructor-cancel-date]").count(), item.externalRosterCount);
+    const [trigger, roster] = await Promise.all([button.boundingBox(), detail.boundingBox()]);
+    assert.ok(roster.y >= trigger.y + trigger.height - 1 && roster.y <= trigger.y + trigger.height + 20);
+    assert.ok(roster.y >= 0 && roster.y < page.viewportSize().height - 60, "selected date and roster are in view");
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (i === 1) await snapshot(page, label + "-roster");
+  }
+  await detail.locator("[data-instructor-cancel-date]").first().click();
+  const dialog = scope.locator("#instructorLessonCancellationDialog");
+  assert.ok(await dialog.isVisible());
+  assert.match(await dialog.innerText(), /2027-02-28/);
+  // The dialog is hidden before its close handler restores focus to the original action.
+  await dialog.evaluate(node => new Promise(resolve => {
+    node.addEventListener("close", () => resolve(), { once: true });
+    node.querySelector("#instructorLessonCancellationClose").click();
+  }));
+  assert.ok(await detail.locator("[data-instructor-cancel-date]").first().evaluate(el => el === document.activeElement));
+  await activate(triggers.last());
+  assert.equal(await detail.isVisible(), false);
+  assert.equal(await triggers.last().getAttribute("aria-expanded"), "false");
+}
+
+async function mobileInstructorTools(page, result, label) {
+  await openEntry(page, "manager", "/");
+  const menu = page.getByRole("button", { name: "메뉴", exact: true });
+  if (await menu.isVisible()) await menu.tap();
+  const group = page.locator('.core-nav-group:has([data-section="instructor-lessons"])');
+  if (!await group.evaluate(node => node.open)) await group.locator("summary").click();
+  await group.locator('[data-section="instructor-lessons"]').click();
+  await page.waitForURL(origin + "/instructor-lessons/");
+  const frame = page.frameLocator("[data-core-navigation-frame]:not([hidden])");
+  const tools = frame.locator(".instructor-tool-grid.compact");
+  await frame.locator(".instructor-seat-item").first().waitFor();
+  assert.deepEqual(await tools.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+    [externalTools.studiomate, "https://www.eformsign.com/", "../messages/", "../rules/#welcome"]);
+  const measure = () => tools.evaluate(grid => {
+    const box = grid.getBoundingClientRect();
+    const next = document.querySelector(".instructor-annual-program").getBoundingClientRect();
+    return {
+      heights: [...grid.querySelectorAll("a")].map(a => Math.round(a.getBoundingClientRect().height)),
+      height: Math.round(box.height), gap: Math.round(next.top - box.bottom),
+      clipped: [...grid.querySelectorAll("a, strong, small")].some(el =>
+        el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1),
+    };
+  });
+  const layout = await measure();
+  result.tools = layout;
+  assert.ok(layout.heights.every(h => h >= 48 && h <= 76) && !layout.clipped, JSON.stringify(layout));
+  assert.ok(layout.height <= 174 && layout.gap >= 0 && layout.gap <= 24, JSON.stringify(layout));
+  await checkInlineRoster(page, frame, label, true);
+  await frame.locator(".instructor-annual-program summary").click();
+  await frame.locator("#instructorLessonScheduleList").evaluate(list => {
+    const item = list.querySelector(".instructor-seat-item");
+    for (let i = 0; i < 18; i++) list.append(item.cloneNode(true));
+  });
+  await tools.evaluate(el => el.scrollIntoView({ block: "start" }));
+  assert.deepEqual(await measure(), layout, "Long schedules cannot expand the tool rows or leave empty space");
+  result.screenshot = await snapshot(page, label);
 }
 
 async function step(result, name, fn) {
@@ -731,6 +819,9 @@ async function contextRun(browser, engine, role, width, motionOnly = false) {
       return;
     }
     for (const entry of routeContexts) await checkCase(fixturePage, engine, role, width, entry, matrixCheck);
+    if (role === "manager" && mobile && routes.includes("/instructor-lessons/")) {
+      await checkCase(fixturePage, engine, role, width, "@instructor-tools", mobileInstructorTools);
+    }
     if (!process.env.CORE_QA_ROUTE && [390, 1440].includes(width)) {
       if (role === "manager") await checkCase(fixturePage, engine, role, width, "@manager-workflows", managerSmoke);
       if (role !== "signed-out") await checkCase(fixturePage, engine, role, width, "@common-workflows", sharedSmoke);

@@ -94,6 +94,25 @@ html[data-core-soft-lines] {
 [data-core-soft-lines] .instructor-lessons-page .instructor-tool-grid {
   margin-block: 0 16px;
 }
+[data-core-soft-lines] .instructor-seat-list {
+  align-items: start;
+}
+[data-core-soft-lines] .instructor-seat-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-core-soft-lines] [data-instructor-schedule-date][aria-expanded="true"] {
+  scroll-margin-block: 1rem min(14rem, 35vh);
+  background: var(--core-tool-bed);
+  color: var(--core-tool-ink);
+}
+[data-core-soft-lines] .instructor-seat-waitlist-only li:has(> .instructor-schedule-detail) {
+  flex-basis: 100%;
+  min-width: 0;
+}
+[data-core-soft-lines] .instructor-schedule-detail > h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
 [data-core-soft-lines] .instructor-lessons-page .instructor-annual-program {
   padding: 12px;
   background: #eee8dc;
@@ -113,6 +132,30 @@ html[data-core-soft-lines] {
   color: var(--core-tool-ink);
   background: #ef4b23;
   border-color: #ef4b23;
+}
+
+@media (max-width: 55.99rem) {
+  /* Keep spare height in the embedded page out of both the tool row and its links. */
+  [data-core-soft-lines] .main.instructor-lessons-page {
+    grid-auto-rows: max-content;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-core-soft-lines] .instructor-lessons-page .instructor-tool-grid.compact {
+    align-self: start;
+    grid-auto-rows: max-content;
+    gap: 8px;
+    padding: 6px;
+  }
+
+  [data-core-soft-lines] .instructor-lessons-page .instructor-tool-grid.compact .instructor-tool-link {
+    padding-block: 7px;
+    line-height: 1.3;
+  }
+
+  [data-core-soft-lines] .instructor-lessons-page .instructor-tool-link > span {
+    gap: 2px;
+  }
 }
 
 @media (min-width: 56rem) {

@@ -266,6 +266,9 @@ try {
       const check = await page.evaluate((routeName) => {
         const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
         const viewportWidth = document.documentElement.clientWidth;
+        const externalButtonHeights = [...document.querySelectorAll('main a[target="_blank"]')]
+          .filter(link => link.offsetParent && getComputedStyle(link).display !== "inline")
+          .map(link => Math.round(link.getBoundingClientRect().height));
         const metricCards = [...document.querySelectorAll(".kpis > .metric")].slice(0, routeName === "video-analytics" ? 3 : 4);
         const metricHeights = metricCards.map((element) => Math.round(element.getBoundingClientRect().height));
         const metricContentOverflow = metricCards.some(
@@ -301,6 +304,38 @@ try {
         const buyerList = routeName === "video-analytics" ? document.querySelector("#videoWatchBuyerList") : null;
         const buyerRows = buyerList ? [...buyerList.children] : [];
         const memberHistory = routeName === "video-analytics" ? document.querySelector("#videoWatchMemberHistory") : null;
+        const shortcuts = routeName === "instructor-lessons" ? document.querySelector(".instructor-tool-grid.compact") : null;
+        let instructorTools = null;
+        if (shortcuts) {
+          const links = [...shortcuts.querySelectorAll(".instructor-tool-link")];
+          const rects = links.map((link) => link.getBoundingClientRect());
+          const mobile = matchMedia("(max-width: 55.99rem)").matches;
+          let stretched = false;
+          if (mobile) {
+            // Exercise both grid levels: a short button in a stretched row still leaves a large gap.
+            const parent = shortcuts.parentElement;
+            const originalStyle = parent.getAttribute("style");
+            const next = shortcuts.nextElementSibling;
+            const spacing = () => next.getBoundingClientRect().top - shortcuts.getBoundingClientRect().bottom;
+            const before = spacing();
+            try {
+              parent.style.minBlockSize = `${parent.offsetHeight + 1800}px`;
+              parent.style.alignContent = "stretch";
+              stretched = spacing() > before + 1 ||
+                links.some((link, index) => link.getBoundingClientRect().height > rects[index].height + 1);
+            } finally {
+              if (originalStyle === null) parent.removeAttribute("style");
+              else parent.setAttribute("style", originalStyle);
+            }
+          }
+          instructorTools = {
+            heights: rects.map((rect) => Math.round(rect.height)),
+            rows: new Set(rects.map((rect) => Math.round(rect.top))).size,
+            expectedRows: mobile ? 2 : 1,
+            clipped: links.some((link) => link.scrollWidth > link.clientWidth + 1 || link.scrollHeight > link.clientHeight + 1),
+            stretched,
+          };
+        }
         const mealLayout = mealPanel
           ? {
               filterAligned:
@@ -321,10 +356,12 @@ try {
           metricValues,
           navOutsideViewport,
           shortTouchTarget: touchTargets.some((height) => height < 44),
+          externalButtonHeights,
           buyerListNamesOnly:
             !buyerList || buyerRows.every((element) => element.matches(".video-watch-member-button") && !element.querySelector("span, small, dl")),
           recentMemberLimit: !buyerList || buyerRows.length <= 10,
           memberHistoryVisible: !memberHistory || Boolean(memberHistory.querySelector(".video-watch-history-row")),
+          instructorTools,
           mealLayout,
         };
       }, route.name);
@@ -336,9 +373,19 @@ try {
       if (check.metricValues.some((item) => item.clippedX || item.clippedY)) routeFailures.push("KPI value text is clipped");
       if (check.navOutsideViewport) routeFailures.push("navigation extends outside viewport");
       if (check.shortTouchTarget) routeFailures.push("interactive target below 44px");
+      if (check.viewportWidth <= 768 && check.externalButtonHeights.some(height => height > 88)) {
+        routeFailures.push(`oversized external link: ${check.externalButtonHeights.join(", ")}`);
+      }
       if (!check.buyerListNamesOnly) routeFailures.push("buyer list exposes details other than member names");
       if (!check.recentMemberLimit) routeFailures.push("recent member list exceeds 10 members");
       if (!check.memberHistoryVisible) routeFailures.push("selected member video history is not visible");
+      if (route.name === "instructor-lessons") {
+        const tools = check.instructorTools;
+        if (tools?.heights.length !== 4 || tools.rows !== tools.expectedRows || tools.clipped || tools.stretched
+          || tools.heights.some((height) => height < 48 || (tools.expectedRows === 2 && height > 88))) {
+          routeFailures.push(`instructor shortcuts are clipped, stretched, or have an unexpected layout: ${JSON.stringify(tools)}`);
+        }
+      }
       if (check.mealLayout && (!check.mealLayout.filterAligned || !check.mealLayout.listAligned)) {
         routeFailures.push("recommended-meal panel content is not aligned with its header");
       }
