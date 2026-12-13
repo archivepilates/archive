@@ -205,7 +205,9 @@ if (existsSync(registrationWorker)) {
     'if ((await gradeOptions.count()) !== 1) throw new Error(',
     'await gradeOptions.first().click();',
     'if (!isInstructorMemberGrade(await gradeInput.inputValue())) {',
-    'await startExternalEffect(ref, job.claimToken, "member", "member_create");',
+    'if (!creationProof) assertMemberDispatchAllowed();',
+    'await startExternalEffect(ref, job.claimToken, "member", "member_create", {}, creationProof);',
+    'if (!creationProof || Date.now() - Date.parse(creationProof.checkedAt) > 60_000) assertMemberDispatchAllowed();',
   ];
   let previousPosition = -1;
   for (const marker of gradeSelectionSteps) {

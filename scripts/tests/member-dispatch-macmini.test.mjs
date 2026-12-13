@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred, MemberDispatchDeferredError } from "../lib/member-dispatch-window.mjs";
 import { runStudioMateMembershipContractCandidates, firestoreJournal } from "../lib/studiomate-membership-contract-processor.mjs";
@@ -164,11 +165,12 @@ test("each queue writes only a neutral local heartbeat before exiting, without a
     const requireAt=statements.findIndex(n=>n.getText(tree).startsWith("const require ="));
     assert.ok(requireAt>0);
     const logs=[],exit={},files=[],directories=[],heartbeats=[];
-    const prefix=statements.slice(0,requireAt).map(n=>n.getText(tree)).join("\n");
+    const prefix=statements.slice(0,requireAt).map(n=>n.getText(tree)).join("\n")
+      .replaceAll("import.meta.url", JSON.stringify(new URL(`../${worker}`, import.meta.url).href));
     await assert.rejects(vm.runInNewContext(`(async()=>{${prefix}})()`,{
       memberDispatchWindow:()=>memberDispatchWindow(NIGHT),console:{log:value=>logs.push(JSON.parse(value))},
       process:{argv:[],env:{},exit:code=>{assert.equal(code,0);throw exit;}},
-      parseArgs:()=>({}),expandHome:value=>value,path,
+      parseArgs:()=>({}),expandHome:value=>value,path,archiveAutomationPath:value=>path.join("/synthetic",value),URL,fileURLToPath,
       mkdir:async value=>directories.push(value),writeFile:async (...args)=>files.push(args),
       appendIdleHeartbeatIfDue:(...args)=>heartbeats.push(args),
     }),error=>error===exit);
@@ -193,6 +195,8 @@ test("queue quiet defer restores attempts and removes pre-click send markers wit
     const sourceRoot=index===2?"instructorLessonRegistrations":"refundCases";
     const job={status:"retry",attempts:2,caseId:"one",unrelated:"keep",lastError:"prior error"};
     const source={status:"pending",nextAction:"prior action",smsNotice:{status:"pending",unrelated:"keep"},steps:{eformsign:{status:"pending"}},unrelated:"keep"};
+    if(index===2)Object.assign(source,{status:"waiting_signature",steps:{member:{status:"verified"},
+      ticket:{status:"verified"},eformsign:{status:"queued"}}});
     const db=store({[`${jobRoot}/one`]:job,[`${sourceRoot}/one`]:source});
     let clock=DAY;
     const tree=await parsed(worker);
