@@ -22,7 +22,19 @@ const sourceFiles = {
   "/staff/": "core/staff/index.html",
   "/instructor-lessons/": "core/instructor-lessons/index.html",
   "/assets/app.js": "core/assets/app.js",
+  "/assets/core-instructor-access.js": "core/assets/core-instructor-access.js",
+  "/assets/core-navigation.js": "core/assets/core-navigation.js",
+  "/assets/core-navigation.css": "core/assets/core-navigation.css",
+  "/assets/core-read-plan.js": "core/assets/core-read-plan.js",
+  "/assets/firestore-query.js": "core/assets/firestore-query.js",
+  "/assets/ui-icons.js": "core/assets/ui-icons.js",
   "/assets/styles.css": "core/assets/styles.css",
+  "/assets/design-tokens.css": "core/assets/design-tokens.css",
+  "/assets/interface.css": "core/assets/interface.css",
+  "/assets/core-desk-theme.css": "core/assets/core-desk-theme.css",
+  "/assets/core-soft-lines.css": "core/assets/core-soft-lines.css",
+  "/assets/core-desk-home.css": "core/assets/core-desk-home.css",
+  "/private/private.css": "core/private/private.css",
   "/firebase-config.js": "core/firebase-config.js",
 };
 const mime = {
@@ -52,8 +64,7 @@ const fail = (name, error) => {
 
 // Only the intercepted local response is transformed. No production file or auth code is changed.
 function instrumentApp(source) {
-  const boot =
-    'if (document.querySelector("[data-firestore-dashboard]")) refresh();';
+  const boot = "\nrefresh();";
   assert.equal(
     source.split(boot).length - 1,
     1,
@@ -194,6 +205,7 @@ async function seed(page, kind) {
   await page.evaluate(
     ({ kind, renewal, sessions }) => {
       const qa = window.__coreOperatorQA;
+      document.documentElement.dataset.coreAccess = "manager";
       Object.assign(qa.state, {
         members: [
           {
@@ -773,7 +785,7 @@ async function instructorLessons(page, name) {
     qa.state.instructorLessonRegistrationDashboard = {
       items: roster.slice(0, 9).map((member) => ({
         ...member,
-        lessonDate: "2026-09-19",
+        lessonDate: "2027-01-09",
         status: "waiting_signature",
         updatedAt: "2026-09-05T09:00:00+09:00",
         steps: {
@@ -785,7 +797,7 @@ async function instructorLessons(page, name) {
       schedule: {
         items: [
           {
-            date: "2026-09-19",
+            date: "2027-01-09",
             occupiedCount: 10,
             capacity: 10,
             remainingSeats: 0,
@@ -798,10 +810,7 @@ async function instructorLessons(page, name) {
     qa.setReadState("instructorLessonRegistrations", "success");
     qa.renderInstructorLessonRegistrationDashboard();
   });
-  const button = page.getByRole("button", {
-    name: "수강 명단 보기",
-    exact: true,
-  });
+  const button = page.locator("[data-instructor-schedule-date]");
   const detail = page.getByRole("region", {
     name: "선택한 일정 상세",
     exact: true,
@@ -812,7 +821,7 @@ async function instructorLessons(page, name) {
     async () => {
       assert.equal(
         await button.getAttribute("data-instructor-schedule-date"),
-        "2026-09-19",
+        "2027-01-09",
       );
       assert.equal(
         await dom(
@@ -823,15 +832,19 @@ async function instructorLessons(page, name) {
         9,
       );
       assert.equal(await detail.innerText(), "");
+      assert.equal(await button.innerText(), "수강 명단 보기");
       await button.click();
       assert.equal(await button.getAttribute("aria-expanded"), "true");
+      assert.equal(await button.innerText(), "수강 명단 접기");
+      assert.equal(await button.evaluate(el => el.nextElementSibling?.id), "instructorLessonScheduleDetail");
       assert.equal(await detail.getByRole("link").count(), 10);
-      assert.match(await detail.getByRole("heading").innerText(), /10명/);
+      assert.match(await detail.getByRole("heading", { level: 3 }).innerText(), /10명$/);
+      assert.equal(await detail.getByRole("heading", { level: 4 }).innerText(), "수강대기 · 0명");
       assert.equal(
         await detail
           .getByRole("link", { name: "QA 수강회원10", exact: true })
           .getAttribute("href"),
-        "../members/detail/?id=roster-10",
+        new URL("../members/detail/?id=roster-10", page.url()).href,
       );
       assert.match(await detail.innerText(), /가입서·안내 기록 연결 전/);
     },
@@ -907,6 +920,9 @@ async function scenario(browser, origin, viewport, kind, run) {
         });
         return route.abort("blockedbyclient");
       }
+      // Do not preload the remote Firebase SDK in this isolated, fixture-only renderer.
+      if (url.pathname === "/firebase-config.js")
+        return route.fulfill({ contentType: "text/javascript", body: "" });
       if (url.pathname === "/assets/app.js")
         return route.fulfill({
           contentType: "text/javascript",
@@ -1043,6 +1059,7 @@ try {
       ["staff", staff],
       ["instructor-lessons", instructorLessons],
     ]) {
+      if (process.argv.includes("--instructor-lessons") && kind !== "instructor-lessons") continue;
       await scenario(browser, origin, viewport, kind, run);
       console.log(
         `${viewport.width}-${kind}: ${report.scenarios.at(-1).status}`,

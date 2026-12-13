@@ -7638,7 +7638,11 @@ function instructorLessonSchedulePresentation(item = {}) {
 function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistrationDashboard?.schedule) {
   const container = qs("instructorLessonScheduleList");
   if (!container) return;
+  // Keep the single detail region and its cancellation/promotion listeners across list refreshes.
+  const detail = qs("instructorLessonScheduleDetail");
+  if (detail && container.contains?.(detail)) container.after(detail);
   if (readUnavailable("instructorLessonRegistrations")) {
+    selectedInstructorLessonDate = "";
     setText("instructorLessonScheduleSummary", "확인 필요");
     container.innerHTML = '<div class="empty-state danger">일정과 예약 원본을 읽지 못했습니다.</div>';
     renderInstructorLessonRoster(null);
@@ -7702,7 +7706,7 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
           <span style="width:${percentage}%"></span>
         </div>`}
         <small class="instructor-seat-source">${escapeHtml(instructorLessonScheduleSourceLabel(item.countSource, item.confirmedPendingRegistrationCount))}</small>
-        <button type="button" class="secondary-action" data-instructor-schedule-date="${escapeHtml(item.date)}" aria-controls="instructorLessonScheduleDetail" aria-expanded="${selectedInstructorLessonDate === item.date}">수강 명단 보기</button>
+        <button type="button" class="secondary-action" data-instructor-schedule-date="${escapeHtml(item.date)}" aria-controls="instructorLessonScheduleDetail" aria-expanded="${selectedInstructorLessonDate === item.date}">${selectedInstructorLessonDate === item.date ? "수강 명단 접기" : "수강 명단 보기"}</button>
       </article>
     `;
   }).join("");
@@ -7716,6 +7720,9 @@ function renderInstructorLessonSchedule(schedule = state.instructorLessonRegistr
       `).join("")}</ul>
     </section>` : "";
   container.innerHTML = (reservedCards || '<div class="empty-state">외부 예약·접수가 있는 일정이 없습니다.</div>') + waitingDates;
+  if (selected && detail) {
+    container.querySelector?.('[data-instructor-schedule-date][aria-expanded="true"]')?.after(detail);
+  }
   renderInstructorLessonRoster(selected?.item, {
     waitlistOnly: selected?.external === 0,
     externalCount: selected?.internal ? selected.external : null,
@@ -9502,10 +9509,10 @@ qs("instructorLessonScheduleList")?.addEventListener("click", (event) => {
   const restoreFocus = document.activeElement === button;
   selectedInstructorLessonDate = selectedInstructorLessonDate === button.dataset.instructorScheduleDate ? "" : button.dataset.instructorScheduleDate;
   renderInstructorLessonSchedule();
-  if (restoreFocus) {
-    [...event.currentTarget.querySelectorAll("[data-instructor-schedule-date]")]
-      .find((item) => item.dataset.instructorScheduleDate === button.dataset.instructorScheduleDate)?.focus();
-  }
+  const current = [...event.currentTarget.querySelectorAll("[data-instructor-schedule-date]")]
+    .find((item) => item.dataset.instructorScheduleDate === button.dataset.instructorScheduleDate);
+  if (restoreFocus) current?.focus({ preventScroll: true });
+  if (selectedInstructorLessonDate) current?.scrollIntoView({ block: "nearest", inline: "nearest" });
 });
 qs("instagramStatusFilter")?.addEventListener("change", () =>
   renderInstagramHistoryList(
