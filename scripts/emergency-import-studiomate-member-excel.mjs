@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
+import { zeroSeatProofs } from "./lib/internal-seat-evidence.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -225,7 +226,9 @@ summary.sourceFileRetention = await cleanupImportedSourceFiles({
   keep: keepSourceFile,
 });
 
-console.log(JSON.stringify({ ...summary, sourceImportId: importId }, null, 2));
+console.log(JSON.stringify({ ...summary, sourceImportId: importId,
+  ...(apply && STUDIO_ID === "5330" ? { internalSeatProofs: zeroSeatProofs(rows) } : {}),
+}, null, 2));
 
 function valueArg(name) {
   const prefix = `${name}=`;

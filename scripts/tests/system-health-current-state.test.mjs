@@ -13,6 +13,7 @@ import {
 import { canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, notionAttentionSummary, queryCoverage } from "../lib/system-health-queue-policy.mjs";
 import { classifyCloudReadError, readSystemHealthCloudState } from "../lib/system-health-cloud-state.mjs";
 import { inspectHealthWorktrees } from "../lib/system-health-worktrees.mjs";
+import { reviewedChartIds } from "../lib/system-health-operator-decisions.mjs";
 
 const now = new Date("2026-09-05T02:00:00Z");
 const step = (name) => ({ name, exitCode: 0, stdout: { ok: true,
@@ -40,6 +41,31 @@ test("sync success requires complete source apply, not fresh partial or dry-run 
     report({ skippedImports: "missing source" }), report({ finishedAt: "invalid" }), report({ steps: [step("download")] }),
     report({ steps: report().steps.map((item) => item.name === "reservations" ? { ...item, stdoutOk: false } : item) }),
   ]) assert.equal(successfulSyncReport(value), false);
+});
+
+test("only a fresh, unambiguous latest member import supplies internal-seat evidence privately", () => {
+  const steps = report().steps;
+  const proof = "a".repeat(64);
+  steps[0].stdout.startedAt = now.toISOString();
+  steps[1].stdout.internalSeatProofs = [proof];
+  const current = report({ steps, finishedAt: now.toISOString() });
+  const sample = (latest) => {
+    const seen = [];
+    const summary = summarizeSyncReports([entry("1", current), entry("2", latest)], {
+      nowMs: now.getTime(), maxAgeMinutes: 95, onSeatProofs: values => seen.push(...values),
+    });
+    assert.equal(JSON.stringify(summary).includes(proof), false);
+    return seen;
+  };
+  assert.deepEqual(sample(current), [proof]);
+  for (const invalid of [
+    { notificationRefresh: true }, { download: false }, { mode: "dry-run" },
+    { steps: [...steps, steps[1]] }, { steps: report().steps },
+    { steps: [step("download"), ...steps.slice(1)] },
+    { steps: [{ ...steps[0], stdout: { ok: true, startedAt: report().finishedAt } }, ...steps.slice(1)] },
+    { steps: steps.map(item => item.name === "memberProfiles" ? { ...item, exitCode: 1 } : item) },
+    { finishedAt: report().finishedAt }, { finishedAt: "2026-09-05T02:01:00Z" },
+  ]) assert.deepEqual(sample({ ...current, ...invalid }), []);
 });
 
 test("approved sales fallback is successful only with download and DB success", () => {
@@ -375,7 +401,8 @@ test("capped and permission-failed queue reads preserve prior age, failure and c
 });
 
 async function notionAudit(rows, error = null, { auditNow = now, collectionName = "privateLessonChartRecords" } = {}) {
-  const globals = findingHarness({ now: auditNow, classifyNotionDocument, notionAttentionSummary, queryCoverage, db: { collection: (collection) => ({
+  const globals = findingHarness({ now: auditNow, classifyNotionDocument, notionAttentionSummary, queryCoverage,
+    reviewedChartIds, healthReview: null, db: { collection: (collection) => ({
     where(field, op, statuses) {
       assert.equal(field, "notionSync.status");
       assert.equal(op, "in");

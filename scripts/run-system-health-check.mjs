@@ -10,11 +10,13 @@ import { ALERT_STATE_FILE, deferReferralHealthFinding, deferInstructorOrderHealt
 import { HEALTH_WEB_SURFACES, probeWebSurface } from "./lib/system-health-web-surfaces.mjs";
 import { inspectHealthWorktrees } from "./lib/system-health-worktrees.mjs";
 import { systemHealthEmail } from "./lib/system-health-email.mjs";
+import { loadHealthReview, reviewedChartIds, isReviewedMacRelease } from "./lib/system-health-operator-decisions.mjs";
 import { shouldApplyOperationalDataPurge } from "./lib/operational-data-retention-policy.mjs";
 import { isActionableAlimtalkFailure } from "./lib/system-health-alimtalk.mjs";
 import { monthlySettlementArtifacts, monthlySettlementIndexPath } from "./lib/system-health-schedule-evidence.mjs";
 import { classifyPrivateChartStateIssues } from "./lib/private-chart-consistency.mjs";
 import { classifyInstructorTicketIntakeCoverage, instructorTicketIntakeBounds } from "./lib/instructor-ticket-intake-coverage.mjs";
+import { INTERNAL_ROSTER_POLICY } from "../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalPolicy.ts";
 import {
   canAutoRetryQueueDocument,
   classifyNotionDocument,
@@ -46,6 +48,9 @@ const PROJECT_ID = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJEC
 const KEY_FILE =
   process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(archiveAutomationRoot(HOME), "secrets/google/archive-codex-operator.json");
 const REPORT_DIR = path.join(archiveAutomationRoot(HOME), "automation/reports/system-health-check");
+// Pin the separately verified, private receipt without embedding member or chart identifiers.
+const healthReview = loadHealthReview(archiveAutomationRoot(HOME),
+  "aa8efa233beb2c6ea4c456dae291f432ec21426c8e3ffb5e6694dac3137e74da");
 const PLIST_DIR = path.join(HOME, "Library/LaunchAgents");
 const UID = String(process.getuid?.() || execText("id", ["-u"]).trim() || "501");
 const GH = process.env.GH_BIN || "/opt/homebrew/bin/gh";
@@ -469,10 +474,12 @@ async function checkLaunchAgents() {
   for (const item of AUTOMATIONS) {
     const plistExists = existsSync(item.plist);
     const launchState = launchAgentState(item.label);
+    let internalSeatProofs;
     const pipeline = item.syncEvidence ? loadSyncRunEvidence(item.reportDir, {
       nowMs: now.getTime(), maxAgeMinutes: item.maxAgeMinutes, monitorHelpRoster: item.id === "studiomate-excel-sync",
+      onSeatProofs: proofs => { internalSeatProofs = proofs; },
     }) : null;
-    if (pipeline) syncEvidence.set(item.id, pipeline);
+    if (pipeline) syncEvidence.set(item.id, { ...pipeline, internalSeatProofs });
     const latest = pipeline ? fileEvidence(pipeline.latestPath || item.reportDir) : latestEvidence(item);
     const stale = pipeline ? pipeline.stale : item.maxAgeMinutes && latest.exists && latest.ageMinutes > item.maxAgeMinutes;
     const missingEvidence = pipeline ? !pipeline.lastSuccessAt : item.maxAgeMinutes && !latest.exists && !item.keepAlive;
@@ -510,6 +517,12 @@ async function checkLaunchAgents() {
     if (settlement?.finalExists && !stale && !missingEvidence) {
       try { settlementFinalReadable = readFileSync(settlement.finalPath).length > 0; }
       catch { /* A missing, locked, or empty index cannot prove the confirmed artifact exists. */ }
+    }
+    if (settlement) {
+      const observedExit = launchState.loaded && launchState.state !== "running" && launchState.runs > 0 && launchState.lastExitCode !== null;
+      settlement.finalReadable = settlementFinalReadable;
+      settlement.finalArtifactModifiedAt = settlementFinalReadable ? latest.mtimeIso : null;
+      settlement.scheduledExit = !observedExit ? "unobserved" : executionFailed ? "failed" : "succeeded";
     }
     if (settlementFinalReadable && !executionFailed) {
       // Resolve only the exact observed month's readable artifacts, never unrelated historical alerts.
@@ -668,14 +681,17 @@ async function checkLaunchAgents() {
       title: item.title,
       ownerArea: item.area,
       status: !plistExists || !launchState.loaded || executionFailed ? "failed" : stale || missingEvidence || sidecarWarnings.length ? "warning" : "healthy",
-      lastRunAt: latest.mtimeIso || null,
+      // Manual finalization can replace the Drive index without a scheduled launch.
+      lastRunAt: settlement ? null : latest.mtimeIso || null,
       runId,
       lastResult: !plistExists
         ? "LaunchAgent plist 없음"
         : !launchState.loaded
           ? "LaunchAgent 미로드"
           : executionFailed
-            ? `최근 실행 실패${pipeline?.failedStep ? ` · ${pipeline.failedStep}` : ` · exit ${launchState.lastExitCode}`}`
+            ? (settlementFinalReadable
+              ? `${settlement.month} 정산 확정본 확인 · 마지막 정기 실행 실패(exit ${launchState.lastExitCode}) · 확정 월 재실행 금지`
+              : `최근 실행 실패${pipeline?.failedStep ? ` · ${pipeline.failedStep}` : ` · exit ${launchState.lastExitCode}`}`)
           : stale
             ? `마지막 정상 반영 ${evidenceAge === null ? "확인 불가" : `${Math.round(evidenceAge)}분 전`}`
             : sidecarWarnings.length ? `회원·예약 동기화 정상 · ${sidecarWarnings.join(" · ")}` : "Health Check 통과",
@@ -804,11 +820,17 @@ async function checkInstructorTicketIntakeCoverage() {
       .where("roundCorrection.toLessonDate", "<=", bounds.endDate).limit(bounds.limit).get();
     roundCorrections = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() }));
   } catch { correctionQueryFailed = true; }
-  const result = classifyInstructorTicketIntakeCoverage({ profiles, registrations, roundCorrections, nowMs: now.getTime(),
+  let internalStaffSource;
+  try {
+    const [staff] = await db.getAll(db.doc(`staffs/${INTERNAL_ROSTER_POLICY.staffId}`),
+      { fieldMask: ["name", "studioId", "phone", "active", "role", "studiomateStaffId"] });
+    internalStaffSource = staff.data();
+  } catch { /* Unverified internal identity must remain in review. */ }
+  const result = classifyInstructorTicketIntakeCoverage({ profiles, registrations, roundCorrections, nowMs: now.getTime(), internalStaffSource,
     sourceEvidence: syncEvidence.get("studiomate-excel-sync"), profileQueryFailed, registrationQueryFailed, correctionQueryFailed });
   const { findings: intakeFindings, completedCheckKeys, items, ...summary } = result;
   // Keep only counts and canonical reference paths, never source profile/phone/payment contents.
-  checked.push({ ...summary, reviewRefs: [...new Set(items.filter((item) => !["covered", "incomplete_source"].includes(item.state)).flatMap((item) => item.sourceRefs))].slice(0, 5) });
+  checked.push({ ...summary, reviewRefs: [...new Set(items.filter((item) => !["covered", "incomplete_source", "verified_internal_seat"].includes(item.state)).flatMap((item) => item.sourceRefs))].slice(0, 5) });
   for (const key of completedCheckKeys) completedChecks.add(key);
   for (const finding of intakeFindings) addFinding(finding);
 }
@@ -909,10 +931,16 @@ async function checkNotionSync() {
     let queryError;
     try {
       const snap = await db.collection(input.collection).where("notionSync.status", "in", ["pending", "failed"]).limit(250).get();
-      docs = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() }));
+      docs = snap.docs.map((doc) => ({ id: doc.id, data: doc.data(), updateTime: doc.updateTime }));
     } catch (error) { queryError = error; }
     const coverage = queryCoverage({ size: docs.length, limit: 250, error: queryError });
     const states = docs.map((doc) => ({ doc, ...classifyNotionDocument(doc.data, { nowMs: now.getTime(), staleMinutes: input.staleMinutes }) }));
+    const closed = input.collection === "privateLessonChartRecords" && coverage.complete
+      ? await reviewedChartIds(db, healthReview?.notion, states) : new Set();
+    for (const row of states) if (closed.has(row.doc.id)) {
+      row.state = "closed_without_submission";
+      row.needsAttention = false;
+    }
     const issues = states.filter((row) => row.needsAttention);
     const withinGrace = states.filter((row) => row.state === "within_grace");
     const attention = notionAttentionSummary(states, { privateChart: input.collection === "privateLessonChartRecords" });
@@ -924,6 +952,7 @@ async function checkNotionSync() {
       `그 외 확인 필요 ${kinds.other}`,
     ].join(" · ");
     checked.push({ id: `notion:${input.collection}`, sample: docs.length, coverage, staleMinutes: input.staleMinutes,
+      closedWithoutSubmission: closed.size,
       aliasesExcluded: states.filter((row) => row.state === "alias").length,
       awaitingSubmission: states.filter((row) => row.state === "awaiting_submission").length,
       cancelledWithoutSubmission: states.filter((row) => row.state === "cancelled_without_submission").length,
@@ -1181,7 +1210,7 @@ async function checkGitAndCi() {
     unavailablePaths: unavailable.map((wt) => ({ path: wt.path, reason: wt.reason })).slice(0, 12),
     operationalFinding: false,
   });
-  const gh = spawnSync(GH, ["run", "list", "--branch", "main", "--limit", "50", "--json", "databaseId,workflowDatabaseId,conclusion,status,workflowName,headBranch,headSha,createdAt"], {
+  const gh = spawnSync(GH, ["run", "list", "--branch", "main", "--limit", "50", "--json", "databaseId,workflowDatabaseId,attempt,event,conclusion,status,workflowName,headBranch,headSha,createdAt"], {
     cwd: ROOT,
     encoding: "utf8",
     env: process.env,
@@ -1189,11 +1218,16 @@ async function checkGitAndCi() {
   if (gh.status === 0) {
     const runs = JSON.parse(gh.stdout);
     if (!Array.isArray(runs) || !runs.length) throw new Error("GitHub main workflow evidence is empty");
-    const failed = unresolvedMainWorkflowFailures(runs);
+    const unresolved = unresolvedMainWorkflowFailures(runs);
+    const reviewed = unresolved.filter(run => isReviewedMacRelease(run, healthReview?.release));
+    const failed = unresolved.filter(run => !reviewed.includes(run));
+    for (const run of reviewed) completedChecks.add(`github-run:${run.databaseId}`);
     completedChecks.add("github-ci");
     completedChecks.add("github-ci-lookup");
     for (const id of recoveredMainFailureIds(runs)) completedChecks.add(`github-run:${id}`);
-    checked.push({ id: "github-ci", runsChecked: runs.length, unresolvedFailures: failed.length });
+    checked.push({ id: "github-ci", runsChecked: runs.length, unresolvedFailures: failed.length,
+      reviewedMacReleases: reviewed.map(run => ({ run: run.databaseId, attempt: run.attempt,
+        githubConclusion: run.conclusion, verifiedRelease: healthReview.release.liveSha })) });
     if (failed.length) {
       addFinding({
         checkKey: "github-ci",

@@ -63,7 +63,10 @@ test("missing drafts never manufacture completion and a final artifact cannot er
   assert.equal(final.findings.length, 1);
   assert.equal(final.findings[0].cause, "LaunchAgent last exit code 1");
   assert.equal(final.statuses[0].status, "failed");
-  assert.equal(final.statuses[0].lastRunAt, stamp);
+  assert.equal(final.statuses[0].lastRunAt, null);
+  assert.equal(final.checked[0].settlementEvidence.finalArtifactModifiedAt, stamp);
+  assert.equal(final.checked[0].settlementEvidence.scheduledExit, "failed");
+  assert.match(final.statuses[0].lastResult, /정산 확정본 확인 · 마지막 정기 실행 실패/);
 });
 
 test("missing or unloaded LaunchAgents also preserve their historical finding identity", async () => {

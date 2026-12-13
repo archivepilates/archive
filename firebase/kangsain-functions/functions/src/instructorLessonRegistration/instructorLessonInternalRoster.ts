@@ -1,37 +1,9 @@
-import { createHash } from "node:crypto";
 import type { InstructorLessonScheduleSummary } from "./instructorLessonSchedule";
 import { isInstructorLesson } from "./instructorLessonSchedule";
-import { officialInstructorProgramDates } from "./instructorLessonNotionSchedule";
-
-// Approved Myongji instructor and the matching existing StudioMate participant. No outbound worker uses this policy.
-export const INTERNAL_ROSTER_POLICY = { studioId: "5330", staffId: "4817346", memberId: "4818049" } as const;
+import { isProgramSaturday, phoneDigits, rosterKey, type InternalIdentity } from "./instructorLessonInternalPolicy";
+export { INTERNAL_ROSTER_POLICY, internalStaffIdentity, isProgramSaturday, officialStaffRoundDates } from "./instructorLessonInternalPolicy";
 
 type Source = Record<string, any>;
-type InternalIdentity = { memberId: string; memberName: string; memberKey: string };
-const rosterKey = (value: string) => `member:${createHash("sha256").update(value).digest("hex")}`;
-const phoneDigits = (value: unknown) => String(value || "").replace(/\D/g, "").replace(/^8210(\d{8})$/, "010$1");
-
-export function internalStaffIdentity(studioId: string, staff: Source | undefined, member: Source | undefined): InternalIdentity | null {
-  const p = INTERNAL_ROSTER_POLICY;
-  const name = String(staff?.name || "").trim();
-  const phone = phoneDigits(member?.phone);
-  const staffPhone = phoneDigits(staff?.phone);
-  const nativeMemberId = String(member?.studiomateMemberId || member?.memberId || "");
-  if (studioId !== p.studioId || staff?.studioId !== studioId || staff.active !== true || staff.role !== "instructor"
-    || String(staff.studiomateStaffId) !== p.staffId || member?.studioId !== studioId || nativeMemberId !== p.memberId
-    || !name || String(member.name || "").trim() !== name || !/^010\d{8}$/.test(phone) || staffPhone !== phone) return null;
-  return { memberId: p.memberId, memberName: name, memberKey: rosterKey(`phone:${phone}`) };
-}
-
-export function isProgramSaturday(key: string): boolean {
-  if (!/^2027-\d{2}-\d{2}$/.test(key)) return false;
-  const date = new Date(`${key}T12:00:00+09:00`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === key && date.getUTCDay() === 6;
-}
-
-export function officialStaffRoundDates(today: string): string[] {
-  return officialInstructorProgramDates().filter(date => date >= today && isProgramSaturday(date));
-}
 
 export function isInternalStaffRound(
   item: Pick<InstructorLessonScheduleSummary, "date" | "courseKind" | "metadataSource">,

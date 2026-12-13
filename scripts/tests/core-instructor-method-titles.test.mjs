@@ -101,16 +101,14 @@ test("unknown, malformed and absent dates return an empty string, never an inher
 });
 
 test("the 2027 program lists every approved date separately from live seats and roster actions", async () => {
-  const [page, schedule] = await Promise.all([
+  const [page, { officialInstructorProgramDates }] = await Promise.all([
     fs.readFile(new URL("core/instructor-lessons/index.html", root), "utf8"),
-    fs.readFile(new URL("firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonNotionSchedule.ts", root), "utf8"),
+    import("../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalPolicy.ts"),
   ]);
   const program = page.match(/<section class="instructor-annual-program"[^>]*>([\s\S]*?)<\/section>/)?.[1];
   assert.ok(program);
-  const source = schedule.match(/PROGRAM_2027_DATES = new Set\(\[([\s\S]*?)\]\)/)?.[1];
-  assert.ok(source);
   const dates = [...program.matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})">(\d+\/\d+)\(([일월화수목금토])\)<\/time>/g)];
-  assert.deepEqual(dates.map(([, date]) => date), source.match(/2027-\d{2}-\d{2}/g));
+  assert.deepEqual(dates.map(([, date]) => date), officialInstructorProgramDates());
   assert.equal(dates.length, 19);
   for (const [, date, label, weekday] of dates) {
     const d = new Date(`${date}T00:00:00Z`);

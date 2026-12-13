@@ -4,7 +4,9 @@ import {
   normalizeInstructorLessonPhone,
 } from "./instructor-lesson-registration-contract.mjs";
 import { expectedInstructorOrderUnitPrice } from "./imweb-instructor-order-policy.mjs";
+import { zeroSeatKey } from "./internal-seat-evidence.mjs";
 import { verifiedInstructorRoundCorrection } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts";
+import { internalStaffIdentity, officialStaffRoundDates } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalPolicy.ts";
 
 export const INSTRUCTOR_INTAKE_LIMIT = 501;
 export const INSTRUCTOR_INTAKE_DAYS = 120;
@@ -24,7 +26,7 @@ export function instructorTicketIntakeBounds(nowMs) {
 // Only canonical collection snapshots enter this comparison. Absence is not delivery evidence.
 export function classifyInstructorTicketIntakeCoverage({
   profiles = [], registrations = [], roundCorrections = [], nowMs, sourceEvidence = {}, profileQueryFailed = false,
-  registrationQueryFailed = false, correctionQueryFailed = false,
+  registrationQueryFailed = false, correctionQueryFailed = false, internalStaffSource,
 }) {
   const bounds = instructorTicketIntakeBounds(nowMs);
   const profileCoverage = { complete: !profileQueryFailed && profiles.length < bounds.limit,
@@ -96,12 +98,16 @@ export function classifyInstructorTicketIntakeCoverage({
       group.sourceRefs.add(profileRef);
       const evidence = { ticket, profile: data, expiry };
       const fingerprint = JSON.stringify([id, ticket]);
-      if (group.tickets.some((row) => row.fingerprint === fingerprint)) duplicateTickets++;
+      if (group.tickets.some((row) => row.fingerprint === fingerprint)) {
+        duplicateTickets++;
+        group.hasDuplicates = true;
+      }
       else group.tickets.push({ ...evidence, fingerprint });
     }
   }
 
   const items = [...unbound];
+  const internalDates = internalStaffSource ? new Set(officialStaffRoundDates(bounds.startDate)) : null;
   for (const group of groups.values()) {
     const byId = registrationsById.get(group.key);
     const matched = [...new Map([...(registrationGroups.get(group.key) || []), ...(byId ? [byId] : [])]
@@ -123,6 +129,20 @@ export function classifyInstructorTicketIntakeCoverage({
       && Boolean(boundRegistration.evidence?.complimentaryApproval?.actor);
     const ambiguous = phoneIdentities.get(group.phone)?.size !== 1;
     const cancelled = group.tickets.some(({ ticket }) => cancellation(ticket)) || matched.some(({ data }) => cancellation(data));
+    const one = group.tickets.length === 1 ? group.tickets[0] : null;
+    // The official internal Saturday seat is not a paid registration or a dispatch source.
+    if (complete && !matched.length && !ambiguous && !cancelled && !group.hasDuplicates && one && internalDates?.has(group.date)
+      && one.expiry === group.date && one.ticket.paymentAmount === 0 && activeInstructorTicket(one.ticket)
+      && one.profile.profileKind !== "reservation_only" && one.profile.memberGrade === "스텝"
+      && one.ticket.classType === "그룹" && one.ticket.maxCount === 2 && one.ticket.paymentMethod === ""
+      && /^(신규결제|재결제)$/.test(one.ticket.paymentType) && day(one.ticket.paymentAt)
+      && Array.isArray(sourceEvidence.internalSeatProofs) && sourceEvidence.internalSeatProofs.includes(
+        zeroSeatKey(one.profile.name, group.phone, group.date, day(one.ticket.paymentAt), one.ticket.paymentType))
+      && internalStaffIdentity(STUDIO_ID, internalStaffSource, one.profile)) {
+      items.push({ state: "verified_internal_seat", registrationId: group.key,
+        registrationState: "internal_seat", reasons: [], sourceRefs: [...group.sourceRefs] });
+      continue;
+    }
     if (ambiguous) reasons.push("ambiguous_same_phone_identity");
     if (cancelled) reasons.push("cancelled_or_cancellation_pending");
     if (group.tickets.length > 1) reasons.push("multiple_ticket_evidence");
@@ -133,7 +153,7 @@ export function classifyInstructorTicketIntakeCoverage({
       if (amount === 0) { if (!complimentary) reasons.push("zero_payment_review"); }
       else if (typeof amount !== "number" || !Number.isFinite(amount)) reasons.push("payment_source_unknown");
       else if (amount !== expectedInstructorOrderUnitPrice(group.date) || /미수|분납|partial|refund|환불/i.test(String(ticket.paymentType || ""))) reasons.push("unsupported_payment_review");
-      if (!/^(사용전|사용중|사용예정|사용 전|사용 중|사용 예정|active|scheduled|available)$/i.test(String(ticket.status || ""))) reasons.push("unsupported_ticket_status");
+      if (!activeInstructorTicket(ticket)) reasons.push("unsupported_ticket_status");
       if ((!profileNativeMemberId(profile) || profile.profileKind === "reservation_only") && !bound) reasons.push("native_identity_unresolved");
     }
     if (matched.length > 1 || matched.some((row) => !canonical(row))) reasons.push("noncanonical_registration_identity");
@@ -176,7 +196,7 @@ export function classifyInstructorTicketIntakeCoverage({
   if (!complete) findings.push(finding("coverage", "강사레슨 수강권 접수 점검 범위 확인 필요",
     `프로필 조회 완전성=${profileCoverage.complete}, 등록 조회 완전성=${registrationCoverage.complete}, Excel 소스 신선도=${sourceFresh}.`,
     ["memberProfiles", "instructorLessonRegistrations"]));
-  const attention = items.filter((item) => item.state !== "covered" && item.state !== "incomplete_source");
+  const attention = items.filter((item) => !["covered", "incomplete_source", "verified_internal_seat"].includes(item.state));
   if (attention.length) findings.push(finding("review", "강사레슨 수강권·등록 연결 운영자 확인 필요",
     `등록 원본 미연결=${registrationCounts.missing ?? "조회 불완전으로 미집계"}${complete
       ? ` (직원·0원권 검토 ${registrationCounts.missingStaffOrComplimentary}건 포함)` : ""}, 결제 검토=${paymentReviewCount} (등록 미연결과 중복 가능), 동일 연락처 모호=${counts.ambiguous_identity || 0}, 취소/취소대기=${counts.cancelled || 0}, 운영자 검토=${counts.operator_review || 0}.`,
@@ -187,7 +207,7 @@ export function classifyInstructorTicketIntakeCoverage({
       basis: "successful_complete_excel_sync_download_not_profile_updatedAt" },
     complete, healthy: complete && !attention.length, counts, registrationCounts, paymentReviewCount,
     duplicateTickets, ignoredTickets, items, findings,
-    staffEligibility: "not_verified_from_memberProfiles_only; explicit_staff_requires_review",
+    staffEligibility: "not_verified_from_memberProfiles_only; approved_internal_saturday_identity_and_exact_zero_pass_only",
     duplicateIdentityScope: "bounded_queried_ticket_holders_only; nonholders_and_unqueried_profiles_not_checked",
     verificationScope: "canonical_snapshot_intake_only_not_live_ticket_payment_staff_or_delivery_verification",
     deliveryVerified: false,
@@ -210,6 +230,10 @@ function reference(collection, id) {
 function validPhone(value) {
   const phone = normalizeInstructorLessonPhone(value);
   return /^010\d{8}$/.test(phone) ? phone : "";
+}
+
+function activeInstructorTicket(ticket) {
+  return /^(사용전|사용중|사용예정|사용 전|사용 중|사용 예정|active|scheduled|available)$/i.test(String(ticket.status || ""));
 }
 
 function numericMemberId(value) {
