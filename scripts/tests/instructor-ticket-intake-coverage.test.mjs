@@ -8,6 +8,8 @@ import {
 } from "../lib/instructor-ticket-intake-coverage.mjs";
 import { instructorLessonRegistrationId } from "../lib/instructor-lesson-registration-contract.mjs";
 import { canResolveHealthFinding } from "../lib/system-health-current-state.mjs";
+import { zeroSeatProofs } from "../lib/internal-seat-evidence.mjs";
+import { INTERNAL_ROSTER_POLICY } from "../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonInternalPolicy.ts";
 
 const nowMs = Date.parse("2026-10-29T09:00:00+09:00");
 const phone = "01000000001";
@@ -40,6 +42,57 @@ test("normalizes +82 phones and reuses canonical stable registration id", () => 
   assert.equal(result.healthy, true);
   assert.equal(result.counts.covered, 1);
   assert.equal(result.items[0].registrationId, registrationId);
+});
+
+const rawSeat = { 전화번호: phone, 이름: "Synthetic Private Name", 등급: "스텝", 수강권종류: "그룹", 전체횟수: "2.0",
+  수강권명: "강사레슨 (2T)", 수강권상태: "사용예정", 수강권시작일: "2027-01-09", 수강권종료일: "2027-01-09",
+  결제일시: "2026-10-27 16:30:00", 결제방법: "", 결제구분: "재결제", 결제금액: "0.0" };
+const internal = profile({ studiomateMemberId: INTERNAL_ROSTER_POLICY.memberId, memberGrade: "스텝",
+  activeTickets: [ticket({ availableFrom: "2027-01-09", expiresAt: "2027-01-09", paymentAmount: 0,
+    paymentType: "재결제", paymentMethod: "", paymentAt: "2026-10-27", maxCount: 2, classType: "그룹" })] }, "excel_internal");
+const staff = { studiomateStaffId: INTERNAL_ROSTER_POLICY.staffId, studioId: "5330", active: true, role: "instructor",
+  phone, name: internal.data.name };
+const internalEvidence = { ...fresh, internalSeatProofs: zeroSeatProofs([rawSeat]) };
+
+test("only the verified official Saturday instructor seat is separate from paid intake", () => {
+  const args = { profiles: [internal], internalStaffSource: staff, sourceEvidence: internalEvidence };
+  const correct = run(args);
+  assert.equal(correct.counts.verified_internal_seat, 1);
+  assert.equal(correct.registrationCounts.missing, 0);
+  assert.equal(correct.paymentReviewCount, 0);
+  assert.equal(correct.findings.length, 0);
+  assert.equal(correct.deliveryVerified, false);
+  for (const patch of [
+    { internalStaffSource: undefined },
+    { internalStaffSource: { ...staff, active: false } },
+    { internalStaffSource: { ...staff, phone: "01000000008" } },
+    { sourceEvidence: fresh },
+    { profiles: [{ ...internal, data: { ...internal.data, profileKind: "reservation_only" } }] },
+    ...["미수", "환불", "분납", "카드", ""].map(paymentType => ({ profiles: [{ ...internal, data: { ...internal.data,
+      activeTickets: [{ ...internal.data.activeTickets[0], paymentType }] } }] })),
+    { profiles: [{ ...internal, data: { ...internal.data, activeTickets: [ticket({ availableFrom: "2027-01-10",
+      expiresAt: "2027-01-10", paymentAmount: 0 })] } }] },
+    { sourceEvidence: { ...internalEvidence, stale: true } },
+  ]) {
+    const blocked = run({ ...args, ...patch });
+    assert.equal(blocked.counts.verified_internal_seat, undefined);
+    assert.equal(blocked.paymentReviewCount, 1);
+    assert.ok(blocked.findings.some(f => f.checkKey === "instructor-ticket-intake:review"));
+  }
+});
+
+test("missing, inconsistent or duplicate raw amounts cannot establish an internal seat", () => {
+  for (const patch of [{ 결제금액: "" }, { 결제금액: null }, { 결제금액: "NaN" }, { 결제금액: "80,000" },
+    { 결제구분: "미수" }, { 결제구분: "환불" }, { 등급: "일반회원" }, { 결제방법: "카드" }, { 전체횟수: "1" }]) {
+    assert.deepEqual(zeroSeatProofs([{ ...rawSeat, ...patch }]), []);
+  }
+  assert.deepEqual(zeroSeatProofs([rawSeat, rawSeat]), []);
+  for (const date of ["2027-01-09 00:00:00", "2027.1.9", "2027-01-09T10:00:00+09:00"]) {
+    const duplicate = { ...rawSeat, 수강권시작일: date, 수강권종료일: date, 수강권명: "강사레슨 (2T) ", 결제금액: "" };
+    assert.deepEqual(zeroSeatProofs([rawSeat, duplicate]), []);
+    assert.deepEqual(zeroSeatProofs([duplicate, rawSeat]), []);
+  }
+  assert.deepEqual(zeroSeatProofs([rawSeat, { ...rawSeat, 결제금액: "80000" }]), []);
 });
 
 test("date bounds are exactly 120 KST calendar dates including today, not a month guess", () => {
@@ -271,19 +324,23 @@ const healthSource = readFileSync(new URL("../run-system-health-check.mjs", impo
 const checkSource = healthSource.slice(healthSource.indexOf("async function checkInstructorTicketIntakeCoverage()"),
   healthSource.indexOf("async function inspectQueue(input)"));
 
-test("existing health integration performs only three bounded canonical reads and existing finding/complete hooks", async () => {
+for (const unavailable of [false, true]) test(`health reads one masked staff document and keeps unverified staff in review (unavailable=${unavailable})`, async () => {
   const reads = [];
   const checked = [], findings = [], completedChecks = new Set();
-  const db = { collection(name) {
+  const db = { doc: name => name, async getAll(name, options) {
+    reads.push({ name, mask: Array.from(options.fieldMask) });
+    if (unavailable) throw new Error("unavailable");
+    return [{ data: () => staff }];
+  }, collection(name) {
     const clauses = [];
     const query = { where(...args) { clauses.push(args); return query; }, limit(value) { clauses.push(["limit", value]); return query; },
       async get() { reads.push({ name, clauses }); return { docs: name === "memberProfiles" ?
-        [{ id: "10001", data: () => profile().data }] : [] }; } };
+        [{ id: internal.id, data: () => internal.data }] : [] }; } };
     return query;
   } };
   await vm.runInNewContext(`${checkSource}\ncheckInstructorTicketIntakeCoverage();`, {
     db, now: new Date(nowMs), instructorTicketIntakeBounds, classifyInstructorTicketIntakeCoverage: classify,
-    syncEvidence: new Map([["studiomate-excel-sync", fresh]]), checked, completedChecks,
+    INTERNAL_ROSTER_POLICY, syncEvidence: new Map([["studiomate-excel-sync", internalEvidence]]), checked, completedChecks,
     addFinding: finding => findings.push(finding),
   });
   assert.deepEqual(reads, [
@@ -294,9 +351,13 @@ test("existing health integration performs only three bounded canonical reads an
     { name: "instructorLessonRegistrations", clauses: [
       ["roundCorrection.toLessonDate", ">=", "2026-10-29"],
       ["roundCorrection.toLessonDate", "<=", "2027-02-25"], ["limit", 501]] },
+    { name: "staffs/" + INTERNAL_ROSTER_POLICY.staffId,
+      mask: ["name", "studioId", "phone", "active", "role", "studiomateStaffId"] },
   ]);
-  assert.equal(findings.length, 1);
-  assert.equal(checked[0].counts.missing_canonical_registration, 1);
+  assert.equal(findings.length, unavailable ? 1 : 0);
+  assert.equal(checked[0].registrationCounts.missing, unavailable ? 1 : 0);
+  assert.equal(checked[0].counts.verified_internal_seat, unavailable ? undefined : 1);
+  assert.equal(JSON.stringify(checked).includes(internalEvidence.internalSeatProofs[0]), false);
   assert.equal(JSON.stringify(checked).includes(phone), false);
   assert.ok(completedChecks.has("instructor-ticket-intake:review"));
   assert.match(healthSource, /await checkNotionSync\(\);\s+await checkInstructorTicketIntakeCoverage\(\);/);

@@ -2,19 +2,12 @@ import { createHash } from "node:crypto";
 import { notionToken } from "../config/secrets";
 import { AppError } from "../utils/errors";
 import type { InstructorLessonConfirmationSchedule } from "./instructorLessonConfirmation";
+import { officialInstructorProgramDates } from "./instructorLessonInternalPolicy";
+export { officialInstructorProgramDates };
 
 const SOURCE_PARENT = "198d49eae4bf8001895bf0378d58c641";
 const PROGRAM_2027_PAGE = "3c5d49eae4bf801f8b82c9106ee4ce11";
-// Exact bookable dates from the approved iCloud calendar and Imweb product #1 options.
-const PROGRAM_2027_DATES = new Set([
-  "2027-01-09", "2027-01-10", "2027-02-28", "2027-03-27", "2027-03-28",
-  "2027-04-24", "2027-04-25", "2027-05-29", "2027-05-30", "2027-06-26",
-  "2027-06-27", "2027-07-24", "2027-07-25", "2027-08-28", "2027-08-29",
-  "2027-09-25", "2027-09-26", "2027-11-27", "2027-11-28",
-]);
-export function officialInstructorProgramDates(): readonly string[] {
-  return [...PROGRAM_2027_DATES];
-}
+const PROGRAM_2027_DATES = new Set(officialInstructorProgramDates());
 
 type Block = Record<string, any>;
 export type NotionLessonSchedule = InstructorLessonConfirmationSchedule & {

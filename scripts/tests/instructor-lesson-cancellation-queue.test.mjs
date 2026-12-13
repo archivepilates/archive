@@ -48,10 +48,13 @@ const schedule = evaluate("instructorLessonRegistration/instructorLessonSchedule
   "node:crypto": crypto, "./instructorLessonTeamIntake": teamIntake, "./instructorLessonWaitlist": waitlist,
   "./instructorLessonRoundCorrection": correction,
 });
+const internalPolicy = evaluate("instructorLessonRegistration/instructorLessonInternalPolicy", { "node:crypto": crypto });
 const notion = evaluate("instructorLessonRegistration/instructorLessonNotionSchedule", {
+  "./instructorLessonInternalPolicy": internalPolicy,
   "node:crypto": crypto, "../config/secrets": {}, "../utils/errors": { AppError },
 });
 const internalRoster = evaluate("instructorLessonRegistration/instructorLessonInternalRoster", {
+  "./instructorLessonInternalPolicy": internalPolicy,
   "node:crypto": crypto, "./instructorLessonSchedule": schedule, "./instructorLessonNotionSchedule": notion,
 });
 const historicDisplay = evaluate("instructorLessonRegistration/historicalReviewDisplay", { "node:crypto": crypto });

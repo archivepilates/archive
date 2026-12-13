@@ -67,7 +67,7 @@ function helpRosterAttempt(report, nowMs) {
   return { state: "verified", verifiedBy: new Date(finishedAt).toISOString(), sourceObservedAt: new Date(observedAt).toISOString() };
 }
 
-export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinutes, monitorHelpRoster = false } = {}) {
+export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinutes, monitorHelpRoster = false, onSeatProofs } = {}) {
   const runs = entries.filter(({ file }) => /-run-apply\.json$/.test(file))
     .sort((a, b) => b.file.localeCompare(a.file));
   const latest = runs[0] || null;
@@ -80,6 +80,14 @@ export function summarizeSyncReports(entries, { nowMs = Date.now(), maxAgeMinute
   const sourceTime = Date.parse(sourceObservedAt);
   const successAgeMinutes = Number.isFinite(sourceTime) ? Math.max(0, (nowMs - sourceTime) / 60000) : null;
   const latestSteps = Array.isArray(latest?.report?.steps) ? latest.report.steps : [];
+  if (onSeatProofs && lastSuccessIndex === 0 && successReport.source === STUDIO_MATE_SYNC_SOURCE &&
+      successReport.download === true && !successReport.notificationRefresh &&
+      download?.stdout?.startedAt && sourceTime <= Date.parse(lastSuccessAt) && Date.parse(lastSuccessAt) <= nowMs &&
+      successAgeMinutes !== null && successAgeMinutes <= maxAgeMinutes) {
+    const imports = latestSteps.filter(step => step.name === "memberProfiles");
+    const proofs = imports.length === 1 && imports[0].stdout?.internalSeatProofs;
+    if (Array.isArray(proofs)) onSeatProofs(proofs);
+  }
   const monitorLatestHelp = monitorHelpRoster && latest?.report?.source === STUDIO_MATE_SYNC_SOURCE;
   const failedStep = latest && lastSuccessIndex !== 0 ? latestSteps.find((step) =>
     !syncStepSucceeded(step) && !(monitorLatestHelp && isMonitoredSidecar(step, true))) : null;
