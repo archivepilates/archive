@@ -8,7 +8,7 @@ import type { AlimtalkCandidateDoc } from "../types/models";
 import { nowTimestamp } from "../utils/date";
 import { stableHash } from "../utils/hash";
 import { MemberDispatchDeferredError, memberDispatchWindow } from "../memberSignup/memberDispatchWindow";
-import { instructorLessonConfirmationCandidateId } from "./instructorLessonConfirmation";
+import { instructorLessonConfirmationCandidateId, instructorOrderAttendeeGuard } from "./instructorLessonConfirmation";
 import { NEW_CONFIRMATION_POLICY, RETURNING_CONFIRMATION_POLICY, firstConfirmationProof,
   returningConfirmationSourceMatches, returningTicketJobMatches } from "./returningInstructorConfirmationPolicy";
 
@@ -25,7 +25,7 @@ export function isFirstReturningConfirmation(candidate: unknown): boolean {
     && c.payload?.queueSource === "ticket_verified_trigger"
     && /^ilr_[a-f0-9]{24}$/.test(String(c.payload.registrationId || "")) && c.attempts === 0 && c.maxAttempts === 1
     && c.queuedBy === "auto" && c.reviewedByUid === "system:instructor-lesson-ticket-issued" && !hasExplicitAlimtalkTestOverride(c)
-    && !c.payload.attendeeResolutionKey && /^010\d{8}$/.test(normalizePhone(c.memberPhone))
+    && (!c.payload.attendeeResolutionKey || /^[a-f0-9]{64}$/.test(String(c.payload.attendeeResolutionKey))) && /^010\d{8}$/.test(normalizePhone(c.memberPhone))
     && c.sourceActionKey === c.candidateId && c.candidateId === instructorLessonConfirmationCandidateId({
       phone: normalizePhone(c.memberPhone), lessonDate: String(c.payload.lessonDate || ""),
       managementNumber: String(c.payload.managementNumber || ""),
@@ -40,6 +40,7 @@ async function currentSourceMatches(candidate: Candidate, read: Read, fresh: boo
   if (!source || !/^\d{15}$/.test(orderNo || "") || source.status === "cancelled" || source.cancellation
     || source.evidence?.confirmationCandidateId !== candidate.candidateId || source.evidence.confirmationSolapiMessageId
     || firstConfirmationProof(source)?.policy !== candidate.payload!.firstConfirmationPolicy
+    || source.externalOrder?.attendeeResolutionKey !== candidate.payload!.attendeeResolutionKey
     || (created ? source.steps?.eformsign?.status === "pending" || source.steps?.memo?.status === "pending"
       : source.steps?.eformsign?.status !== "not_required" || source.steps?.memo?.status !== "not_required")
     || source.studioId !== candidate.studioId || source.lessonDate !== candidate.payload!.lessonDate
@@ -57,7 +58,13 @@ async function currentSourceMatches(candidate: Candidate, read: Read, fresh: boo
     || job.externalOrder?.orderNo !== orderNo || job.externalOrder?.itemNo !== source.externalOrder.itemNo
     || job.ticketIssueReceipt?.ticketId !== job.ticketId || job.ticketIssueReceipt?.orderNo !== orderNo) return false;
   const ledger = (await read(db.doc(`imwebInstructorLessonOrders/imweb_${orderNo}`))).data();
-  return returningConfirmationSourceMatches(source, ledger, Date.now(), fresh);
+  if (!returningConfirmationSourceMatches(source, ledger, Date.now(), fresh)) return false;
+  if (!candidate.payload!.attendeeResolutionKey) return true;
+  const guard = await instructorOrderAttendeeGuard(String(candidate.payload!.registrationId), source,
+    async path => (await read(db.doc(path))).data() || null, new Date(Date.now()));
+  return !guard.issue && guard.resolutionKey === candidate.payload!.attendeeResolutionKey
+    && returningTicketJobMatches(job, source) && job.ticketIssueReceipt?.memberId === candidate.memberId
+    && job.ticketIssueReceipt?.lessonDate === source.lessonDate && job.ticketIssueReceipt?.paidAmount === source.ticketPrice;
 }
 
 export async function mayQueueFirstReturningConfirmation(candidate: Candidate, tx: Transaction): Promise<boolean> {

@@ -150,3 +150,66 @@ for (const created of [false, true]) test(`${created ? "new" : "returning"}: 23:
   store.get(`instructorLessonRegistrations/${registrationId}`).evidence.confirmationCandidateId = newID;
   await assert.rejects(claimReturningConfirmationTransport(changedCandidate, true), /선점 확인필요/);
 });
+
+test("same buyer and distinct paid dates can each confirm once; stale payment, guest allocations and sibling cancellations cannot", async t => {
+  const { createHash } = await import("node:crypto");
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  t.mock.method(Date, "now", () => now);
+  const dates = [lessonDate, "2027-02-28"];
+  const base = dates.map((date, index) => ({ memberName: "Test", memberPhone: phone, paidAmount: 80000,
+    registrationId: "ilr_" + hash("5330|" + phone + "|" + date).slice(0, 24), itemNo: orderNo + "-" + (index + 1),
+    lessonDate: date }));
+  const binding = { policy: "imweb_instructor_same_buyer_rounds_v2", version: 2, studioId: "5330",
+    orderNo, itemNo, lessonDate, sourceFingerprint: fingerprint, totalPaidAmount: 160000,
+    attendees: [...base].sort((a, b) => a.registrationId.localeCompare(b.registrationId)) };
+  const key = hash(JSON.stringify(binding));
+  const manifest = { ...binding, resolutionKey: key, status: "approved", approval: {
+    actor: "operator", basis: "same attendee confirmed", approvedAt: "2026-12-11T14:01:00Z",
+  } };
+  const store = new Map<string, any>();
+  store.set(`imwebInstructorLessonOrders/imweb_${orderNo}`, { ...ledger, paymentAmount: 160000, attendeeResolution: manifest,
+    registrationIds: base.map(a => a.registrationId) });
+  const candidates = base.map((a, i) => {
+    const id = instructorLessonConfirmationCandidateId({ phone, lessonDate: a.lessonDate, managementNumber });
+    const ticketId = String(456 + i);
+    const row: any = structuredClone(registration);
+    row.registrationId = a.registrationId;
+    row.lessonDate = a.lessonDate;
+    row.source.itemNo = a.itemNo;
+    row.externalOrder = { ...externalOrder, ...a, attendeeResolutionKey: key, quantity: 2, totalPaidAmount: 160000 };
+    delete row.externalOrder.paymentCompleteTime; // already-admitted orders predate the timestamp field
+    row.orderAllocation = { resolutionKey: key };
+    Object.assign(row.evidence, { confirmationCandidateId: id, ticketId });
+    Object.assign(row.evidence.returningFirstConfirmation, { attendeeResolutionKey: key, itemNo: a.itemNo,
+      lessonDate: a.lessonDate, ticketId, paymentCompleteTime: externalOrder.paymentCompleteTime });
+    store.set(`instructorLessonRegistrations/${a.registrationId}`, row);
+    store.set(`studiomateInstructorLessonJobs/${a.registrationId}`, { ...row, status: "done", currentStep: "complete",
+      studiomateMemberId: "123", ticketId, ticketIssueReceipt: { orderNo, ticketId, memberId: "123", paidAmount: 80000, lessonDate: a.lessonDate } });
+    const live = { ...candidate, candidateId: id, sourceActionKey: id, payload: { ...candidate.payload!, ticketId,
+      registrationId: a.registrationId, lessonDate: a.lessonDate, attendeeResolutionKey: key } };
+    store.set(`alimtalkCandidates/${id}`, live);
+    return live;
+  });
+  const tx = { get: async (ref: { path: string }) => ({ exists: store.has(ref.path), data: () => store.get(ref.path) }),
+    create: (ref: { path: string }, doc: any) => { assert.equal(store.has(ref.path), false); store.set(ref.path, doc); } };
+  t.mock.method(db, "runTransaction", (fn: (transaction: any) => unknown) => fn(tx));
+  for (const c of candidates) assert.equal(await mayQueueFirstReturningConfirmation(c, tx as any), true);
+  const first = store.get(`instructorLessonRegistrations/${base[0].registrationId}`);
+  const second = store.get(`instructorLessonRegistrations/${base[1].registrationId}`);
+  for (const [object, field, value] of [[manifest, "version", 1], [manifest, "policy", "imweb_instructor_attendees_v1"],
+    [manifest, "resolutionKey", "b".repeat(64)], [second, "cancellation", { status: "requested" }],
+    [first.evidence.returningFirstConfirmation, "paymentCompleteTime", "2026-12-09T00:00:00Z"],
+    [first.evidence.returningFirstConfirmation, "paymentCompleteTime", undefined],
+    [first.evidence.returningFirstConfirmation, "itemNo", base[1].itemNo]] as const) {
+    const previous = object[field];
+    object[field] = value;
+    assert.equal(await mayQueueFirstReturningConfirmation(candidates[0], tx as any), false, field);
+    object[field] = previous;
+  }
+  assert.notEqual(candidates[0].candidateId, candidates[1].candidateId);
+  for (const c of candidates) {
+    await assert.rejects(claimReturningConfirmationTransport(c, false), isMemberDispatchDeferred);
+    assert.equal(await claimReturningConfirmationTransport(c, true), true);
+    await assert.rejects(claimReturningConfirmationTransport(c, true), /선점 확인필요/);
+  }
+});

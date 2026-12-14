@@ -1,3 +1,4 @@
+export const SAME_BUYER_ROUNDS_POLICY = "imweb_instructor_same_buyer_rounds_v2";
 export const RETURNING_CONFIRMATION_POLICY = "verified_returning_instructor_first_confirmation_v1";
 export const NEW_CONFIRMATION_POLICY = "verified_new_instructor_first_confirmation_v1";
 const PROOF_MAX_AGE_MS = 25 * 60_000;
@@ -8,32 +9,47 @@ const ticketName = "강사레슨 (2T)";
 
 type Row = Record<string, any>;
 
-export function recentSingleInstructorOrder(job: Row, now = Date.now()): boolean {
+function matchesInstructorOrderLine(job: Row): boolean {
   const order = job.externalOrder;
-  if (!order || job.bookingAutomation || job.orderAllocation || job.operatorOrderAllocation
-    || job.externalOrderReviewRequired || job.cancellation || job.waitlistOnly || job.intakeOnly
-    || order.status !== "ready" || order.attendeeResolutionKey || order.quantity > 1) return false;
-  const paidAt = Date.parse(order.paymentCompleteTime);
-  return job.studioId === studioId && job.ticketName === ticketName && job.paymentMethod === "card"
+  return Boolean(order && !job.bookingAutomation && !job.operatorOrderAllocation
+    && !job.externalOrderReviewRequired && !job.cancellation && !job.waitlistOnly && !job.intakeOnly
+    && order.status === "ready" && job.studioId === studioId && job.ticketName === ticketName && job.paymentMethod === "card"
     && /^ilr_[a-f0-9]{24}$/.test(job.registrationId || "") && job.registrationId === order.registrationId
     && /^\d{15}$/.test(order.orderNo || "") && String(order.itemNo || "").startsWith(order.orderNo + "-")
     && order.productNo === 1 && /^\d{4}-\d{2}-\d{2}$/.test(job.lessonDate || "") && job.lessonDate === order.lessonDate
     && /^010\d{8}$/.test(job.memberPhone || "") && job.memberPhone === order.memberPhone
     && Boolean(job.memberName) && job.memberName === order.memberName
-    && Number.isSafeInteger(order.paidAmount) && order.paidAmount > 0 && job.ticketPrice === order.paidAmount
-    && (!order.totalPaidAmount || order.totalPaidAmount === order.paidAmount)
-    && Number.isFinite(paidAt) && paidAt <= now && now - paidAt <= ORDER_MAX_AGE_MS;
+    && Number.isSafeInteger(order.paidAmount) && order.paidAmount > 0 && job.ticketPrice === order.paidAmount);
+}
+
+function recentPaidAt(value: unknown, now: number): boolean {
+  const paidAt = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(paidAt) && paidAt <= now && now - paidAt <= ORDER_MAX_AGE_MS;
+}
+
+export function recentSingleInstructorOrder(job: Row, now = Date.now()): boolean {
+  const order = job.externalOrder;
+  return matchesInstructorOrderLine(job) && !job.orderAllocation && !order.attendeeResolutionKey && !(order.quantity > 1)
+    && (!order.totalPaidAmount || order.totalPaidAmount === order.paidAmount) && recentPaidAt(order.paymentCompleteTime, now);
+}
+
+// This shape only admits a read-only check. The approved manifest and independently
+// re-read payment timestamp are required before any write outside the queue.
+export function sameBuyerRoundCandidate(job: Row): boolean {
+  const order = job.externalOrder;
+  return matchesInstructorOrderLine(job) && /^[a-f0-9]{64}$/.test(order.attendeeResolutionKey || "")
+    && /^\d{15}-\d+$/.test(order.itemNo)
+    && Number.isSafeInteger(order.quantity) && order.quantity >= 2 && order.quantity <= 10
+    && Number.isSafeInteger(order.totalPaidAmount) && order.totalPaidAmount >= order.paidAmount * 2
+    && (!job.orderAllocation || job.orderAllocation.resolutionKey === order.attendeeResolutionKey);
+}
+
+export function recentSameBuyerRound(job: Row, now: number, paidAt: unknown): boolean {
+  return sameBuyerRoundCandidate(job) && recentPaidAt(paidAt, now);
 }
 
 export function exactSingleOrderLedger(registration: Row, ledger: Row | undefined, order: Row, signupInProgress = false): boolean {
-  return registration.source?.type === "imweb_paid_order" && registration.source.siteCode === siteCode
-    && registration.source.sourceId === order.orderNo && registration.source.itemNo === order.itemNo
-    && registration.operatorChecks?.paymentConfirmed === true && registration.operatorChecks?.seatConfirmed === true
-    && !registration.roundCorrection && !registration.nativeRosterReconciliation
-    && (!registration.evidence?.eformsignDocumentId || signupInProgress)
-    && (["queued", "processing", "confirmation_pending", "completed"].includes(registration.status)
-      || (registration.mode === "new_member" && registration.status === "waiting_signature")
-      || (signupInProgress && registration.status === "memo_pending"))
+  return exactRegistrationSource(registration, order, signupInProgress)
     && ledger?.status === "queued" && !ledger.attendeeResolution
     && (ledger.registrationIds == null || (Array.isArray(ledger.registrationIds)
       && ledger.registrationIds.length === 1 && ledger.registrationIds[0] === registration.registrationId))
@@ -41,8 +57,34 @@ export function exactSingleOrderLedger(registration: Row, ledger: Row | undefine
     && ledger.itemNo === order.itemNo && ledger.paymentAmount === order.paidAmount && /^[a-f0-9]{64}$/.test(ledger.fingerprint);
 }
 
+function exactRegistrationSource(registration: Row, order: Row, signupInProgress: boolean): boolean {
+  return registration.source?.type === "imweb_paid_order" && registration.source.siteCode === siteCode
+    && registration.source.sourceId === order.orderNo && registration.source.itemNo === order.itemNo
+    && registration.operatorChecks?.paymentConfirmed === true && registration.operatorChecks?.seatConfirmed === true
+    && !registration.roundCorrection && !registration.nativeRosterReconciliation
+    && (!registration.evidence?.eformsignDocumentId || signupInProgress)
+    && (["queued", "processing", "confirmation_pending", "completed"].includes(registration.status)
+      || (registration.mode === "new_member" && registration.status === "waiting_signature")
+      || (signupInProgress && registration.status === "memo_pending"));
+}
+
+export function exactSameBuyerRoundLedger(registration: Row, ledger: Row | undefined, order: Row, signupInProgress = false): boolean {
+  const manifest = ledger?.attendeeResolution;
+  return sameBuyerRoundCandidate(registration) && exactRegistrationSource(registration, order, signupInProgress)
+    && registration.externalOrder.attendeeResolutionKey === order.attendeeResolutionKey
+    && ledger?.status === "queued" && ledger.orderNo === order.orderNo && manifest?.orderNo === order.orderNo
+    && manifest?.version === 2 && manifest.policy === SAME_BUYER_ROUNDS_POLICY && manifest.status === "approved"
+    && manifest.studioId === studioId && manifest.resolutionKey === order.attendeeResolutionKey
+    && manifest.sourceFingerprint === ledger.fingerprint && /^[a-f0-9]{64}$/.test(ledger.fingerprint)
+    && ledger.paymentAmount === order.totalPaidAmount && manifest.totalPaidAmount === order.totalPaidAmount
+    && Array.isArray(manifest.attendees) && manifest.attendees.length === order.quantity
+    && manifest.attendees.some((a: Row) => a.registrationId === registration.registrationId
+      && a.memberName === registration.memberName && a.memberPhone === registration.memberPhone
+      && a.itemNo === order.itemNo && a.lessonDate === registration.lessonDate && a.paidAmount === order.paidAmount);
+}
+
 export function canCheckReturningTicket(job: Row, now = Date.now()): boolean {
-  return recentSingleInstructorOrder(job, now) && !job.memberCreatedByRegistration && !job.newMemberSimulation
+  return (recentSingleInstructorOrder(job, now) || sameBuyerRoundCandidate(job)) && !job.memberCreatedByRegistration && !job.newMemberSimulation
     && ["member", "ticket"].includes(job.currentStep) && ["unresolved", "returning_member"].includes(job.mode || "unresolved")
     && !job.ticketId && !job.ticketIssueReceipt && !job.externalEffectStarted && !job.effectStartedAt;
 }
@@ -51,7 +93,8 @@ export function returningTicketJobMatches(job: Row, registration: Row): boolean 
   return ["registrationId", "studioId", "memberName", "memberPhone", "lessonDate", "ticketPrice"]
     .every(key => job[key] === registration[key])
     && job.externalOrder?.orderNo === registration.externalOrder?.orderNo
-    && job.externalOrder?.itemNo === registration.externalOrder?.itemNo;
+    && job.externalOrder?.itemNo === registration.externalOrder?.itemNo
+    && job.externalOrder?.attendeeResolutionKey === registration.externalOrder?.attendeeResolutionKey;
 }
 
 // The old worker also marked zero-match searches as checked. Only reconsider a
@@ -95,8 +138,15 @@ export function returningConfirmationSourceMatches(registration: Row, ledger: Ro
     || (["sent", "verified"].includes(registration.steps?.eformsign?.status) && Boolean(registration.evidence?.eformsignDocumentId))
   );
   const order = registration.externalOrder;
-  if (!proof || !order || !recentSingleInstructorOrder(registration, fresh ? now : Date.parse(proof.checkedAt))
-    || !exactSingleOrderLedger(registration, ledger, order, signupInProgress) || registration.evidence.newMemberSimulation
+  if (!proof || !order) return false;
+  const asOf = fresh ? now : Date.parse(proof.checkedAt);
+  const eligibleOrder = order.attendeeResolutionKey
+    ? proof.attendeeResolutionKey === order.attendeeResolutionKey
+      && recentSameBuyerRound(registration, asOf, proof.paymentCompleteTime)
+      && exactSameBuyerRoundLedger(registration, ledger, order, signupInProgress)
+    : !proof.attendeeResolutionKey && recentSingleInstructorOrder(registration, asOf)
+      && exactSingleOrderLedger(registration, ledger, order, signupInProgress);
+  if (!eligibleOrder || registration.evidence.newMemberSimulation
     || registration.steps?.member?.status !== "verified" || registration.steps?.ticket?.status !== "verified"
     || (!signupInProgress && !(created ? ["pending", "queued"] : ["pending", "not_required"]).includes(registration.steps?.eformsign?.status))
     || !(signupInProgress ? ["waiting_external", "queued", "processing", "verified"]

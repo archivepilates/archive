@@ -221,7 +221,8 @@ export function validateInstructorOrderAttendeeResolution(order, resolution, { n
     expected.sourceFingerprint = resolution.sourceFingerprint;
     if (orderFingerprint(resolutionBinding(expected)) !== resolution.resolutionKey) throw new Error('회차별 결제 배분 확인필요');
     return { status: 'ready', reason: '동일 수강자 회차별 승인', orderNo: expected.orderNo,
-      paymentMethod: 'card', productNo: IMWEB_LESSON_POLICY.productNos[0], paidAmount: expected.totalPaidAmount };
+      paymentMethod: 'card', productNo: IMWEB_LESSON_POLICY.productNos[0], paidAmount: expected.totalPaidAmount,
+      paymentCompleteTime: new Date(Date.parse(order.payments[0].paymentCompleteTime)).toISOString() };
   }
   if (!resolution || resolution.status !== 'approved' || resolution.policy !== INSTRUCTOR_ORDER_ATTENDEE_POLICY
     || resolution.version !== 1 || resolution.studioId !== IMWEB_LESSON_POLICY.studioId
@@ -250,7 +251,7 @@ export function assertInstructorOrderAttendeeFamily(resolution, registrations) {
   let progressBlocked = false;
   for (const attendee of resolution.attendees) {
     const lessonDate = attendee.lessonDate ?? resolution.lessonDate, itemNo = attendee.itemNo ?? resolution.itemNo;
-    const r = registrations.find(r => r.registrationId === attendee.registrationId);
+    const r = registrations.find(r => r?.registrationId === attendee.registrationId);
     if (!r || r.studioId !== resolution.studioId || r.memberName !== attendee.memberName
       || normalizeInstructorLessonPhone(r.memberPhone) !== attendee.memberPhone || r.lessonDate !== lessonDate
       || r.source?.type !== 'imweb_paid_order' || r.source?.sourceId !== resolution.orderNo
