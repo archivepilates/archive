@@ -3,7 +3,7 @@ import { prepareCoreAccess, renderInstructorCore } from "./core-instructor-acces
 import { finishCoreNavigation, sharedNavigationRuntime, initCoreNavigationDocument, sameCorePath, updateCoreNavigationSelection } from "./core-navigation.js";
 import { createRealmSafeWhere } from "./firestore-query.js";
 import { operationalReadPlan } from "./core-read-plan.js";
-
+import { refundNoticePreview, refundProgress } from "./refund-progress.js";
 const CORE_BRAND_IMAGE_URL = new URL("../icons/archive-pilates-icon-192.png", import.meta.url).href;
 const FIREBASE_APP_VERSION = globalThis.ARCHIVE_CORE_FIREBASE_VERSION || "10.14.1";
 const CORE_RUNTIME_CONTRACT_VERSION = "2026-09-25.1";
@@ -4059,13 +4059,22 @@ function updateRefundKindFields() {
 
 function resetRefundPreview() {
   refundFlow.preview = null;
+  if (qs("refundUnified")) {
+    qs("refundUnified").hidden = true;
+    qs("refundUnified").open = false;
+    setText("refundUnifiedBody", "");
+    setText("refundDocumentFields", "");
+  }
   if (qs("refundResult")) qs("refundResult").hidden = true;
   if (qs("refundSendPanel")) qs("refundSendPanel").hidden = true;
   if (qs("refundConfirmCheck")) qs("refundConfirmCheck").checked = false;
-  if (qs("refundSendButton")) qs("refundSendButton").disabled = true;
+  if (qs("refundSendButton")) {
+    qs("refundSendButton").disabled = true;
+    qs("refundSendButton").textContent = "이폼싸인 환불동의서 발송 요청";
+  }
   if (qs("refundSmsButton")) {
     qs("refundSmsButton").disabled = true;
-    qs("refundSmsButton").textContent = "StudioMate 문자 발송 요청";
+    qs("refundSmsButton").textContent = "SOLAPI 문자 발송 요청";
   }
   setRefundStatus("refundCalculationStatus", "");
   setRefundStatus("refundSendStatus", "");
@@ -4300,9 +4309,19 @@ async function handleRefundPreview(event) {
   try {
     const runtime = await initFirebase();
     const callable = runtime.httpsCallable(runtime.functionsClient, "previewRefund");
-    const result = await callable(refundPayload());
+    const input = refundPayload();
+    const result = await callable(input);
     const data = result?.data || {};
-    refundFlow.preview = data;
+    const draft = refundNoticePreview(input, data);
+    if (!draft || JSON.stringify(input) !== JSON.stringify(refundPayload())) {
+      throw new Error("회원·수강권 또는 계산값이 달라졌습니다. 원본을 확인하고 다시 계산하세요.");
+    }
+    refundFlow.preview = { ...data, input, requested: new Set() };
+    if (qs("refundUnified")) {
+      setText("refundDocumentFields", `환불 요청일 ${draft.requestedOn} · 예상 환불금액 ${formatWon(draft.amount)}`);
+      setText("refundUnifiedBody", draft.body);
+      qs("refundUnified").hidden = false;
+    }
     if (data.ticket) {
       refundFlow.selectedTicket = { ...refundFlow.selectedTicket, ...data.ticket };
       renderRefundUsage(refundFlow.selectedTicket);
@@ -4338,11 +4357,14 @@ async function handleRefundPreview(event) {
 async function handleRefundSmsSend() {
   const button = qs("refundSmsButton");
   const confirmed = Boolean(qs("refundConfirmCheck")?.checked);
-  const calculationHash = refundFlow.preview?.calculation?.calculationHash || "";
-  if (!confirmed || !calculationHash) {
+  const preview = refundFlow.preview;
+  if (preview?.requested.has("sms")) return;
+  const calculationHash = preview?.calculation?.calculationHash || "";
+  if (!confirmed || !calculationHash || JSON.stringify(preview.input) !== JSON.stringify(refundPayload())) {
     setRefundStatus("refundSmsStatus", "환불금액을 계산하고 확인란을 선택하세요.", "danger");
     return;
   }
+  preview.requested.add("sms");
   if (button) {
     button.disabled = true;
     button.textContent = "문자 발송 작업 등록 중";
@@ -4350,8 +4372,17 @@ async function handleRefundSmsSend() {
   setRefundStatus("refundSmsStatus", "현재 원천과 계산값을 다시 확인하고 있습니다.", "warn");
   try {
     const runtime = await initFirebase();
+    if (preview !== refundFlow.preview || !qs("refundConfirmCheck")?.checked) {
+      preview.requested.delete("sms");
+      if (preview === refundFlow.preview) {
+        button.textContent = "SOLAPI 문자 발송 요청";
+        setRefundStatus("refundSmsStatus", "확인이 해제되어 요청을 중단했습니다.", "warn");
+      }
+      return;
+    }
     const callable = runtime.httpsCallable(runtime.functionsClient, "queueRefundStudioMateSms");
-    const result = await callable({ ...refundPayload(), calculationHash, confirmed: true });
+    const result = await callable({ ...preview.input, calculationHash, confirmed: true });
+    if (preview !== refundFlow.preview) return;
     const data = result?.data || {};
     const duplicate = ["sms_already_sent", "sms_duplicate_blocked"].includes(data.status);
     setRefundStatus(
@@ -4360,19 +4391,17 @@ async function handleRefundSmsSend() {
         ? "같은 계산값의 문자가 이미 발송되어 중복 요청을 차단했습니다."
         : data.status === "sms_duplicate_blocked"
           ? "같은 계산값의 문자 작업이 이미 진행 중입니다. 최근 처리 상태를 확인하세요."
-          : "StudioMate 문자 발송 대기에 등록했습니다. 실제 발송 결과는 최근 처리에서 확인할 수 있습니다.",
-      duplicate ? "warn" : "good",
+          : data.status === "sms_queued"
+            ? "SOLAPI 문자 발송 대기에 등록했습니다. 접수 여부는 처리 내역에서 확인하세요."
+            : "문자 요청 결과가 불명확합니다. 재발송하지 말고 원본을 확인하세요.",
+      duplicate || data.status !== "sms_queued" ? "warn" : "good",
     );
-    if (!duplicate && button) button.textContent = "문자 발송 대기";
+    if (button) button.textContent = data.status === "sms_queued" ? "문자 발송 대기" : "처리 내역 확인";
     await refresh();
   } catch (error) {
-    setRefundStatus("refundSmsStatus", error?.message || "문자 발송 작업 등록 중 오류가 발생했습니다.", "danger");
-    if (button) button.disabled = false;
-  } finally {
-    if (button && button.textContent !== "문자 발송 대기") {
-      button.textContent = "StudioMate 문자 발송 요청";
-      button.disabled = !confirmed;
-    }
+    if (preview !== refundFlow.preview) return;
+    setText("refundSmsButton", "처리 내역 확인");
+    setRefundStatus("refundSmsStatus", error?.message || "문자 요청 결과가 불명확합니다. 재발송하지 말고 원본을 확인하세요.", "danger");
   }
 }
 
@@ -4391,11 +4420,14 @@ async function handleRefundCopy() {
 async function handleRefundSend() {
   const button = qs("refundSendButton");
   const confirmed = Boolean(qs("refundConfirmCheck")?.checked);
-  const calculationHash = refundFlow.preview?.calculation?.calculationHash || "";
-  if (!confirmed || !calculationHash) {
+  const preview = refundFlow.preview;
+  if (preview?.requested.has("agreement")) return;
+  const calculationHash = preview?.calculation?.calculationHash || "";
+  if (!confirmed || !calculationHash || JSON.stringify(preview.input) !== JSON.stringify(refundPayload())) {
     setRefundStatus("refundSendStatus", "환불금액을 계산하고 확인란을 선택하세요.", "danger");
     return;
   }
+  preview.requested.add("agreement");
   if (button) {
     button.disabled = true;
     button.textContent = "발송 작업 등록 중";
@@ -4403,8 +4435,17 @@ async function handleRefundSend() {
   setRefundStatus("refundSendStatus", "이폼싸인 환불동의서 발송 작업을 등록하고 있습니다.", "warn");
   try {
     const runtime = await initFirebase();
+    if (preview !== refundFlow.preview || !qs("refundConfirmCheck")?.checked) {
+      preview.requested.delete("agreement");
+      if (preview === refundFlow.preview) {
+        button.textContent = "이폼싸인 환불동의서 발송 요청";
+        setRefundStatus("refundSendStatus", "확인이 해제되어 요청을 중단했습니다.", "warn");
+      }
+      return;
+    }
     const callable = runtime.httpsCallable(runtime.functionsClient, "sendRefundAgreement");
-    const result = await callable({ ...refundPayload(), calculationHash, confirmed: true });
+    const result = await callable({ ...preview.input, calculationHash, confirmed: true });
+    if (preview !== refundFlow.preview) return;
     const data = result?.data || {};
     const duplicate = data.status === "duplicate_blocked";
     const queued = data.status === "agreement_queued";
@@ -4414,74 +4455,46 @@ async function handleRefundSend() {
         ? "동일 계산값의 환불동의서 작업이 이미 있어 중복 등록을 차단했습니다."
         : queued
           ? "환불동의서 발송 대기에 등록했습니다. 발송 결과는 최근 처리에서 확인할 수 있습니다."
-          : "이폼싸인 환불동의서 발송을 완료했습니다.",
-      duplicate ? "warn" : "good",
+          : "서명 요청 결과가 불명확합니다. 재발송하지 말고 이폼싸인에서 확인하세요.",
+      queued ? "good" : "warn",
     );
-    if (!duplicate) {
-      setText("refundSendButton", queued ? "발송 대기" : "발송 완료");
-      await refresh();
-    }
+    setText("refundSendButton", queued ? "발송 대기" : "처리 내역 확인");
+    await refresh();
   } catch (error) {
-    setRefundStatus("refundSendStatus", error?.message || "이폼싸인 발송 작업 등록 중 오류가 발생했습니다.", "danger");
-    if (button) button.disabled = false;
-  } finally {
-    if (button && !["발송 완료", "발송 대기"].includes(button.textContent)) {
-      button.textContent = "이폼싸인 환불동의서 발송 요청";
-      button.disabled = !confirmed;
-    }
+    if (preview !== refundFlow.preview) return;
+    setText("refundSendButton", "처리 내역 확인");
+    setRefundStatus("refundSendStatus", error?.message || "서명 요청 결과가 불명확합니다. 재발송하지 말고 원본을 확인하세요.", "danger");
   }
 }
 
 function renderRefundCases() {
   const list = qs("refundCaseList");
   if (!list) return;
-  const cases = state.refundCases || [];
-  setText("refundCaseCount", `${cases.length.toLocaleString("ko-KR")}건`);
+  if (readUnavailable("refundCases")) {
+    setText("refundCaseCount", "조회 실패");
+    list.textContent = "처리 이력을 확인할 수 없습니다. 다시 요청하지 말고 원본 기록을 확인하세요.";
+    return;
+  }
+  const cases = [...(state.refundCases || [])].sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt));
+  setText("refundCaseCount", cases.length > 20 ? `20건 표시 / 조회 ${cases.length}건` : `${cases.length}건`);
   list.innerHTML = cases.length
-    ? cases
-        .slice(0, 20)
-        .map((item) => {
-          const status = String(item.status || "");
-          const tone = status === "agreement_sent" ? "success" : status === "send_review_required" ? "danger" : "warning";
-          const label =
-            status === "agreement_sent"
-              ? "동의서 발송"
-              : status === "send_review_required"
-                ? "발송 결과 확인"
-                : status === "sending"
-                  ? "발송 중"
-                  : status === "agreement_queued"
-                    ? "발송 대기"
-                  : "검토";
-          const smsStatus = String(item.smsNotice?.status || "");
-          const smsTone = smsStatus === "sent" ? "success" : ["failed", "send_review_required"].includes(smsStatus) ? "danger" : "warning";
-          const smsLabel = smsStatus === "sent"
-            ? "문자 발송"
-            : smsStatus === "send_review_required"
-              ? "문자 결과 확인"
-              : smsStatus === "failed"
-                ? "문자 실패"
-                : smsStatus === "sending" || smsStatus === "processing"
-                  ? "문자 발송 중"
-                  : smsStatus === "queued" || smsStatus === "retry"
-                    ? "문자 대기"
-                    : "";
-          const agreementLabel = status === "calculated" && smsLabel ? "" : label;
-          return `
-            <div class="status-row">
-              <div>
-                <strong>${escapeHtml(item.memberName || "회원")} · ${escapeHtml(item.ticketName || "수강권")}</strong>
-                <p>끝자리 ${escapeHtml(item.memberPhoneLast4 || "-")} · 예상 환불 ${escapeHtml(formatWon(item.calculation?.refundAmount))} · ${escapeHtml(formatDate(item.updatedAt))}</p>
-              </div>
-              <div class="status-row-pills">
-                ${smsLabel ? `<span class="pill ${smsTone}">${smsLabel}</span>` : ""}
-                ${agreementLabel ? `<span class="pill ${tone}">${agreementLabel}</span>` : ""}
-              </div>
+    ? cases.slice(0, 20).map((item) => {
+        const stages = refundProgress(item, timestampMs);
+        const estimate = stages[0][1] === "예상액 산정" ? formatWon(item.calculation.refundAmount) : "확인 필요";
+        const warning = stages.slice(0, 3).some(([, value]) => value.includes("확인 필요"));
+        return `
+          <div class="refund-record">
+            <div>
+              <strong>${escapeHtml(item.memberName || "회원")} · ${escapeHtml(item.ticketName || "수강권")}</strong>
+              <p>끝자리 ${escapeHtml(item.memberPhoneLast4 || "-")} · 예상 환불 ${escapeHtml(estimate)} · ${escapeHtml(formatDate(item.updatedAt))}</p>
             </div>
-          `;
-        })
-        .join("")
-    : `<div class="empty-state">처리 이력이 없습니다.</div>`;
+            <dl class="refund-progress">${stages.map(([title, value]) =>
+              `<div><dt>${title}</dt><dd${value.includes("확인 필요") ? " data-review" : ""}>${value}</dd></div>`
+            ).join("")}</dl>
+            ${warning ? "<p>재발송하지 말고 해당 문자 또는 서명 요청의 원본 기록을 확인하세요.</p>" : ""}
+          </div>`;
+      }).join("")
+    : '<div class="empty-state">처리 이력이 없습니다.</div>';
 }
 
 function formatPhoneForDisplay(value) {
@@ -9423,8 +9436,10 @@ qs("refundCalculationForm")?.addEventListener("input", (event) => {
 qs("refundTicketKind")?.addEventListener("change", updateRefundKindFields);
 qs("refundCopyButton")?.addEventListener("click", handleRefundCopy);
 qs("refundConfirmCheck")?.addEventListener("change", (event) => {
-  if (qs("refundSendButton")) qs("refundSendButton").disabled = !event.target.checked || !refundFlow.preview;
-  if (qs("refundSmsButton")) qs("refundSmsButton").disabled = !event.target.checked || !refundFlow.preview;
+  const preview = refundFlow.preview;
+  const locked = !event.target.checked || !preview;
+  if (qs("refundSendButton")) qs("refundSendButton").disabled = locked || preview.requested.has("agreement");
+  if (qs("refundSmsButton")) qs("refundSmsButton").disabled = locked || preview.requested.has("sms");
 });
 qs("refundSendButton")?.addEventListener("click", handleRefundSend);
 qs("refundSmsButton")?.addEventListener("click", handleRefundSmsSend);

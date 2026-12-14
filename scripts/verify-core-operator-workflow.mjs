@@ -26,6 +26,7 @@ const sourceFiles = {
   "/assets/core-navigation.js": "core/assets/core-navigation.js",
   "/assets/core-navigation.css": "core/assets/core-navigation.css",
   "/assets/core-read-plan.js": "core/assets/core-read-plan.js",
+  "/assets/refund-progress.js": "core/assets/refund-progress.js",
   "/assets/firestore-query.js": "core/assets/firestore-query.js",
   "/assets/ui-icons.js": "core/assets/ui-icons.js",
   "/assets/styles.css": "core/assets/styles.css",
