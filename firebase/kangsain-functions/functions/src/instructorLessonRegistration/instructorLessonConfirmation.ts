@@ -618,7 +618,10 @@ export async function instructorOrderAttendeeGuard(
     || ledger.orderNo !== manifest.orderNo || ledger.itemNo !== manifest.itemNo
     || ledger.fingerprint !== manifest.sourceFingerprint || ledger.paymentAmount !== manifest.totalPaidAmount
     || external.attendeeResolutionKey !== manifest.resolutionKey
-    || !manifest.attendees.some((attendee: Document) => attendee.registrationId === registrationId)
+    || !manifest.attendees.some((attendee: Document) => attendee.registrationId === registrationId
+      && (manifest.version !== 2 || attendee.lessonDate > new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(now)))
     || (ledger.registrationIds !== undefined && (!Array.isArray(ledger.registrationIds)
       || ledger.registrationIds.length !== manifest.attendees.length
       || new Set(ledger.registrationIds).size !== manifest.attendees.length
@@ -635,7 +638,46 @@ export async function instructorOrderAttendeeGuard(
   return { issue: "", resolutionKey: manifest.resolutionKey, allocated: true };
 }
 
+function validSameBuyerRoundsManifest(value: any, now: Date): boolean {
+  if (value?.policy !== "imweb_instructor_same_buyer_rounds_v2" || value.status !== "approved"
+    || value.studioId !== STUDIO || !/^\d{15}$/.test(value.orderNo || "")
+    || !/^[a-f0-9]{64}$/.test(value.sourceFingerprint || "")
+    || typeof value.approval?.actor !== "string" || !value.approval.actor.trim()
+    || typeof value.approval?.basis !== "string" || !value.approval.basis.trim()
+    || !Array.isArray(value.attendees) || value.attendees.length < 2 || value.attendees.length > 10) return false;
+  const approvedAt = Date.parse(value.approval.approvedAt || "");
+  if (!Number.isFinite(approvedAt) || approvedAt > now.getTime() + 60000) return false;
+  const approvedDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric",
+    month: "2-digit", day: "2-digit" }).format(new Date(approvedAt));
+  const dates = new Set<string>(), items = new Set<string>();
+  const buyer = value.attendees[0];
+  const attendees: Document[] = [];
+  for (const attendee of value.attendees) {
+    const { memberName, memberPhone, paidAmount, registrationId, itemNo, lessonDate } = attendee || {};
+    const date = Date.parse(lessonDate + "T00:00:00Z");
+    if (typeof memberName !== "string" || !memberName || memberName.length > 40
+      || memberName !== memberName.replace(/\s+/g, " ").trim() || !/^010\d{8}$/.test(memberPhone || "")
+      || memberName !== buyer?.memberName || memberPhone !== buyer?.memberPhone
+      || typeof lessonDate !== "string" || !Number.isFinite(date)
+      || new Date(date).toISOString().slice(0, 10) !== lessonDate || lessonDate <= approvedDate
+      || typeof itemNo !== "string" || !itemNo.startsWith(value.orderNo + "-") || !/^\d{15}-\d+$/.test(itemNo)
+      || paidAmount !== orderUnitPrice(lessonDate) || dates.has(lessonDate) || items.has(itemNo)
+      || registrationId !== "ilr_" + hashText(STUDIO + "|" + memberPhone + "|" + lessonDate).slice(0, 24)) return false;
+    if (attendees.length && attendees[attendees.length - 1].registrationId.localeCompare(registrationId) >= 0) return false;
+    dates.add(lessonDate);
+    items.add(itemNo);
+    attendees.push({ memberName, memberPhone, paidAmount, registrationId, itemNo, lessonDate });
+  }
+  if (!attendees.some(row => row.itemNo === value.itemNo && row.lessonDate === value.lessonDate)
+    || value.totalPaidAmount !== attendees.reduce((sum, row) => sum + row.paidAmount, 0)) return false;
+  const binding = { policy: value.policy, version: value.version, studioId: value.studioId,
+    orderNo: value.orderNo, itemNo: value.itemNo, lessonDate: value.lessonDate,
+    sourceFingerprint: value.sourceFingerprint, totalPaidAmount: value.totalPaidAmount, attendees };
+  return value.resolutionKey === hashText(JSON.stringify(binding));
+}
+
 function validManifest(value: any, now: Date): boolean {
+  if (value?.version === 2) return validSameBuyerRoundsManifest(value, now);
   const unitPrice = orderUnitPrice(value?.lessonDate);
   if (!value || value.version !== 1 || value.policy !== POLICY || value.status !== "approved"
     || value.studioId !== STUDIO || !/^\d{15}$/.test(value.orderNo || "")
@@ -683,14 +725,16 @@ function hasVerifiedTicketFollowupAttention(registration: Document): boolean {
 
 function matchesAttendee(registration: Document, attendee: Document, manifest: Document): boolean {
   const external = registration.externalOrder || {};
+  const itemNo = manifest.version === 2 ? attendee.itemNo : manifest.itemNo;
+  const lessonDate = manifest.version === 2 ? attendee.lessonDate : manifest.lessonDate;
   return registration.registrationId === attendee.registrationId && registration.studioId === manifest.studioId
     && registration.memberName === attendee.memberName && phone(registration.memberPhone) === attendee.memberPhone
-    && registration.lessonDate === manifest.lessonDate && registration.ticketPrice === attendee.paidAmount
+    && registration.lessonDate === lessonDate && registration.ticketPrice === attendee.paidAmount
     && registration.source?.type === "imweb_paid_order" && registration.source?.sourceId === manifest.orderNo
-    && registration.source?.itemNo === manifest.itemNo && external.orderNo === manifest.orderNo
-    && external.itemNo === manifest.itemNo && external.attendeeResolutionKey === manifest.resolutionKey
+    && registration.source?.itemNo === itemNo && external.orderNo === manifest.orderNo
+    && external.itemNo === itemNo && external.attendeeResolutionKey === manifest.resolutionKey
     && external.registrationId === attendee.registrationId && external.memberName === attendee.memberName
-    && phone(external.memberPhone) === attendee.memberPhone && external.lessonDate === manifest.lessonDate
+    && phone(external.memberPhone) === attendee.memberPhone && external.lessonDate === lessonDate
     && external.paidAmount === attendee.paidAmount && external.totalPaidAmount === manifest.totalPaidAmount
     && (!registration.orderAllocation || registration.orderAllocation.resolutionKey === manifest.resolutionKey)
     && registration.operatorChecks?.paymentConfirmed === true && registration.operatorChecks?.seatConfirmed === true

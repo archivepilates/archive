@@ -902,3 +902,65 @@ test('watch list reconciles a now-nontarget product outside the recent listing w
   assertHeld(store, keys);
   assert.deepEqual(Object.keys(store.all()).sort(), before);
 });
+
+function sameBuyerRoundsFixture() {
+  return fixture(o => {
+    const first = o.sections[0].sectionItems[0];
+    first.qty = 1;
+    first.productInfo.itemPrice = 80000;
+    first.productInfo.optionInfo.수강일 = '2027년 1월 10일(일)';
+    const second = structuredClone(first);
+    second.orderSectionItemNo = ORDER_NO + '-2';
+    second.productInfo.optionInfo.수강일 = '2027년 2월 28일(일)';
+    o.sections[0].sectionItems.push(second);
+    o.totalPaymentPrice = o.payments[0].paidPrice = 160000;
+  });
+}
+
+test('same verified buyer: exact line ids, dates, 80000 allocations, repeat-safe and live source bound', async () => {
+  const store = mockDb();
+  const o = sameBuyerRoundsFixture();
+  const sameBuyer = attendees()[0];
+  const opts = { ...APPROVAL, sameBuyer };
+  assert.equal(assessInstructorOrder(o, { now: NOW }).status, 'review_required');
+  const dry = await admitInstructorOrderAttendees(store.db, o, null, opts);
+  assert.equal(dry.mode, 'dry-run');
+  assert.deepEqual(dry.capacityByDate.map(r => r.lessonDate).sort(), ['2027-01-10', '2027-02-28']);
+  assert.deepEqual(store.all(), {});
+  const res = await admitInstructorOrderAttendees(store.db, o, null, { ...opts, apply: true });
+  assert.equal(res.count, 2);
+  const led = store.get('imwebInstructorLessonOrders/' + orderLedgerId(o.orderNo));
+  assert.equal(led.paymentAmount, 160000);
+  assert.equal(led.attendeeResolution.version, 2);
+  assert.equal(led.registrationId, led.attendeeResolution.attendees.find(a => a.itemNo === led.itemNo).registrationId);
+  for (const a of led.attendeeResolution.attendees) {
+    const job = store.get('studiomateInstructorLessonJobs/' + a.registrationId);
+    assert.equal(job.lessonDate, a.lessonDate);
+    assert.equal(job.ticketPrice, 80000);
+    assert.equal(job.externalOrder.itemNo, a.itemNo);
+    assert.equal(job.externalEffectStarted, false);
+    assert.equal((await verifyInstructorPaidOrder(store.db, job, { read: async () => o, now: NOW })).assessment.paidAmount, 80000);
+  }
+  const snapshot = store.all();
+  assert.equal((await admitInstructorOrderAttendees(store.db, o, null, { ...opts, apply: true })).status, 'unchanged');
+  assert.deepEqual(store.all(), snapshot);
+  const changed = structuredClone(o);
+  changed.totalRefundPendingPrice = 80000;
+  assert.equal((await reconcileInstructorOrderAttendees(store.db, changed, { now: NOW })).status, 'review_required');
+  assert.deepEqual(store.all(), snapshot);
+});
+
+for (const [label, mutate] of [
+  ['duplicate dates', o => { o.sections[0].sectionItems[1].productInfo.optionInfo.수강일 = o.sections[0].sectionItems[0].productInfo.optionInfo.수강일; }],
+  ['duplicate line ids', o => { o.sections[0].sectionItems[1].orderSectionItemNo = o.sections[0].sectionItems[0].orderSectionItemNo; }],
+  ['multiple seats on a line', o => { o.sections[0].sectionItems[1].qty = 2; }],
+  ['mixed product', o => { o.sections[0].sectionItems[1].productInfo.prodNo = 2; }],
+  ['wrong line amount', o => { o.sections[0].sectionItems[1].productInfo.itemPrice = 79000; }],
+  ['partial refund', o => { o.totalRefundedPrice = 80000; }],
+  ['gift', o => { o.isGift = 'Y'; }],
+]) test('same buyer rejects ' + label + ' before writes', async () => {
+  const store = mockDb(), o = sameBuyerRoundsFixture();
+  mutate(o);
+  await assert.rejects(admitInstructorOrderAttendees(store.db, o, null, { ...APPROVAL, sameBuyer: attendees()[0], apply: true }));
+  assert.deepEqual(store.all(), {});
+});
