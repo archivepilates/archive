@@ -155,19 +155,19 @@ test("same buyer and distinct paid dates can each confirm once; stale payment, g
   const { createHash } = await import("node:crypto");
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   t.mock.method(Date, "now", () => now);
-  const dates = [lessonDate, "2027-02-28"];
-  const base = dates.map((date, index) => ({ memberName: "Test", memberPhone: phone, paidAmount: 80000,
+  const dates = ["2026-12-31", lessonDate];
+  const base = dates.map((date, index) => ({ memberName: "Test", memberPhone: phone, paidAmount: index === 0 ? 70000 : 80000,
     registrationId: "ilr_" + hash("5330|" + phone + "|" + date).slice(0, 24), itemNo: orderNo + "-" + (index + 1),
     lessonDate: date }));
   const binding = { policy: "imweb_instructor_same_buyer_rounds_v2", version: 2, studioId: "5330",
-    orderNo, itemNo, lessonDate, sourceFingerprint: fingerprint, totalPaidAmount: 160000,
+    orderNo, itemNo, lessonDate: dates[0], sourceFingerprint: fingerprint, totalPaidAmount: 150000,
     attendees: [...base].sort((a, b) => a.registrationId.localeCompare(b.registrationId)) };
   const key = hash(JSON.stringify(binding));
   const manifest = { ...binding, resolutionKey: key, status: "approved", approval: {
     actor: "operator", basis: "same attendee confirmed", approvedAt: "2026-12-11T14:01:00Z",
   } };
   const store = new Map<string, any>();
-  store.set(`imwebInstructorLessonOrders/imweb_${orderNo}`, { ...ledger, paymentAmount: 160000, attendeeResolution: manifest,
+  store.set(`imwebInstructorLessonOrders/imweb_${orderNo}`, { ...ledger, paymentAmount: 150000, attendeeResolution: manifest,
     registrationIds: base.map(a => a.registrationId) });
   const candidates = base.map((a, i) => {
     const id = instructorLessonConfirmationCandidateId({ phone, lessonDate: a.lessonDate, managementNumber });
@@ -175,16 +175,17 @@ test("same buyer and distinct paid dates can each confirm once; stale payment, g
     const row: any = structuredClone(registration);
     row.registrationId = a.registrationId;
     row.lessonDate = a.lessonDate;
+    row.ticketPrice = a.paidAmount;
     row.source.itemNo = a.itemNo;
-    row.externalOrder = { ...externalOrder, ...a, attendeeResolutionKey: key, quantity: 2, totalPaidAmount: 160000 };
+    row.externalOrder = { ...externalOrder, ...a, attendeeResolutionKey: key, quantity: 2, totalPaidAmount: 150000 };
     delete row.externalOrder.paymentCompleteTime; // already-admitted orders predate the timestamp field
     row.orderAllocation = { resolutionKey: key };
-    Object.assign(row.evidence, { confirmationCandidateId: id, ticketId });
+    Object.assign(row.evidence, { confirmationCandidateId: id, ticketId, ticketPaymentAmount: a.paidAmount });
     Object.assign(row.evidence.returningFirstConfirmation, { attendeeResolutionKey: key, itemNo: a.itemNo,
-      lessonDate: a.lessonDate, ticketId, paymentCompleteTime: externalOrder.paymentCompleteTime });
+      lessonDate: a.lessonDate, ticketId, paidAmount: a.paidAmount, paymentCompleteTime: externalOrder.paymentCompleteTime });
     store.set(`instructorLessonRegistrations/${a.registrationId}`, row);
     store.set(`studiomateInstructorLessonJobs/${a.registrationId}`, { ...row, status: "done", currentStep: "complete",
-      studiomateMemberId: "123", ticketId, ticketIssueReceipt: { orderNo, ticketId, memberId: "123", paidAmount: 80000, lessonDate: a.lessonDate } });
+      studiomateMemberId: "123", ticketId, ticketIssueReceipt: { orderNo, ticketId, memberId: "123", paidAmount: a.paidAmount, lessonDate: a.lessonDate } });
     const live = { ...candidate, candidateId: id, sourceActionKey: id, payload: { ...candidate.payload!, ticketId,
       registrationId: a.registrationId, lessonDate: a.lessonDate, attendeeResolutionKey: key } };
     store.set(`alimtalkCandidates/${id}`, live);

@@ -40,7 +40,7 @@ export function sameBuyerRoundCandidate(job: Row): boolean {
   return matchesInstructorOrderLine(job) && /^[a-f0-9]{64}$/.test(order.attendeeResolutionKey || "")
     && /^\d{15}-\d+$/.test(order.itemNo)
     && Number.isSafeInteger(order.quantity) && order.quantity >= 2 && order.quantity <= 10
-    && Number.isSafeInteger(order.totalPaidAmount) && order.totalPaidAmount >= order.paidAmount * 2
+    && Number.isSafeInteger(order.totalPaidAmount) && order.totalPaidAmount > order.paidAmount
     && (!job.orderAllocation || job.orderAllocation.resolutionKey === order.attendeeResolutionKey);
 }
 
@@ -78,6 +78,8 @@ export function exactSameBuyerRoundLedger(registration: Row, ledger: Row | undef
     && manifest.sourceFingerprint === ledger.fingerprint && /^[a-f0-9]{64}$/.test(ledger.fingerprint)
     && ledger.paymentAmount === order.totalPaidAmount && manifest.totalPaidAmount === order.totalPaidAmount
     && Array.isArray(manifest.attendees) && manifest.attendees.length === order.quantity
+    && manifest.attendees.every((a: Row) => a && Number.isSafeInteger(a.paidAmount) && a.paidAmount > 0)
+    && manifest.attendees.reduce((sum: number, a: Row) => sum + a.paidAmount, 0) === order.totalPaidAmount
     && manifest.attendees.some((a: Row) => a.registrationId === registration.registrationId
       && a.memberName === registration.memberName && a.memberPhone === registration.memberPhone
       && a.itemNo === order.itemNo && a.lessonDate === registration.lessonDate && a.paidAmount === order.paidAmount);
