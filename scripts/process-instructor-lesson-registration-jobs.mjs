@@ -821,7 +821,8 @@ async function claimJob(ref) {
     const nowMs = Date.now();
     const window = memberDispatchWindow(nowMs);
     const nightCandidate = !window.allowed && eligibleNightJob(data, window, nowMs);
-    const lookupMayStart = !config.jobId && returningTicketJobMatches(data, r)
+    const lookupMayStart = !config.jobId && data.status === "pending" && data.attempts === 0 && !data.claimToken
+      && returningTicketJobMatches(data, r)
       && (recentSingleInstructorOrder(r, nowMs) || (
         sameBuyerRoundCandidate(data) && sameBuyerRoundCandidate(r) && exactSameBuyerRoundLedger(r,
           (await transaction.get(db.collection("imwebInstructorLessonOrders").doc(orderLedgerId(data.externalOrder.orderNo)))).data(),
