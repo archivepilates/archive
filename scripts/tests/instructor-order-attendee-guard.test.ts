@@ -4,7 +4,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
-import { createInstructorOrderAttendeeResolution } from "../lib/imweb-instructor-order-policy.mjs";
+import { createInstructorOrderAttendeeResolution, createInstructorOrderSameBuyerRounds } from "../lib/imweb-instructor-order-policy.mjs";
 
 const root = new URL("../../firebase/kangsain-functions/functions/", import.meta.url);
 const ts = createRequire(new URL("package.json", root))("typescript");
@@ -520,4 +520,37 @@ test("Firestore map property ordering does not change the deterministic manifest
     registrationId: a.registrationId, paidAmount: a.paidAmount, memberPhone: a.memberPhone, memberName: a.memberName,
   }));
   f.seed(LEDGER, ledger); assert.equal((await f.guard()).issue, "");
+});
+
+test("confirmation guard independently validates per-line dates and lets the later round proceed after the first date", async () => {
+  const { confirmation } = harness();
+  const base = fixture(), member = base.registrations[0];
+  const baseItem = { qty: 1, productInfo: { prodNo: 1, prodName: "[오프라인] ARCHIVE METHOD 강사레슨", itemPrice: 80000 }};
+  const order = {
+    orderNo: ORDER, ordererName: member.memberName, ordererCall: member.memberPhone,
+    isGift: "N", currency: "KRW", saleChannel: "IMWEB", orderType: "SHOPPING", orderStatus: "OPEN",
+    totalPaymentPrice: 160000, totalDeliveryPrice: 0, totalPoint: 0,
+    totalRefundPendingPrice: 0, totalRefundedPrice: 0, totalRefundPendingPoint: 0, totalRefundedPoint: 0,
+    payments: [{ paymentStatus: "PAYMENT_COMPLETE", isCancel: "N", paidPrice: 160000, paymentCompleteTime: NOW }],
+    sections: [{ orderSectionStatus: "SHIPPING_READY", sectionItems: ["2027년 1월 10일", "2027년 2월 28일"].map((date, index) => ({
+      ...baseItem, orderSectionItemNo: ORDER + "-" + (index + 1), productInfo: { ...baseItem.productInfo, optionInfo: { 수강일: date } },
+    })) }],
+  };
+  const manifest = createInstructorOrderSameBuyerRounds(order, member, { actor: "operator", basis: "verified", now: new Date(NOW) });
+  const rows = manifest.attendees.map((row: any) => ({
+    ...member, ...row, ticketPrice: row.paidAmount,
+    source: { type: "imweb_paid_order", sourceId: ORDER, itemNo: row.itemNo },
+    externalOrder: { ...row, orderNo: ORDER, totalPaidAmount: 160000, quantity: 2, attendeeResolutionKey: manifest.resolutionKey },
+    orderAllocation: { resolutionKey: manifest.resolutionKey },
+  }));
+  const ledger = { ...base.ledger, itemNo: manifest.itemNo, attendeeResolution: manifest,
+    paymentAmount: 160000, fingerprint: manifest.sourceFingerprint, registrationIds: rows.map((r: any) => r.registrationId) };
+  const read = async (path: string) => path === LEDGER ? ledger : rows.find((r: any) => path.endsWith("/" + r.registrationId)) || null;
+  const guard = confirmation.instructorOrderAttendeeGuard;
+  for (const row of rows) assert.equal((await guard(row.registrationId, row, read, new Date(NOW))).resolutionKey, manifest.resolutionKey);
+  const later = rows.find((row: any) => row.lessonDate === "2027-02-28"), earlier = rows.find((row: any) => row !== later);
+  assert.equal((await guard(later.registrationId, later, read, new Date("2027-01-11T00:00:00Z"))).issue, "");
+  assert.ok((await guard(earlier.registrationId, earlier, read, new Date("2027-01-11T00:00:00Z"))).issue);
+  earlier.externalOrder.itemNo = later.externalOrder.itemNo;
+  assert.ok((await guard(later.registrationId, later, read, new Date(NOW))).issue);
 });

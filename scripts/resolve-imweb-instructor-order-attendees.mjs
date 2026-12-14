@@ -21,6 +21,6 @@ admin.initializeApp({ projectId: 'archive-pilates' });
 try {
   const order = readImwebOrder(input.orderNo);
   const result = await admitInstructorOrderAttendees(admin.firestore(), order, input.attendees,
-    { apply: args.includes('--apply'), actor: input.actor, basis: input.basis });
+    { apply: args.includes('--apply'), actor: input.actor, basis: input.basis, sameBuyer: input.sameBuyer });
   console.log(JSON.stringify(result, null, 2));
 } finally { await admin.app().delete(); }

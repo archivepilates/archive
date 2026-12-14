@@ -86,18 +86,21 @@ export function assertSamePaidOrder(job, order, { attendeeResolution, now = new 
   if (job.externalOrder?.attendeeResolutionKey) {
     const assessment = validateInstructorOrderAttendeeResolution(order, attendeeResolution, { now });
     const attendee = attendeeResolution.attendees.find(a => a.registrationId === job.registrationId);
+    const lessonDate = attendee?.lessonDate ?? attendeeResolution.lessonDate;
+    const itemNo = attendee?.itemNo ?? attendeeResolution.itemNo;
     if (!attendee || job.studioId !== attendeeResolution.studioId
       || job.memberName !== attendee.memberName || normalizeInstructorLessonPhone(job.memberPhone) !== attendee.memberPhone
-      || job.lessonDate !== attendeeResolution.lessonDate
+      || job.lessonDate !== lessonDate
       || job.externalOrder.attendeeResolutionKey !== attendeeResolution.resolutionKey
-      || job.externalOrder.orderNo !== attendeeResolution.orderNo || job.externalOrder.itemNo !== attendeeResolution.itemNo
+      || job.externalOrder.orderNo !== attendeeResolution.orderNo || job.externalOrder.itemNo !== itemNo
       || job.externalOrder.memberName !== attendee.memberName || job.externalOrder.memberPhone !== attendee.memberPhone
       || job.externalOrder.registrationId !== attendee.registrationId
-      || job.externalOrder.lessonDate !== attendeeResolution.lessonDate
+      || job.externalOrder.lessonDate !== lessonDate
       || job.externalOrder.paidAmount !== attendee.paidAmount
       || job.externalOrder.totalPaidAmount !== attendeeResolution.totalPaidAmount) {
       throw new Error('다인 주문 수강자·개인별 결제 연결 확인필요');
     }
+    if (attendeeResolution.version === 2 && lessonDate <= kstDate(now)) throw new Error('이미 시작일이 지난 회차의 자동 처리 금지');
     return { ...assessment, ...attendee, paidAmount: attendee.paidAmount,
       totalPaidAmount: attendeeResolution.totalPaidAmount, attendeeResolutionKey: attendeeResolution.resolutionKey };
   }
@@ -119,8 +122,59 @@ const resolutionBinding = value => ({
   attendees: value.attendees,
 });
 
+export const INSTRUCTOR_ORDER_SAME_BUYER_ROUNDS_POLICY = 'imweb_instructor_same_buyer_rounds_v2';
+const kstDate = now => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul',
+  year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+
+// Only an operator-confirmed buyer may be expanded into independent dated line allocations.
+export function createInstructorOrderSameBuyerRounds(order, confirmedBuyer, { actor, basis, now = new Date() } = {}) {
+  if (!String(actor || '').trim() || !String(basis || '').trim()) throw new Error('동일 수강자 운영자 확인 근거 필요');
+  const { sections, payments } = order;
+  const items = sections?.[0]?.sectionItems;
+  if (sections?.length !== 1 || !Array.isArray(items) || items.length < 2 || items.length > IMWEB_LESSON_POLICY.capacity
+    || !Array.isArray(payments) || payments.length !== 1 || order.isGift !== 'N'
+    || Number(order.totalDiscountPrice ?? 0) !== 0 || Number(order.totalDeliveryPrice) !== 0
+    || Number(order.totalPoint) !== 0) throw new Error('동일 수강자 다회차 주문 구조 확인필요');
+  const buyerName = String(order.ordererName || '').replace(/\s+/g, ' ').trim();
+  const buyerPhone = normalizeInstructorLessonPhone(order.ordererCall);
+  if (!buyerName || buyerName.length > 40 || !/^010\d{8}$/.test(buyerPhone)
+    || buyerName !== String(confirmedBuyer?.memberName || '').replace(/\s+/g, ' ').trim()
+    || buyerPhone !== normalizeInstructorLessonPhone(confirmedBuyer?.memberPhone)) {
+    throw new Error('운영자가 확인한 실제 수강자와 주문자 불일치');
+  }
+
+  const rows = items.map(item => {
+    const price = Number(item.productInfo?.itemPrice);
+    if (item.qty !== 1 || !Number.isSafeInteger(price) || price <= 0
+      || ['gradeDiscount', 'itemCouponDiscount', 'itemPromotionDiscount', 'itemPointAmount'].some(key => Number(item[key] ?? 0) !== 0)
+      || !String(item.orderSectionItemNo || '').match(/^\d{15}-\d+$/)) throw new Error('회차별 품목·수량·결제금액 확인필요');
+    // A projection is only used to reuse all per-line eligibility checks; the exact original is hash-bound below.
+    const assessment = assessInstructorOrder({ ...order, ordererName: buyerName, totalPaymentPrice: price,
+      payments: [{ ...payments[0], paidPrice: price }],
+      sections: [{ ...sections[0], sectionItems: [item] }] }, { now });
+    if (assessment.status !== 'ready') throw new Error('회차별 주문 조건 확인필요: ' + assessment.reason);
+    return { memberName: assessment.memberName, memberPhone: assessment.memberPhone,
+      paidAmount: assessment.paidAmount, registrationId: assessment.registrationId,
+      itemNo: assessment.itemNo, lessonDate: assessment.lessonDate };
+  });
+  const total = rows.reduce((sum, row) => sum + row.paidAmount, 0);
+  if (total !== Number(order.totalPaymentPrice) || total !== Number(payments[0].paidPrice)
+    || new Set(rows.map(r => r.lessonDate)).size !== rows.length || new Set(rows.map(r => r.itemNo)).size !== rows.length) {
+    throw new Error('다회차 중복 또는 원결제·품목 금액 불일치');
+  }
+  const anchor = rows[0];
+  const result = { version: 2, policy: INSTRUCTOR_ORDER_SAME_BUYER_ROUNDS_POLICY, status: 'approved',
+    studioId: IMWEB_LESSON_POLICY.studioId, orderNo: String(order.orderNo),
+    itemNo: anchor.itemNo, lessonDate: anchor.lessonDate, sourceFingerprint: orderFingerprint(order),
+    totalPaidAmount: total, attendees: rows.sort((a, b) => a.registrationId.localeCompare(b.registrationId)),
+    approval: { actor: String(actor).trim(), basis: String(basis).trim(), approvedAt: now.toISOString() } };
+  result.resolutionKey = orderFingerprint(resolutionBinding(result));
+  return result;
+}
+
 export function hasIntactInstructorOrderAttendeeResolution(resolution) {
-  return resolution?.policy === INSTRUCTOR_ORDER_ATTENDEE_POLICY && resolution.version === 1
+  return ((resolution?.policy === INSTRUCTOR_ORDER_ATTENDEE_POLICY && resolution.version === 1)
+    || (resolution?.policy === INSTRUCTOR_ORDER_SAME_BUYER_ROUNDS_POLICY && resolution.version === 2))
     && resolution.studioId === IMWEB_LESSON_POLICY.studioId
     && /^[a-f0-9]{64}$/.test(resolution.sourceFingerprint || '')
     && resolution.resolutionKey === orderFingerprint(resolutionBinding(resolution));
@@ -157,6 +211,18 @@ export function createInstructorOrderAttendeeResolution(order, attendees, { acto
 }
 
 export function validateInstructorOrderAttendeeResolution(order, resolution, { now = new Date() } = {}) {
+  if (resolution?.version === 2) {
+    const approvedAt = Date.parse(resolution.approval?.approvedAt || '');
+    if (resolution.status !== 'approved' || !hasIntactInstructorOrderAttendeeResolution(resolution)
+      || !matchesApprovedInstructorOrderSource(order, resolution.sourceFingerprint)
+      || !Number.isFinite(approvedAt) || approvedAt > now.getTime() + 60000) throw new Error('동일 수강자 다회차 승인·원본 변경 확인필요');
+    const expected = createInstructorOrderSameBuyerRounds(order, resolution.attendees?.[0],
+      { ...resolution.approval, now: new Date(approvedAt) });
+    expected.sourceFingerprint = resolution.sourceFingerprint;
+    if (orderFingerprint(resolutionBinding(expected)) !== resolution.resolutionKey) throw new Error('회차별 결제 배분 확인필요');
+    return { status: 'ready', reason: '동일 수강자 회차별 승인', orderNo: expected.orderNo,
+      paymentMethod: 'card', productNo: IMWEB_LESSON_POLICY.productNos[0], paidAmount: expected.totalPaidAmount };
+  }
   if (!resolution || resolution.status !== 'approved' || resolution.policy !== INSTRUCTOR_ORDER_ATTENDEE_POLICY
     || resolution.version !== 1 || resolution.studioId !== IMWEB_LESSON_POLICY.studioId
     || resolution.resolutionKey !== orderFingerprint(resolutionBinding(resolution))
@@ -183,14 +249,15 @@ export function assertInstructorOrderAttendeeFamily(resolution, registrations) {
     || resolution.attendees.length !== registrations.length) throw new Error('다인 주문 공동 원장 확인필요');
   let progressBlocked = false;
   for (const attendee of resolution.attendees) {
+    const lessonDate = attendee.lessonDate ?? resolution.lessonDate, itemNo = attendee.itemNo ?? resolution.itemNo;
     const r = registrations.find(r => r.registrationId === attendee.registrationId);
     if (!r || r.studioId !== resolution.studioId || r.memberName !== attendee.memberName
-      || normalizeInstructorLessonPhone(r.memberPhone) !== attendee.memberPhone || r.lessonDate !== resolution.lessonDate
+      || normalizeInstructorLessonPhone(r.memberPhone) !== attendee.memberPhone || r.lessonDate !== lessonDate
       || r.source?.type !== 'imweb_paid_order' || r.source?.sourceId !== resolution.orderNo
-      || r.externalOrder?.orderNo !== resolution.orderNo || r.externalOrder?.itemNo !== resolution.itemNo
+      || r.externalOrder?.orderNo !== resolution.orderNo || r.externalOrder?.itemNo !== itemNo
       || r.externalOrder?.attendeeResolutionKey !== resolution.resolutionKey
       || r.externalOrder?.memberName !== attendee.memberName || r.externalOrder?.memberPhone !== attendee.memberPhone
-      || r.externalOrder?.registrationId !== attendee.registrationId || r.externalOrder?.lessonDate !== resolution.lessonDate
+      || r.externalOrder?.registrationId !== attendee.registrationId || r.externalOrder?.lessonDate !== lessonDate
       || r.externalOrder?.totalPaidAmount !== resolution.totalPaidAmount
       || r.externalOrder?.paidAmount !== attendee.paidAmount || r.ticketPrice !== attendee.paidAmount
       || r.operatorChecks?.paymentConfirmed !== true || r.operatorChecks?.seatConfirmed !== true
