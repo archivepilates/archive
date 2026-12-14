@@ -14,7 +14,7 @@ import { syncImwebInstructorOrders } from "./lib/imweb-instructor-orders.mjs";
 import { publishHistoricalDisplayProof } from "./lib/instructor-order-display-proof.mjs";
 import { sanitizeImwebFailureDetails } from "./lib/imweb-read-failure.mjs";
 import { verifyInstructorPaidOrder } from "./lib/imweb-instructor-order-source.mjs";
-import { orderFingerprint, orderLedgerId } from "./lib/imweb-instructor-order-policy.mjs";
+import { assertInstructorOrderAttendeeFamily, hasIntactInstructorOrderAttendeeResolution, orderFingerprint, orderLedgerId } from "./lib/imweb-instructor-order-policy.mjs";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./lib/member-dispatch-window.mjs";
 import { assertNewMemberForm, assertStudioMateRegistrationAvailable, getNewMemberGradeInput, getNewMemberPhoneInput, observeMemberSave } from "./lib/studiomate-registration-flow.mjs";
 import { processInstructorLessonCancellations } from "./lib/instructor-lesson-cancellation-worker.mjs";
@@ -39,9 +39,9 @@ import {
 const require = createRequire(import.meta.url);
 const admin = require("../firebase/kangsain-functions/functions/node_modules/firebase-admin");
 const { require: requireTs } = createRequire(new URL("../firebase/kangsain-functions/functions/package.json", import.meta.url))("tsx/cjs/api");
-const { NEW_CONFIRMATION_POLICY, RETURNING_CONFIRMATION_POLICY, canCheckReturningTicket, exactSingleOrderLedger,
+const { NEW_CONFIRMATION_POLICY, RETURNING_CONFIRMATION_POLICY, canCheckReturningTicket, exactSingleOrderLedger, exactSameBuyerRoundLedger, SAME_BUYER_ROUNDS_POLICY,
   canRecheckDeferredMember, newMemberCreationMatches,
-  recentSingleInstructorOrder, returningTicketJobMatches } =
+  recentSingleInstructorOrder, recentSameBuyerRound, sameBuyerRoundCandidate, returningTicketJobMatches } =
   requireTs("../firebase/kangsain-functions/functions/src/instructorLessonRegistration/returningInstructorConfirmationPolicy.ts", import.meta.url);
 
 const args = new Set(process.argv.slice(2));
@@ -189,7 +189,10 @@ async function runCandidate(candidate, page) {
   summary.processed += 1;
   try {
     if (!page) throw new Error("StudioMate 브라우저가 준비되지 않았습니다.");
-    await verifyInstructorPaidOrder(db, claimed);
+    const paid = await verifyInstructorPaidOrder(db, claimed);
+    if (claimed.nightPreflight && claimed.externalOrder?.attendeeResolutionKey && !nightOrderReadback(claimed, paid)) {
+      assertMemberDispatchAllowed();
+    }
     const processed = await processStudioMateRegistration(page, candidate.ref, {
       ...claimed,
       newMemberSimulation,
@@ -410,8 +413,9 @@ async function createInstructorMember(page, ref, job) {
   }
 
   const paidBefore = await verifyInstructorPaidOrder(db, job);
-  const creationProof = job.enrollmentPreflight && paidBefore && !config.jobId && !job.newMemberSimulation
-    ? { fingerprint: orderFingerprint(paidBefore.order), checkedAt: new Date().toISOString(), creating: true } : null;
+  const creationProof = job.enrollmentPreflight && !config.jobId && !job.newMemberSimulation
+    ? nightOrderReadback(job, paidBefore) : null;
+  if (creationProof) creationProof.creating = true;
   await assertNewMemberForm(page, { baseUrl: config.baseUrl,
     memberName: normalizeInstructorLessonName(job.memberName), memberPhone: normalizeInstructorLessonPhone(job.memberPhone) });
   assertStudioMateRegistrationAvailable();
@@ -485,18 +489,34 @@ async function findActiveInstructorTicket(page, lessonDate, refreshed = false) {
   return matches[0] || null;
 }
 
+function nightOrderReadback(job, paid, now = Date.now()) {
+  if (!paid) return null;
+  const order = job.externalOrder;
+  const checkedAt = new Date(now).toISOString();
+  if (!order.attendeeResolutionKey) return recentSingleInstructorOrder(job, now)
+    ? { fingerprint: orderFingerprint(paid.order), checkedAt } : null;
+  const manifest = paid.attendeeResolution;
+  const paymentCompleteTime = paid.assessment.paymentCompleteTime;
+  return sameBuyerRoundCandidate(job) && manifest?.policy === SAME_BUYER_ROUNDS_POLICY && manifest.version === 2
+    && manifest.resolutionKey === order.attendeeResolutionKey
+    && recentSameBuyerRound(job, now, paymentCompleteTime)
+    ? { fingerprint: manifest.sourceFingerprint, checkedAt, paymentCompleteTime, attendeeResolutionKey: manifest.resolutionKey } : null;
+}
+
 async function freshInstructorTicketOrder(ref, job, paid) {
-  if (!paid || !recentSingleInstructorOrder(job)) return null;
+  const proof = nightOrderReadback(job, paid);
+  if (!proof) return null;
   const source = (await registration(ref.id).get()).data();
   const created = job.mode === "new_member" && job.enrollmentPreflight === true;
-  if (!source || !recentSingleInstructorOrder(source) || !returningTicketJobMatches(job, source)
+  if (!source || !returningTicketJobMatches(job, source)
     || source.mode !== (created ? "new_member" : "returning_member") || source.evidence?.studiomateMemberId !== job.studiomateMemberId
     || source.evidence?.memberCreatedByRegistration !== created || source.evidence?.newMemberSimulation
     || source.steps?.member?.status !== "verified") return null;
   const ledger = (await db.collection("imwebInstructorLessonOrders").doc(orderLedgerId(job.externalOrder.orderNo)).get()).data();
-  const fingerprint = orderFingerprint(paid.order);
-  return exactSingleOrderLedger(source, ledger, job.externalOrder) && ledger.fingerprint === fingerprint
-    ? { fingerprint, checkedAt: new Date().toISOString(), policy: created ? NEW_CONFIRMATION_POLICY : RETURNING_CONFIRMATION_POLICY } : null;
+  const eligible = proof.attendeeResolutionKey ? exactSameBuyerRoundLedger(source, ledger, job.externalOrder)
+    : recentSingleInstructorOrder(source) && exactSingleOrderLedger(source, ledger, job.externalOrder);
+  return eligible && ledger?.fingerprint === proof.fingerprint
+    ? { ...proof, policy: created ? NEW_CONFIRMATION_POLICY : RETURNING_CONFIRMATION_POLICY } : null;
 }
 
 async function issueInstructorLessonTicket(page, ref, job, verifiedInstructor) {
@@ -801,7 +821,14 @@ async function claimJob(ref) {
     const nowMs = Date.now();
     const window = memberDispatchWindow(nowMs);
     const nightCandidate = !window.allowed && eligibleNightJob(data, window, nowMs);
-    const nightPreflight = nightCandidate && recentSingleInstructorOrder(r, nowMs) && returningTicketJobMatches(data, r);
+    const lookupMayStart = !config.jobId && data.status === "pending" && data.attempts === 0 && !data.claimToken
+      && returningTicketJobMatches(data, r)
+      && (recentSingleInstructorOrder(r, nowMs) || (
+        sameBuyerRoundCandidate(data) && sameBuyerRoundCandidate(r) && exactSameBuyerRoundLedger(r,
+          (await transaction.get(db.collection("imwebInstructorLessonOrders").doc(orderLedgerId(data.externalOrder.orderNo)))).data(),
+          data.externalOrder)
+      ));
+    const nightPreflight = nightCandidate && lookupMayStart;
     if (nightCandidate && !nightPreflight) {
       transaction.update(ref, { nightReturningCheckedUntil: window.nextAllowedAt, nightEnrollmentCheckedUntil: window.nextAllowedAt });
       return null;
@@ -856,8 +883,8 @@ async function claimJob(ref) {
     }, { merge: true });
     // Carry proof through a 23:00 boundary even if the first lookup started during the day.
     const enrollmentPreflight = !config.jobId && data.status === "pending" && data.attempts === 0 && !data.claimToken
-      && data.currentStep === "member" && !data.studiomateMemberId && !data.externalOrder?.attendeeResolutionKey
-      && canCheckReturningTicket(data, nowMs) && recentSingleInstructorOrder(r, nowMs) && returningTicketJobMatches(data, r);
+      && data.currentStep === "member" && !data.studiomateMemberId
+      && canCheckReturningTicket(data, nowMs) && lookupMayStart;
     return { ...data, attempts, claimToken, nightPreflight, enrollmentPreflight, dispatchUndo: restoreFields(data,
       ["status", "attempts", "claimToken", "claimedBy", "claimedAt", "leaseExpiresAt", "lastError"]) };
   });
@@ -996,12 +1023,26 @@ async function commitClaimedState(ref, claimToken, jobPatch, registrationPatch, 
           && row.evidence?.studiomateMemberId === current.studiomateMemberId
           && row.evidence?.memberCreatedByRegistration === created && current.memberCreatedByRegistration === created
           && !row.evidence?.newMemberSimulation && !current.newMemberSimulation;
-      if (!validStep || ref.id !== current.registrationId || !recentSingleInstructorOrder(current)
-        || !recentSingleInstructorOrder(row) || !returningTicketJobMatches(current, row)
-        || !exactSingleOrderLedger(row, ledger, order)
-        || ledger.fingerprint !== orderProof.fingerprint || current.ticketId || current.ticketIssueReceipt
+      const now = Date.now();
+      const allocated = Boolean(order?.attendeeResolutionKey);
+      const passes = allocated
+        ? orderProof.attendeeResolutionKey === order.attendeeResolutionKey
+          && sameBuyerRoundCandidate(current)
+          && recentSameBuyerRound(current, now, orderProof.paymentCompleteTime)
+          && exactSameBuyerRoundLedger(row, ledger, order)
+          && hasIntactInstructorOrderAttendeeResolution(ledger.attendeeResolution)
+        : !orderProof.attendeeResolutionKey && recentSingleInstructorOrder(current, now)
+          && recentSingleInstructorOrder(row, now) && exactSingleOrderLedger(row, ledger, order);
+      if (!validStep || ref.id !== current.registrationId || !passes || !returningTicketJobMatches(current, row)
+        || ledger?.fingerprint !== orderProof.fingerprint || current.ticketId || current.ticketIssueReceipt
         || row.evidence?.ticketId || current.externalEffectStarted || current.effectStartedAt) {
         throw new Error("강사레슨 결제·회원 원본 또는 발급 선점 변경: 저장 중단");
+      }
+      if (allocated) {
+        const manifest = ledger.attendeeResolution;
+        const family = await Promise.all(manifest.attendees.map(async a => a.registrationId === ref.id ? row
+          : (await transaction.get(registration(a.registrationId))).data()));
+        assertInstructorOrderAttendeeFamily(manifest, family);
       }
     }
     if (current.bookingAutomation === "same_group_pair_v1" && !pairedBookingSourceMatches(current, registrationSnapshot.data(), ref.id)) {

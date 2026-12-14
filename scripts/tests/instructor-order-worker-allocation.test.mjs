@@ -430,7 +430,7 @@ for (const scenario of ['first', 'crossing', 'deferred', 'prepared', 'attempted'
       openMemberDetail: async () => {}, findActiveInstructorTicket: async () => null };
     const api = evaluate(parsed(WORKER), ['claimJob','eligibleNightJob','restoreFields','timestampMillis','processStudioMateRegistration',
       'createInstructorMember','startExternalEffect','completeStep','commitClaimedState','stepValue','stepLabel','nextStepLabel',
-      'preparePostTicketSteps','completeStudioMateRegistration','freshInstructorTicketOrder'], {
+      'preparePostTicketSteps','completeStudioMateRegistration','freshInstructorTicketOrder','nightOrderReadback'], {
       ...globals, issueInstructorLessonTicket: async (_, ref, job, verified) => {
         assert.equal(verified, true);
         const proof = await api.freshInstructorTicketOrder(ref, job, await verify(db, job));
