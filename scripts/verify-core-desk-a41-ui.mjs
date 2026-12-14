@@ -50,6 +50,13 @@ const firebasePattern = /^https:\/\/www\.gstatic\.com\/firebasejs\/\d+\.\d+\.\d+
 const firebaseConfig = 'window.KANGSAIN_FIREBASE_CONFIG = { apiKey: "qa-not-a-key", projectId: "qa-no-project", functionsRegion: "qa-only" };';
 const fixture = {
   date, roleName,
+  refund: {
+    member: { memberId: "qa-person", memberName: "가상회원", maskedPhone: "010-****-0000" },
+    ticket: { ticketKey: "qa-ticket", ticketName: "합성 그룹 10회", totalCount: 10, remainingCount: 8,
+      usedCount: 2, paymentAmount: 200000, suggestedTicketKind: "count", calculationReady: true },
+    calculation: { calculationHash: "a".repeat(32), paidAmount: 200000, usedAmount: 50000, remainingBalanceAmount: 150000,
+      penaltyAmount: 20000, giftDeductionAmount: 0, refundAmount: 130000, message: "합성 안내\n예상 환불금액: 130,000원" },
+  },
   schedule: ["2027-01-09", "2027-01-10", "2027-02-28"].map((date, index) => {
     const roster = Array.from({ length: [5, 2, 1][index] }, (_, i) => ({
       memberId: "qa-" + i, memberKey: date + "-" + i, memberName: "QA 수강생 " + (i + 1), canCancel: true,
@@ -70,6 +77,11 @@ const fixture = {
     { id: "coffee", label: "커피머신", help: "물받이 닦기" },
   ],
   docs: {
+    refundCases: [{ id: "qa-case", studioId: "5330", memberName: "가상회원", ticketName: "합성 그룹 10회",
+      status: "agreement_sent", eformsignDocumentId: "qa-doc", agreementSentAt: fixedTime, updatedAt: fixedTime,
+      calculationHash: "a".repeat(32), calculation: { calculationHash: "a".repeat(32), refundAmount: 130000 },
+      smsNotice: { status: "sent", provider: "solapi", providerMessageId: "qa-only", sentAt: fixedTime,
+        deliveryStatus: "not_verified", calculationHash: "a".repeat(32) } }],
     memberProfiles: [{ id: "qa-person", memberId: "qa-person", name: "QA 검색회원", phone: "01000000000", activeTickets: [] }],
     member360Cards: [{ id: "qa-person", memberId: "qa-person", name: "QA 검색회원" }],
     alimtalkSends: [{ id: "qa-send", templateName: "QA 알림톡", status: "failed", updatedAt: "2026-12-06T03:00:00Z" }],
@@ -124,6 +136,16 @@ function mockSdk(origin, bundle) {
       } };
       if (name === "getCoreAirConditioners") return { data: { checkedAt: fixture.date + "T03:00:00Z", devices: [] } };
       if (manager) {
+        const { member, ticket, calculation } = fixture.refund;
+        if (name === "getRefundMemberTickets") return { data: args.memberId === member.memberId
+          ? { ok: true, member, tickets: [ticket] } : { ok: true, candidates: [member] } };
+        if (args.memberId === member.memberId && args.ticketKey === ticket.ticketKey && args.normalUnitAmount === 25000) {
+          if (name === "previewRefund") return { data: { ok: true, member, ticket, calculation } };
+          if (args.confirmed && args.calculationHash === calculation.calculationHash) {
+            if (name === "queueRefundStudioMateSms") return { data: { status: "sms_already_sent" } };
+            if (name === "sendRefundAgreement") return { data: { status: "unknown" } };
+          }
+        }
         if (name === "getParkingDashboard") return { data: { vehicles: [], jobs: [], config: null } };
         if (name === "getInstructorLessonRegistrationDashboard") return { data: {
           counts: { completed: 1 }, items: [],
@@ -377,6 +399,36 @@ async function matrixCheck(page, result, label) {
     assert.ok(result.editorLayout.docWidth <= result.editorLayout.viewport + 2, `Sequence iframe overflow: ${JSON.stringify(result.editorLayout)}`);
   }
   const route = new URL(entry, origin).pathname;
+  if (role === "manager" && route === "/refunds/") {
+    await page.locator(".refund-history-panel summary").click();
+    await page.getByText("SOLAPI 접수", { exact: true }).waitFor();
+    const progress = await page.locator(".refund-progress dd").allTextContents();
+    assert.deepEqual(progress, ["예상액 산정", "SOLAPI 접수", "요청 발송 기록", "이폼싸인 확인 필요", "결제 내역 확인 필요"]);
+    await page.locator("#refundMemberName").fill("가상회원");
+    await page.locator("#refundLookupButton").click();
+    await page.locator(".refund-candidate-option").click();
+    await page.locator("#refundNormalUnitAmount").fill("25000");
+    await page.locator("#refundPreviewButton").click();
+    await page.locator("#refundUnified summary").click();
+    assert.equal(await page.locator("#refundUnifiedBody").textContent(), fixture.refund.calculation.message);
+    assert.equal(await page.getByRole("button", { name: "환불 내역 확인·서명" }).isEnabled(), false);
+    assert.equal(await page.locator("#refundUnified a").count(), 0);
+    assert.ok((await geometry(page)).docWidth <= width + 2, "Refund preview overflow");
+    await page.locator("#refundUnified").scrollIntoViewIfNeeded();
+    result.refundPreview = await snapshot(page, label + "-preview");
+    const check = page.locator("#refundConfirmCheck");
+    await check.check();
+    await page.locator("#refundSmsButton").click();
+    await page.locator("#refundSmsStatus").getByText(/중복 요청/).waitFor();
+    await page.locator("#refundSendButton").click();
+    await page.locator("#refundSendStatus").getByText(/불명확/).waitFor();
+    await check.uncheck();
+    await check.check();
+    for (const id of ["refundSendButton", "refundSmsButton"]) assert.equal(await page.locator("#" + id).isEnabled(), false);
+    await page.locator("#refundNormalUnitAmount").fill("20000");
+    assert.equal(await page.locator("#refundSendPanel").isVisible(), false);
+    assert.equal(await page.locator("#refundUnifiedBody").textContent(), "");
+  }
   if (role === "manager" && ["/", "/core/"].includes(route)) {
     assert.equal(await page.locator("#homeDeskDate").getAttribute("datetime"), date);
     await checkDecorations(page);

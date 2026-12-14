@@ -52,7 +52,7 @@
         <ol class="refund-stepper" aria-label="환불 처리 단계">
           <li class="is-active" data-refund-step="1"><span>1</span><strong>회원·수강권</strong></li>
           <li data-refund-step="2"><span>2</span><strong>금액 검토</strong></li>
-          <li data-refund-step="3"><span>3</span><strong>안내·동의서</strong></li>
+          <li data-refund-step="3"><span>3</span><strong>안내·서명</strong></li>
         </ol>
 
         <section class="refund-workspace">
@@ -133,7 +133,7 @@
 
           <article class="panel refund-panel" id="refundSendPanel" hidden>
             <div class="panel-header">
-              <div><h2>환불동의서 발송</h2><p>확정한 금액을 발송 큐에 등록하고 처리 결과를 추적합니다.</p></div>
+              <div><h2>환불 안내·서명 요청</h2><p>계산 안내와 서명 요청은 별도로 발송합니다.</p></div>
               <span class="pill success">3단계</span>
             </div>
             <div class="refund-send-check">
@@ -142,21 +142,28 @@
             </div>
             <div class="refund-send-actions">
               <div class="refund-send-action">
-                <div><strong>회원 환불계산 안내</strong><p>현재 계산 문구를 StudioMate 문자로 발송합니다.</p></div>
-                <button class="primary-action" id="refundSmsButton" type="button" disabled>StudioMate 문자 발송 요청</button>
+                <div><strong>예상 환불액 안내</strong><p>계산 내역만 문자로 보냅니다. 서명 링크는 포함되지 않습니다.</p></div>
+                <button class="primary-action" id="refundSmsButton" type="button" disabled>SOLAPI 문자 발송 요청</button>
                 <div class="form-status" id="refundSmsStatus" aria-live="polite"></div>
               </div>
               <div class="refund-send-action">
-                <div><strong>환불동의서</strong><p>같은 계산값으로 이폼싸인 환불동의서를 준비합니다.</p></div>
+                <div><strong>이폼싸인 서명 요청</strong><p>회원 서명은 이폼싸인에서, 환불 완료는 결제 취소·이체 내역에서 확인합니다.</p></div>
                 <button class="secondary-action" id="refundSendButton" type="button" disabled>이폼싸인 환불동의서 발송 요청</button>
                 <div class="form-status" id="refundSendStatus" aria-live="polite"></div>
               </div>
             </div>
+            <details class="refund-unified" id="refundUnified" hidden>
+              <summary>통합 알림톡 미리보기 <span class="pill warning">발송 불가</span></summary>
+              <p id="refundDocumentFields"></p>
+              <div id="refundUnifiedBody"></div>
+              <button type="button" class="secondary-action" disabled>환불 내역 확인·서명</button>
+              <p>StudioMate 개인 서명 링크와 알림톡 승인 확인 전입니다. 문서는 생성되지 않습니다.</p>
+            </details>
           </article>
         </section>
 
         <details class="panel action-disclosure refund-history-panel">
-          <summary><span><strong>최근 환불동의서 처리</strong><small>발송 상태와 중복 차단 결과</small></span><span class="pill" id="refundCaseCount">0건</span></summary>
+          <summary><span><strong>환불 진행 내역</strong><small>계산 · 문자 · 서명 · 실제 환불</small></span><span class="pill" id="refundCaseCount">조회 중</span></summary>
           <div class="status-list" id="refundCaseList"><div class="empty-state">처리 이력 없음</div></div>
         </details>
       </main>
