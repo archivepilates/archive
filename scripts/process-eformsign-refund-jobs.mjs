@@ -24,6 +24,7 @@ import {
 } from "./lib/eformsign-refund-browser-contract.mjs";
 import { appendIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { recordAutomationStatus } from "./lib/archive-core-ops-logging.mjs";
+import { deferRefundBrowserClaim, isRefundBrowserBusyBeforeSend, REFUND_BROWSER_BUSY } from "./lib/eformsign-refund-browser-defer.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const apply = Boolean(args.apply);
@@ -128,6 +129,19 @@ try {
         item.documentUrl = sendResult.documentUrl;
         summary.sent += 1;
       } catch (error) {
+        if (isRefundBrowserBusyBeforeSend(error, finalSendClicked)) {
+          const at = new Date().toISOString();
+          await deferRefundBrowserClaim({ db, ref: candidate.ref, job: claimed, nowIso: at,
+            updatedAt: FieldValue.serverTimestamp() });
+          summary.processed -= 1;
+          summary.browserDeferred = (summary.browserDeferred || 0) + 1;
+          summary.status = "browser_deferred";
+          Object.assign(item, { status: "browser_deferred", reason: REFUND_BROWSER_BUSY, providerPostCount: 0 });
+          summary.jobs.push(item);
+          // Other refund candidates would contend for the same browser. Let the
+          // existing periodic runner retry instead of holding the eformsign lock.
+          break;
+        }
         if (isMemberDispatchDeferred(error) && !finalSendClicked) {
           await deferClaim(candidate.ref, claimed);
           summary.processed -= 1;
@@ -461,7 +475,7 @@ async function persistSummary() {
     status: summary.ok ? "healthy" : summary.reviewRequired ? "warning" : "failed",
     lastRunAt: summary.finishedAt || new Date().toISOString(),
     lastResult: summary.ok
-      ? `처리 ${summary.processed}건 · 발송 ${summary.sent}건`
+      ? `처리 ${summary.processed}건 · 발송 ${summary.sent}건` + (summary.browserDeferred ? ` · 브라우저 대기 ${summary.browserDeferred}건` : "")
       : `실패 ${summary.failed}건 · 확인필요 ${summary.reviewRequired}건`,
     warnings: [summary.error, ...summary.jobs.filter((job) => job.error).map((job) => `${job.jobId}: ${job.error}`)].filter(Boolean),
   }).catch(() => {});
