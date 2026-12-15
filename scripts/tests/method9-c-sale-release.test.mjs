@@ -29,8 +29,8 @@ const note = '          <div class="rule-note" id="method9-c-sale-20261028"><str
 const proposedRules = rules.replace(rulesAnchor, () => note + rulesAnchor);
 const sha = value => createHash('sha256').update(value).digest('hex');
 
-test('actual classroom adds exactly AB11/AR7 and preserves every private and unrelated byte', () => {
-  const current = readFileSync(path.join(root, classroomPath), 'utf8');
+test('original #9 release added exactly AB11/AR7 and preserved every private and unrelated byte', () => {
+  const current = execFileSync('git', ['show', `1e0a93e4:${classroomPath}`], { cwd: root, encoding: 'utf8' });
   assert.equal(current, proposedClassroom);
   assert.doesNotThrow(() => assertMethod9ReleaseScope(classroom, current, 'classroom'));
   const start = current.indexOf('  var PAID_VIDEO_CATALOG='), end = current.indexOf('  var M=', start);
@@ -41,6 +41,14 @@ test('actual classroom adds exactly AB11/AR7 and preserves every private and unr
   assert.deepEqual(catalog.paid.slice(-2), tuples);
   assert.equal(current.slice(current.indexOf('  var L=')), classroom.slice(classroom.indexOf('  var L=')));
   assert.ok(!/youtube|videoId|iframe|group|private/.test(rows));
+});
+
+test('current classroom still exposes each #9 item exactly once with its correct route and title', () => {
+  const current = readFileSync(path.join(root, classroomPath), 'utf8');
+  const paid = JSON.parse(current.split('  var PAID_VIDEO_CATALOG=')[1].split(';')[0]);
+  for (const item of tuples) {
+    assert.deepEqual(paid.filter(row => row.code === item.code || row.path === item.path), [item]);
+  }
 });
 
 for (const [name, mutate] of [

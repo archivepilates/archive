@@ -4,7 +4,7 @@ import { completeVideoAccess,validateVideoReadiness } from '../complete-imweb-vi
 import { SITE,UNIT,STAFF_GROUP } from '../lib/imweb-staff-video-policy.mjs';
 const now=Date.parse('2026-10-29T01:00:00Z');
 const proof=()=>({siteCode:SITE,unitCode:UNIT,verifiedAt:new Date(now).toISOString(),nativePagesPublished:true,catalogConnectionVerified:true,
-  videos:[{youtubeId:'abcdefghijk',groupCode:'g123abc',watchPath:'/archive-method-watch-test',processing:'succeeded',privacyStatus:'unlisted',playbackVerified:true,pageAccessVerified:true}]});
+  videos:[{youtubeId:'abcdefghijk',groupCode:'g123abc',watchPath:'/private-lesson-test',processing:'succeeded',privacyStatus:'unlisted',playbackVerified:true,pageAccessVerified:true}]});
 test('completion runs the shared handler only after all media/page proof prerequisites',async()=>{
   let options;const result=await completeVideoAccess(proof(),{now,run:async value=>{options=value;return {ok:true,accessVerified:true,verification:{ok:true,verifiedAt:'fresh'}};}});
   assert.deepEqual(options,{apply:true,expectedGroupCodes:['g123abc']});assert.equal(result.status,'staff_access_verified');
@@ -38,7 +38,7 @@ test('proof expiring during slow verification remains pending without repeating 
 
 test('common completion verifies exact new watch URL and buyer group from native ACL mapping',async()=>{
   const result=()=>({ok:true,accessVerified:true,accessMode:'common_staff_group_v1',verification:{ok:true,
-    nativeAcl:{ok:true,mapping:[{url:'/archive-method-watch-test',groupCodes:['g123abc',STAFF_GROUP]}]}}});
+    nativeAcl:{ok:true,mapping:[{url:'/private-lesson-test',groupCodes:['g123abc',STAFF_GROUP]}]}}});
   assert.equal((await completeVideoAccess(proof(),{now,run:async()=>result()})).ok,true);
   for(const mutate of [r=>delete r.verification.nativeAcl,r=>r.verification.nativeAcl.ok=false,
     r=>r.verification.nativeAcl.mapping[0].url='/wrong',r=>r.verification.nativeAcl.mapping[0].groupCodes=[]]) {

@@ -247,7 +247,7 @@ export function reconcileStaffVideos(state,{run=staffImweb,apply=false,save=()=>
   return result;
 }
 
-export async function runStaffVideoSync({apply=false,onlyMemberCode='',directory=STAFF_VIDEO_DIR,run=staffImweb,
+export async function runStaffVideoSync({apply=false,onlyMemberCode='',directory=STAFF_VIDEO_DIR,run=staffImweb,requireCommonAccess=false,
   acquireLock=acquireStudioMateBrowserLock,reconcilePending,expectedGroupCodes=[],verify=verifyStaffVideoAccess}={}) {
   fs.mkdirSync(directory,{recursive:true,mode:0o700});
   let release;
@@ -262,6 +262,7 @@ export async function runStaffVideoSync({apply=false,onlyMemberCode='',directory
     const config=JSON.parse(fs.readFileSync(path.join(directory,'config.json'),'utf8'));
     if(config.policyVersion!==STAFF_VIDEO_POLICY||config.approved!==true||config.siteCode!==SITE||config.unitCode!==UNIT)throw Error('Staff sync not activated');
     const commonAccess=commonStaffAccess(config);
+    if(requireCommonAccess && commonAccess?.mode!==COMMON_STAFF_ACCESS_MODE)throw Error('Common STAFF access required');
     const file=path.join(directory,'state.json');
     if(!fs.existsSync(file))throw Error('Ownership ledger missing; operator review required');
     const state=JSON.parse(fs.readFileSync(file,'utf8'));

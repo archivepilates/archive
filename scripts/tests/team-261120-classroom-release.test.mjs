@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { releaseArguments, RELEASE_TARGETS, PRIVATE_ROOT, oneFileManifest,
-  privateReleaseStore, releaseTeamClassroom } from '../release-team-261120-classroom.mjs';
+  privateReleaseStore, releaseTeamClassroom, PAID_WATCH_PRIVATE_ROOT } from '../release-team-261120-classroom.mjs';
 
 const BASE = 'a'.repeat(40), HEAD = 'b'.repeat(40);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -341,6 +341,18 @@ function virtualFs() {
   };
   return { io, nodes, handles, opened, removed };
 }
+
+test('paid page fixes have a separate ledger and cannot target the compatibility site', () => {
+  const options = { privateRoot: PAID_WATCH_PRIVATE_ROOT };
+  const v = virtualFs();
+  for (const target of ['classroom', 'core-rules']) {
+    const store = privateReleaseStore(target, v.io, options);
+    assert.equal(store.file, PAID_WATCH_PRIVATE_ROOT + '/' + target + '-release.json');
+    assert.equal(store.lock, privateReleaseStore(target, v.io).lock);
+    assert.equal(store.read(), null);
+  }
+  assert.throws(() => privateReleaseStore('rules', v.io, options), /Unknown Team release ledger/);
+});
 
 test('private store uses canonical shared lock, durable exclusive 0600 intent, no prepare writes, and preserves intent on close', () => {
   const v = virtualFs(), store = privateReleaseStore('classroom', v.io);
