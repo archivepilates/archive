@@ -14,6 +14,7 @@ export const PRIVATE_ROOT = HOME + '/archive-automation/operations/team-lesson-v
 export const METHOD10_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-lesson-videos-261128-29';
 export const METHOD10_CD_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-lesson-videos-cd-261129';
 export const METHOD10_B_PAID_PRIVATE_ROOT = HOME + '/archive-automation/operations/method10-b-paid-20261209';
+export const PAID_WATCH_PRIVATE_ROOT = HOME + '/archive-automation/operations/paid-watch-release-20261215';
 export const RELEASE_TARGETS = Object.freeze(Object.fromEntries(Object.entries({
   classroom: { site: 'archive-pilates-home', resource: '/assets/imweb-my-classroom-20260723a.js',
     source: 'official-home/assets/imweb-my-classroom-20260723a.js' },
@@ -65,7 +66,8 @@ export function privateReleaseStore(target, io = fs, { privateRoot = PRIVATE_ROO
   if (!Object.hasOwn(RELEASE_TARGETS, target)) throw Error('Unknown store target');
   const knownRoot = [PRIVATE_ROOT, HOME + '/archive-automation/operations/team-lesson-videos-261121',
     METHOD10_PRIVATE_ROOT, METHOD10_CD_PRIVATE_ROOT].includes(privateRoot);
-  if (!knownRoot && !(target === 'classroom' && privateRoot === METHOD10_B_PAID_PRIVATE_ROOT)) {
+  const paidWatch = privateRoot === PAID_WATCH_PRIVATE_ROOT && ['classroom', 'core-rules'].includes(target);
+  if (!knownRoot && !paidWatch && !(target === 'classroom' && privateRoot === METHOD10_B_PAID_PRIVATE_ROOT)) {
     throw Error('Unknown Team release ledger');
   }
   const file = path.join(privateRoot, `${target}-release.json`);
@@ -112,7 +114,8 @@ export function privateReleaseStore(target, io = fs, { privateRoot = PRIVATE_ROO
         io.unlinkSync(lock);
       } finally { io.closeSync(fd); }
     };
-    try { io.writeSync(fd, JSON.stringify({ pid: process.pid, operation: 'team-261120-classroom', target })); io.fsyncSync(fd); }
+    const operation = paidWatch ? 'paid-watch-20261215' : 'team-261120-classroom';
+    try { io.writeSync(fd, JSON.stringify({ pid: process.pid, operation, target })); io.fsyncSync(fd); }
     catch (error) { close(); throw error; }
     return close;
   };
@@ -149,7 +152,7 @@ export async function releaseTeamClassroom({ args = process.argv.slice(2), root 
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim(),
   fetchImpl = fetch, store: suppliedStore, lessonLabel = '261120',
 } = {}) {
-  if (!['261120', '261121', '261128', '261129'].includes(lessonLabel)) throw Error('Unknown Team lesson');
+  if (!['261120', '261121', '261128', '261129', 'paid-watch-20261215'].includes(lessonLabel)) throw Error('Unknown Team lesson');
   const { target, baseCommit, apply, expectedVersion } = releaseArguments(args);
   const selected = RELEASE_TARGETS[target], pattern = versionPattern(selected.site);
   const commit = git(['rev-parse', 'HEAD']);
@@ -167,7 +170,9 @@ export async function releaseTeamClassroom({ args = process.argv.slice(2), root 
       || !source.equals(Buffer.from(readSource(selected.source)))) throw Error('Source changed since preparation');
   };
   if (apply) guard();
-  const store = suppliedStore || privateReleaseStore(target);
+  const store = lessonLabel === 'paid-watch-20261215'
+    ? privateReleaseStore(target, fs, { privateRoot: PAID_WATCH_PRIVATE_ROOT })
+    : suppliedStore || privateReleaseStore(target);
   const unlock = apply ? store.acquire() : () => {};
   let journal;
   try {

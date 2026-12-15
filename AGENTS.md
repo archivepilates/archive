@@ -116,6 +116,8 @@
 
 ## Instructor Lesson Video Completion Notices
 
+- Paid buyer pages: use `scripts/build-imweb-paid-watch.mjs` and `docs/tasks/2026-12-15-imweb-paid-watch.md`. Start with an empty page-local widget, never a copied lesson or append. Keep full IDs private. Match the paid catalog, product, native buyer/STAFF groups and single unlisted lesson. Require fresh published desktop/mobile buyer playback and signed-out/non-buyer denial through `complete-imweb-video-access.mjs` before opening sales. Do not treat staff playback as an ordinary purchase check.
+
 - Video delivery completion requires fresh media processing/playback, protected-page and classroom/catalog connection proof, followed by `scripts/complete-imweb-video-access.mjs --ready-file=<private-proof>` (schema in `validateVideoReadiness`). Keep the private proof with the canonical upload ledger; do not commit member data. Upload alone is not delivery completion. Failure leaves access pending and notices unsent.
 - The upload gate and existing worker use the same `runStaffVideoSync` handler and member-group lock. Success requires independent member details and native group-membership readbacks, with original purchase/student-share clocks and ownership preserved. Do not add another scheduler.
 - Common STAFF mode (`common_staff_group_v1`) uses native group-only page ACLs: every protected page, including each new page, must allow its original buyer/student-share groups OR `ARCHIVE STAFF`. Never replace original groups with STAFF-only access, public access or a client-side visibility check. Native staff grade, not membership in the STAFF group alone, selects staff grants. Activation requires independently verified native ACLs and ordinary-account access tests.
