@@ -10,7 +10,10 @@ export function finishedHoldingDiscovery(raw, job, now = new Date()) {
   if (raw.memberId !== job.memberId || raw.ticketName !== job.ticketName) throw new Error("holding_discovery_scope_mismatch");
   const live = calculateLiveHolding(raw, { now });
   const today = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-  return !live.currentHold && live.holds.every(hold => hold.cancelledAt || hold.end < today);
+  const finished = !live.currentHold && live.holds.every(hold => hold.cancelledAt || hold.end < today);
+  if (raw.nativeBinding && finished !== (raw.nativeBinding.noCurrentOrFuture === true))
+    throw new Error("holding_native_period_mismatch");
+  return finished;
 }
 
 /** Internal reporting only. An ambiguous mail attempt remains claimed and is never blindly replayed. */
@@ -42,4 +45,14 @@ export async function reportHoldingReviewOnce({ db, job, reason, observationFing
     // Keep the pre-send claim even when the child or the acknowledgement fails after transport.
     throw error;
   }
+}
+
+// Only surface bounded reason codes from this import. This is not a send queue.
+export function holdingDiscoveryReviewWarnings(jobs, baseline) {
+  return jobs.filter(row => row.status === "review" &&
+    row.transition !== "left" && row.baselineOnly !== true && row.sourceImportId === baseline.sourceImportId &&
+    row.downloadedAt === baseline.downloadedAt).map(row => ({
+      status: "review", id: row.jobId, memberId: row.memberId || undefined, discoveryOnly: true,
+      reason: /^[a-z_]{1,100}$/.test(row.reason || "") ? row.reason : "holding_readback_review_required",
+    }));
 }

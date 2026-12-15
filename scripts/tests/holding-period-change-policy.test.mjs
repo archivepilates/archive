@@ -80,6 +80,12 @@ function completedChange(raw, index = 0) {
     payload: { holdingNotice: true, deliveryMode: "automatic_live_readback", policyId: HOLDING_PERIOD_CHANGE_POLICY } };
 }
 
+test("an overage from a pre-activation period edit cannot be backfilled", () => {
+  const raw = evidence();
+  raw.history[0].changes[1].after = "2026-11-14";
+  assert.throws(() => run(raw), /holding_prior_review_no_backfill/);
+});
+
 function exception(raw) {
   const change = calculateLiveHolding(raw, { now: new Date(raw.observedAt) }).periodChanges.at(-1);
   const { memberId, issuanceFingerprint, creationEvidenceFingerprint } = identity(raw);

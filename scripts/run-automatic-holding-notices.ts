@@ -7,8 +7,8 @@ import { normalizeRecipientPhone } from "../firebase/kangsain-functions/function
 import { HOLDING_NOTICE_TEMPLATE_ID, holdingTemplateIssue } from "./lib/holding-allowance-notice.mjs";
 import { readHoldingMemberProfile } from "./lib/holding-member-identity.mjs";
 import { holdingFingerprint, normalizeHoldingObservation } from "./lib/studiomate-holding-source.mjs";
-import { finishedHoldingDiscovery, reportHoldingReviewOnce } from "./lib/holding-review-notifications.mjs";
-import { HOLDING_ROSTER_JOBS, HOLDING_ROSTER_STATE, holdingRosterReadbackIssue, holdingRosterReadbackIsCurrent } from "./lib/studiomate-holding-roster.mjs";
+import { finishedHoldingDiscovery, reportHoldingReviewOnce, holdingDiscoveryReviewWarnings } from "./lib/holding-review-notifications.mjs";
+import { HOLDING_ROSTER_JOBS, HOLDING_ROSTER_STATE, duplicateHoldingReadAllowed, holdingRosterReadbackIssue, holdingRosterReadbackIsCurrent } from "./lib/studiomate-holding-roster.mjs";
 import { HOLDING_AUTO_EVENTS, holdingAutomaticConfigIssue, automaticHoldingSourceReadback, automaticHoldingEvidence, automaticHoldingEvent } from "./lib/holding-notice-automatic.mjs";
 import { dispatchVerifiedOperatorHolding, reconcileVerifiedOperatorHolding, reconcileExistingHoldingAttempt, verifiedOperatorHoldingPlan } from "./lib/holding-notice-operator-dispatch.mjs";
 import { recordAutomationStatus } from "./lib/archive-core-ops-logging.mjs";
@@ -79,13 +79,27 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
     if (!response.ok) throw new Error(`holding_provider_http_${response.status}`);
     return response.json();
   };
-  const readLatest = async ({ memberId, ticketName }: { memberId: string; ticketName: string }) => {
+  const readLatest = async ({ memberId, ticketName, requireBinding = false }: { memberId: string; ticketName: string; requireBinding?: boolean }) => {
     const signal = AbortSignal.any([deadline.signal,
       AbortSignal.timeout(deadline.timeout(Math.min(120_000, deadline.remaining() - 30_000)))]);
-    try { return await readback.readLatest({ memberId, ticketName }, { signal }); }
+    const profile = await readHoldingMemberProfile({ db, memberId });
+    try { return await readback.readLatest({ memberId, ticketName, profile, requireBinding }, { signal }); }
     catch (error) { throw holdingReadbackFailure(error, signal); }
   };
-  const results: any[] = [];
+  const discoveryReviews = await db.collection(HOLDING_ROSTER_JOBS)
+    .where("downloadedAt", "==", baseline.downloadedAt).where("status", "==", "review").limit(401).get();
+  const reviewJobs: any[] = discoveryReviews.docs.map(doc => ({ ...doc.data(), jobId: doc.id }));
+  const results: any[] = holdingDiscoveryReviewWarnings(reviewJobs, baseline);
+  // A duplicate name cannot displace a pending read or bypass the 10-job batch limit.
+  if (discoveryReviews.size < 401) {
+    const candidates = reviewJobs.filter(job => duplicateHoldingReadAllowed(job) &&
+      job.sourceImportId === baseline.sourceImportId && !pending.docs.some(doc => doc.id === job.jobId));
+    jobs.push(...selectHoldingWorkerJobs(candidates, Math.max(0, 10 - jobs.length))
+      .map(job => ({ ...job, requireBinding: true })));
+  }
+  if (discoveryReviews.size === 401) results.push({
+    status: "review", reason: "holding_discovery_review_list_truncated", discoveryOnly: true,
+  });
   const eventStatus = (id: string, status: string, promoted = true) => transitionHoldingWorkerEvent({ db,
     eventsCollection: HOLDING_AUTO_EVENTS, id, status, promoted });
   // Receipts may complete after the browser run exits. This pass is GET-only, never a send retry.
@@ -116,6 +130,11 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
   }
   const mark = async (job: any, status: string, reason: string, retryPatch: any = {}) => {
     if (!apply) return;
+    // A deferral must not downgrade a mandatory issuance recheck to an ordinary pending read.
+    if (job.requireBinding && status === "pending") {
+      status = "review";
+      reason = job.reason;
+    }
     await db.runTransaction(async tx => {
       const ref = db.doc(`${HOLDING_ROSTER_JOBS}/${job.jobId}`), current = (await tx.get(ref)).data();
       if (holdingRosterReadbackIsCurrent(current, job))
@@ -125,6 +144,11 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
   };
   for (const job of jobs) {
     if (deadline.remaining() < 60_000) break;
+    if (job.requireBinding) {
+      const hint = results.findIndex(row => row.discoveryOnly && row.id === job.jobId);
+      if (hint < 0) continue;
+      results.splice(hint, 1);
+    }
     let eventId: string | undefined;
     let promoted = false;
     let observationFingerprint = "";
@@ -145,7 +169,9 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
         await mark(job, "observed", exclusion);
         results.push({ memberId: job.memberId, status: "excluded", reason: exclusion }); continue;
       }
-      const raw = await readLatest(job);
+      const requireBinding = job.requireBinding === true || job.nativeReview === true;
+      const raw = await readLatest({ ...job, requireBinding });
+      if (requireBinding && !raw.nativeBinding) throw new Error("holding_native_binding_required");
       observationFingerprint = normalizeHoldingObservation(raw).observationFingerprint;
       if (finishedHoldingDiscovery(raw, job)) {
         await mark(job, "observed", "holding_finished_no_current_or_future_no_send");
@@ -190,7 +216,11 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
             currentBaseline?.sourceImportId !== job.sourceImportId || currentBaseline.downloadedAt !== job.downloadedAt ||
             !holdingRosterReadbackIsCurrent(currentJob, job)) throw new Error("holding_promotion_source_changed");
         if (!currentEvent.exists) tx.create(eventRef, event);
+        // Even if an edit later removes an overage, compare against the same native issuance again.
+        if (plan.bindingHash && currentJob?.nativeReview !== true)
+          tx.update(db.doc(`${HOLDING_ROSTER_JOBS}/${job.jobId}`), { nativeReview: true });
       });
+      if (plan.bindingHash) job.nativeReview = true;
       promoted = true;
       // From this point the canonical event, not the provisional hint, authorizes a send.
       const promotedPrior = await reconcileExistingHoldingAttempt({ db, stamp: nowTimestamp, plan, request });
@@ -242,7 +272,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
         break;
       }
       if (deadline.signal.aborted || reason === "holding_worker_readback_deadline_reached" || reason === "holding_worker_deadline_reached" || reason === "holding_worker_child_timeout") {
-        if (eventId && await eventStatus(eventId, "reconciliation_required", promoted))
+        if (apply && eventId && await eventStatus(eventId, "reconciliation_required", promoted))
           results.push({ id: eventId, status: "review", reason: "holding_worker_stopped_after_claim_reconciliation_required" });
         await mark(job, "pending", "holding_worker_deadline_deferred");
         break;
@@ -250,7 +280,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
       const historical = reason === "holding_historical_registration_excluded";
       await mark(job, historical ? "observed" : "review", reason);
       results.push({ memberId: job.memberId, status: historical ? "excluded" : "review", reason, ...(eventId ? { id: eventId } : {}) });
-      if (apply && !historical) {
+      if (apply && !historical && reason !== "holding_prior_review_no_backfill") {
         if (eventId) await eventStatus(eventId, "reconciliation_required", promoted);
         const body = [`주체: ARCHIVE CORE / 홀딩 신규 자동발송`, `결론: 회원 ${job.memberId} 홀딩 안내를 보류했습니다.`,
           `발생: ${new Date().toISOString()}`, `원인: ${reason}`, `현재: 후보·접수 여부 확인 필요. 자동 재발송하지 않습니다.`,
@@ -268,7 +298,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
       }
     }
   }
-  const receiptReviews = results.filter(row => row.status === "review" && !row.memberId);
+  const receiptReviews = results.filter(row => row.status === "review" && !row.memberId && !row.discoveryOnly);
   if (apply && receiptReviews.length && deadline.remaining() > 5_000) {
     try {
       await child(process.execPath, ["firebase/kangsain-functions/macmini-studiomate/send-automation-report.mjs"], 45000, { ...process.env,
@@ -284,7 +314,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
     } catch { results.push({ status: "review", reason: "holding_receipt_review_email_unconfirmed" }); }
   }
   const review = results.filter(row => row.status === "review");
-  const deferred = Math.max(0, pending.size - results.filter(row => row.memberId && row.status !== "deferred" &&
+  const deferred = Math.max(0, jobs.filter(job => job.requireBinding).length + pending.size - results.filter(row => row.memberId && !row.discoveryOnly && row.status !== "deferred" &&
     !["holding_review_email_unconfirmed", "holding_browser_busy_email_unconfirmed"].includes(row.reason)).length);
   if (apply) await recordAutomationStatus(db, { automationId: "holding-notice-automatic", title: "수강권 홀딩 자동 안내",
     ownerArea: "alimtalk", status: review.length ? "warning" : "healthy",

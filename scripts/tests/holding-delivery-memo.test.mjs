@@ -775,3 +775,20 @@ test("a stale alert resolver cannot erase a concurrently refreshed pending revie
   assert.equal(h.db.docs.get(ref).holdingMemoFailureEmailSentAt,AT);
   assert.equal(h.db.docs.get(ref).providerStatus,"COMPLETE");
 });
+
+test("verified overage memo displays the excess and rejects a contradictory zero balance", () => {
+  const input = source("overage");
+  input.send.holdingMemoRanges.push({ start: "2026-09-01", end: "2026-09-12" });
+  for (const row of [input.send, input.candidate]) {
+    Object.assign(row.summary, { usedDays: 27, remainingDays: 0, overageDays: 3 });
+    row.variables["#{사용홀딩일수}"] = "27";
+    row.variables["#{잔여홀딩일수}"] = "초과 3";
+    row.message = HOLDING_NOTICE_TEMPLATE.content.replace(/#\{[^}]+\}/g, key => row.variables[key]);
+  }
+  assert.match(planFor(input).content, /초과 3일/);
+  for (const row of [input.send, input.candidate]) {
+    row.variables["#{잔여홀딩일수}"] = "0";
+    row.message = HOLDING_NOTICE_TEMPLATE.content.replace(/#\{[^}]+\}/g, key => row.variables[key]);
+  }
+  assert.throws(() => planFor(input), /holding_delivery_memo_source_mismatch/);
+});

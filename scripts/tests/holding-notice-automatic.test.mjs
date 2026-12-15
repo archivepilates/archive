@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID } from "../lib/holding-allowance-notice.mjs";
-import { HOLDING_SOURCE, normalizeHoldingObservation, sourceInstant } from "../lib/studiomate-holding-source.mjs";
+import { holdingOperatorNoticeId } from "../lib/holding-notice-identity.mjs";
+import { HOLDING_SOURCE, holdingFingerprint, normalizeHoldingObservation, sourceInstant } from "../lib/studiomate-holding-source.mjs";
 import {
   HOLDING_AUTO_MODE, HOLDING_AUTO_EVENTS, HOLDING_AUTO_POLICY, HOLDING_AUTO_CUTOVER,
   holdingAutomaticConfigIssue, automaticHoldingReadback, automaticHoldingEvidence, automaticHoldingEvent, automaticHoldingEventIssue,
@@ -190,6 +191,8 @@ test("pre-cutover history with a future holding start never becomes an automatic
   raw.history[2] = creation("2026. 10. 07. 23:59:59", "2026-10-20", "2026-10-26");
   raw.activeHolds = [{ start: "2026-10-20", end: "2026-10-26" }];
   raw.currentHold = structuredClone(raw.activeHolds[0]);
+  assert.throws(() => automaticHoldingEvidence(raw, config(), NOW), /selected_hold_not_current_saved_controls/);
+  raw.currentHold = null; // Scheduled periods require blank current controls.
   assert.throws(() => automaticHoldingEvidence(raw, config(), NOW), /holding_historical_registration_excluded/);
   const obs = normalizeHoldingObservation(raw);
   const approval = { confirmed: true, reason: "Synthetic historical candidate must be rejected", approvedBy: HOLDING_AUTO_POLICY,
@@ -648,10 +651,6 @@ test("future automatic discovery rejects malformed, incomplete, unmatched, overl
       raw.history.push(creation("2026. 10. 08. 10:00", "2026-11-01", "2026-11-07"));
       raw.activeHolds.push({ start: "2026-11-01", end: "2026-11-07" });
     }],
-    ["over allowance", raw => {
-      raw.activeHolds[0].end = "2027-01-01";
-      raw.history[2].changes[1].after = "2027-01-01";
-    }],
   ];
   for (const [name, mutate] of cases) await t.test(name, () => {
     const raw = scheduledAutomaticEvidence();
@@ -732,4 +731,99 @@ test("future same-event replay and edited-period replay cannot produce a second 
   assert.equal(h.posts.length, 1);
   assert.equal(h.db.creates.length, 3);
   assert.equal(h.db.docs.get(`holdingNoticeClaims/${h.plan.id}`).status, "delivered");
+});
+
+test("same source row is scoped to the member, issuance and creation, not the display name", () => {
+  const plan = planFor();
+  assert.equal(holdingOperatorNoticeId({ ...plan, memberName: "테스트회원2" }), plan.id);
+  const ids = [plan, { ...plan, memberId: "902" }, { ...plan, issuanceFingerprint: "a".repeat(64) },
+    { ...plan, creationEvidenceFingerprint: "b".repeat(64) }].map(holdingOperatorNoticeId);
+  assert.equal(new Set(ids).size, 4);
+});
+
+test("two concurrent schedules are held; their expiry is not a new registration or the later third period", () => {
+  const first = new Date("2026-11-09T05:00:00Z"), raw = scheduledAutomaticEvidence(first);
+  raw.activeHolds = [{ start: "2026-11-13", end: "2026-11-23" }, { start: "2026-12-04", end: "2026-12-14" }];
+  raw.history.splice(2, raw.history.length, ...raw.activeHolds.map(p => creation("2026. 11. 09. 13:28", p.start, p.end)));
+  assert.throws(() => planFor(raw, config(), first), /single_current_creation_required/);
+  const ended = new Date("2026-12-14T15:05:00Z");
+  raw.observedAt = ended.toISOString();
+  assert.throws(() => planFor(raw, config(), ended), /current_controls_required/);
+  const now = new Date("2026-12-15T10:20:00Z");
+  raw.observedAt = now.toISOString();
+  raw.history.push(creation("2026. 12. 15. 19:14", "2026-12-16", "2026-12-25"));
+  raw.activeHolds.push({ start: "2026-12-16", end: "2026-12-25" });
+  const proof = automaticHoldingEvidence(raw, config(), now);
+  assert.equal(new Set(proof.live.holds.map(h => h.id)).size, 3);
+  assert.equal(proof.selected.registeredAt, "2026-12-15T10:14:00.000Z");
+  assert.equal(proof.live.summary.usedDays, 32);
+  assert.equal(planFor(raw, config(), now).creationEvidenceFingerprint, proof.selected.id);
+});
+
+test("a suffix needs live proof on both reads and never overrides recipient exclusion", async () => {
+  const now = new Date("2026-12-16T02:00:00Z"), raw = evidence(now), member = { ...MEMBER, name: "김가상" };
+  raw.memberName = "김가상2";
+  raw.currentHold = { start: "2026-12-16", end: "2026-12-18" };
+  raw.activeHolds = [raw.currentHold];
+  raw.history[2] = creation("2026. 12. 16. 00:00", raw.currentHold.start, raw.currentHold.end);
+  const { approval } = automaticHoldingEvidence(raw, config(), now);
+  const make = () => verifiedOperatorHoldingPlan(raw, member, { ...approval, memberPhone: member.phone }, now);
+  assert.throws(make, /identity_mismatch/);
+  raw.nativeBinding = { memberId: member.memberId, studioId: member.studioId, nativeName: raw.memberName,
+    userTicketId: "801", ticketName: raw.ticketName, holdId: "701", ...raw.currentHold,
+    profileHash: holdingFingerprint([member.memberId, member.name, member.phone]) };
+  const plan = make(), h = harness({ raw, plan });
+  h.db.docs.set("memberProfiles/901", member);
+  assert.equal(plan.variables["#{이름}"], member.name);
+  assert.equal(plan.sourceEvidence.memberName, raw.memberName);
+  await assert.rejects(h.run({ now: () => now, readLatest: async () => ({ ...raw, nativeBinding: null }) }), /identity_mismatch/);
+  const key = "syntheticRecipientExclusions/" + member.phone;
+  h.db.docs.set(key, { reason: "blocked_recipient" });
+  await assert.rejects(h.run({ now: () => now }), /blocked_recipient/);
+  assertUnclaimed(h);
+  h.db.docs.delete(key);
+  assert.equal((await h.run({ now: () => now })).deliveryComplete, true);
+  await assert.rejects(h.run({ now: () => now }), /prior_holding/);
+  assert.equal(h.posts.length, 1);
+});
+
+test("a refreshed overage from before cutover cannot promote or claim", async () => {
+  const now = new Date("2026-12-16T02:00:00.000Z"), raw = scheduledAutomaticEvidence(now);
+  raw.activeHolds = [{ start: "2026-12-17", end: "2027-03-01" }];
+  raw.history[2] = creation("2026. 12. 15. 23:59", "2026-12-17", "2027-03-01");
+  assert.throws(() => automaticHoldingEvidence(raw, config(), now), /prior_review_no_backfill/);
+  const { approval } = automaticHoldingReadback(raw, config(), now);
+  const plan = verifiedOperatorHoldingPlan(raw, MEMBER, { ...approval, memberPhone: MEMBER.phone }, now);
+  const h = harness({ raw, plan });
+  await assert.rejects(h.run({ now: () => now }), /prior_review_no_backfill/);
+  await assert.rejects(h.run({ now: () => now, automatic: false }), /manual_expansion_not_authorized/);
+  assertUnclaimed(h);
+});
+
+test("verified future overage at cutover uses the same claim exactly once", async () => {
+  const now = new Date("2026-12-16T02:00:00.000Z"), raw = scheduledAutomaticEvidence(now);
+  raw.activeHolds = [{ start: "2026-12-17", end: "2027-03-01" }];
+  raw.history[2] = creation("2026. 12. 16. 00:00", "2026-12-17", "2027-03-01");
+  assert.throws(() => planFor(raw, config(), now), /holding_native_binding_required/);
+  raw.nativeBinding = { memberId: MEMBER.memberId, studioId: MEMBER.studioId, nativeName: MEMBER.name,
+    userTicketId: "801", ticketName: raw.ticketName, holdId: "701", ...raw.activeHolds[0],
+    profileHash: holdingFingerprint([MEMBER.memberId, MEMBER.name, MEMBER.phone]) };
+  const plan = planFor(raw, config(), now);
+  assert.equal(plan.summary.overageDays, 2);
+  assert.match(plan.message, /초과 2일/);
+  const h = harness({ raw, plan });
+  const changed = structuredClone(raw);
+  changed.nativeBinding.userTicketId = "802";
+  await assert.rejects(h.run({ now: () => now, readLatest: async () => changed }), /live_ticket_changed/);
+  assertUnclaimed(h);
+  assert.equal((await h.run({ now: () => now })).deliveryComplete, true);
+  await assert.rejects(h.run({ now: () => now }), /prior_holding/);
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.db.docs.get(`holdingNoticeClaims/${plan.id}`).status, "delivered");
+  const reconcile = next => reconcileExistingHoldingAttempt({ db: h.db, plan: next, request: h.request });
+  assert.equal((await reconcile(plan)).deliveryComplete, true);
+  await assert.rejects(reconcile(planFor(changed, config(), now)), /prior_claim_reconciliation_required/);
+  h.db.docs.get(`holdingNoticeClaims/${plan.id}`).nativeIdentity = "a".repeat(64);
+  await assert.rejects(reconcile(plan), /prior_claim_reconciliation_required/);
+  assert.equal(h.posts.length, 1);
 });

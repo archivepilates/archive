@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finishedHoldingDiscovery, reportHoldingReviewOnce } from "../lib/holding-review-notifications.mjs";
+import { finishedHoldingDiscovery, reportHoldingReviewOnce, holdingDiscoveryReviewWarnings } from "../lib/holding-review-notifications.mjs";
 import { HOLDING_SOURCE } from "../lib/studiomate-holding-source.mjs";
 
 const NOW = new Date("2026-10-26T04:00:00.000Z");
@@ -98,4 +98,18 @@ test("ambiguous child result or transport error stays claimed and cannot resend"
     assert.equal(mails, 1);
     assert.equal([...db.docs.values()][0].status, "claimed_no_retry");
   }
+});
+
+test("current unresolved discovery is visible without activating historical or unsafe sends", () => {
+  const base = { sourceImportId: "current", downloadedAt: "2026-12-15T10:00:00Z" };
+  const blocked = { ...base, status: "review", transition: "entered", jobId: "job", reason: "native_member_phone_match_required" };
+  const others = [{ ...blocked, transition: "left" }, { ...blocked, baselineOnly: true },
+    { ...blocked, sourceImportId: "old" }, { ...blocked, status: "pending" }];
+  const warnings = holdingDiscoveryReviewWarnings([blocked, ...others], base);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].discoveryOnly, true);
+  assert.equal(warnings[0].memberId, undefined);
+  const previous = holdingDiscoveryReviewWarnings([{ ...blocked, reason: "holding_prior_review_no_backfill" },
+    { ...blocked, reason: "unstructured message" }], base);
+  assert.deepEqual(previous.map(r => r.reason), ["holding_prior_review_no_backfill", "holding_readback_review_required"]);
 });

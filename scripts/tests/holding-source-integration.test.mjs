@@ -10,7 +10,7 @@ test("hourly import keeps the holding sidecar opt-in and nonfatal to unrelated m
   assert.match(source, /if \(process\.env\.STUDIOMATE_HOLDING_SOURCE_SCAN === "enabled"\)/);
   assert.match(source, /runStep\("holdingSource", \["scripts\/run-studiomate-holding-sync\.mjs", "--from-roster", "--apply"\]\)/);
   assert.match(source, /if \(holdingRosterReady\(steps\)\)/);
-  assert.match(source, /const sidecars = new Set\(\["staffEmployment", "holdingSource"\]\)/);
+  assert.match(source, /const sidecars = new Set\(\["staffEmployment", "holdingSource", "classCancellationCorrection"\]\)/);
   assert.match(source, /!sidecars\.has\(step\.name\)/);
 });
 

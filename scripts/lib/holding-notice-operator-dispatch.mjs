@@ -1,11 +1,12 @@
-import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID, holdingTemplateIssue } from "./holding-allowance-notice.mjs";
+import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID, holdingTemplateIssue, holdingBalanceVariable } from "./holding-allowance-notice.mjs";
 import { randomUUID } from "node:crypto";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./member-dispatch-window.mjs";
 import { holdingFingerprint, normalizeHoldingObservation } from "./studiomate-holding-source.mjs";
 import { completeProviderRows } from "./holding-notice-test-dispatch.mjs";
-import { calculateLiveHolding, verifyHoldingAtDispatch } from "./holding-notice-live-readback.mjs";
+import { calculateLiveHolding, verifyHoldingAtDispatch, HOLDING_EXPANDED_FROM } from "./holding-notice-live-readback.mjs";
 import { HOLDING_AUTO_EVENTS, automaticHoldingEventIssue } from "./holding-notice-automatic.mjs";
 import { readHoldingMemberProfile } from "./holding-member-identity.mjs";
+import { holdingNativeIdentity, verifyHoldingBinding } from "./holding-native-binding.mjs";
 import { HOLDING_MEMO_POLICY, HOLDING_ACCEPTANCE_MEMO_POLICY, holdingMemoAcceptanceFingerprint, hasHoldingMemoAcceptance } from "./holding-delivery-memo.mjs";
 import { holdingOperatorNoticeId, holdingPeriodChangeFingerprint } from "./holding-notice-identity.mjs";
 
@@ -24,6 +25,7 @@ function sameChangeMetadata(row, source, claim = false) {
 function safeQuietHolding(row, plan) {
   const proof = Array.isArray(row?.dispatchDeferrals) ? row.dispatchDeferrals.at(-1) : null;
   return row?.candidateId === plan.id && row.status === "deferred" && row.attempts === 0
+    && row.nativeIdentity === plan.nativeIdentity && row.bindingHash === plan.bindingHash
     && typeof row.dispatchToken === "string" && row.dispatchToken.length > 0 && proof != null
     && row.providerOutcome === "quiet_deferred_no_transport" && !row.solapiMessageId
     && row.memberId === plan.memberId && row.memberPhone === plan.memberPhone
@@ -43,6 +45,8 @@ function knownOtherHoldingSend(row, plan) {
   if (row.id !== expected || row.candidateId !== expected || row.sendId !== expected || row.isTest !== false ||
       row.issuanceFingerprint !== plan.issuanceFingerprint ||
       !normalizeHoldingObservation(plan.sourceEvidence).history.some(history => history.fingerprint === row.creationEvidenceFingerprint)) return false;
+  if (row.nativeIdentity && (row.creationEvidenceFingerprint === plan.creationEvidenceFingerprint
+    ? row.nativeIdentity !== plan.nativeIdentity : row.nativeIdentity === plan.nativeIdentity)) return false;
   if (row.noticePurpose === "holding_period_change") {
     let changes;
     try { changes = calculateLiveHolding(plan.sourceEvidence, { now: new Date(plan.observedAt) }).periodChanges; } catch { return false; }
@@ -63,7 +67,10 @@ export function verifiedOperatorHoldingPlan(raw, member, approval, now = new Dat
     { creationEvidenceFingerprint: approval?.creationEvidenceFingerprint, now });
   if (!current) throw new Error("approved_current_hold_required");
   if (obs.studioId !== "5330" || member?.memberId !== obs.memberId || member.studioId !== obs.studioId ||
-      member.name !== obs.memberName || !/^01[016789]\d{7,8}$/.test(member.phone || "")) throw new Error("operator_member_identity_mismatch");
+      (!raw.nativeBinding && member.name !== obs.memberName) ||
+      !/^01[016789]\d{7,8}$/.test(member.phone || "")) throw new Error("operator_member_identity_mismatch");
+  const binding = raw.nativeBinding ? { bindingHash: verifyHoldingBinding(raw, member, current),
+    nativeIdentity: holdingNativeIdentity(raw.nativeBinding) } : {};
   const age = now.getTime() - Date.parse(obs.observedAt);
   if (!Number.isFinite(age) || age < 0 || age > 120_000) throw new Error("fresh_operator_readback_required");
   if (approval?.confirmed !== true || !approval.reason?.trim() || !approval.approvedBy?.trim() ||
@@ -82,13 +89,13 @@ export function verifiedOperatorHoldingPlan(raw, member, approval, now = new Dat
   } else if (approval.changeFingerprint != null) throw new Error("holding_notice_purpose_invalid");
   const id = holdingOperatorNoticeId({ ...identity, ...changeFields });
   const variables = {
-    "#{이름}": obs.memberName, "#{수강권명}": obs.ticketName,
+    "#{이름}": member.name, "#{수강권명}": obs.ticketName,
     "#{홀딩시작일}": current.start, "#{홀딩종료일}": current.end,
     "#{이번홀딩일수}": String((Date.parse(current.end) - Date.parse(current.start)) / 86_400_000 + 1),
     "#{전체홀딩일수}": String(summary.totalDays), "#{사용홀딩일수}": String(summary.usedDays),
-    "#{잔여홀딩일수}": String(summary.remainingDays),
+    "#{잔여홀딩일수}": holdingBalanceVariable(summary),
   };
-  return { id, memberId: obs.memberId, memberName: obs.memberName, memberPhone: member.phone, studioId: obs.studioId,
+  return { id, ...binding, memberId: obs.memberId, memberName: member.name, memberPhone: member.phone, studioId: obs.studioId,
     summary, variables, observationFingerprint: obs.observationFingerprint, issuanceFingerprint: obs.issuanceFingerprint,
     creationEvidenceFingerprint: current.id, observedAt: obs.observedAt, sourceDate: current.start,
     message: HOLDING_NOTICE_TEMPLATE.content.replace(/#\{[^}]+\}/g, key => variables[key]),
@@ -130,6 +137,8 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
     if (issue) throw new Error(issue);
     const verified = verifiedOperatorHoldingPlan(plan.sourceEvidence, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
     if (holdingFingerprint(verified) !== holdingFingerprint(plan)) throw new Error("operator_plan_changed_after_approval");
+    if (!automatic && (plan.summary.overageDays || plan.bindingHash))
+      throw new Error("holding_manual_expansion_not_authorized");
     // The whole holding-template family is audited, not just this version or this execution date.
     const params = new URLSearchParams({ to: plan.memberPhone, type: "ATA", dateType: "CREATED", limit: "500",
       startDate: "2026-10-06T00:00:00+09:00", endDate: now().toISOString() });
@@ -181,7 +190,9 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
       } else if (config?.autoSendEnabled !== false || config?.canonicalSourcePromoted !== false || config?.templateId !== HOLDING_NOTICE_TEMPLATE_ID)
         throw new Error("operator_dispatch_requires_separate_inactive_automation");
       const profile = await readHoldingMemberProfile({ db, memberId: plan.memberId, reader: tx });
-      if (!profile || profile.memberId !== plan.memberId || profile.name !== plan.memberName || profile.phone !== plan.memberPhone || profile.studioId !== plan.studioId)
+      if (!profile || profile.memberId !== plan.memberId || profile.name !== plan.memberName || profile.phone !== plan.memberPhone || profile.studioId !== plan.studioId ||
+          profile.status === "merged" || profile.externalActionEligible === false ||
+          profile.canonicalMemberId && profile.canonicalMemberId !== plan.memberId || profile.mergedInto && profile.mergedInto !== plan.memberId)
         throw new Error("operator_member_changed");
       const exclusion = await recipientIssue(tx, profile);
       if (exclusion) throw new Error(exclusion);
@@ -190,7 +201,8 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
         const current = (await tx.get(db.doc(`alimtalkSends/${old.id}`))).data();
         const claim = (await tx.get(db.doc(`holdingNoticeClaims/${row.id}`))).data();
         if (!knownOtherHoldingSend(current, plan) || holdingFingerprint(current) !== holdingFingerprint(row) ||
-            claim?.status !== "delivered" || claim.solapiMessageId !== row.solapiMessageId)
+            claim?.status !== "delivered" || claim.solapiMessageId !== row.solapiMessageId ||
+            claim.nativeIdentity !== row.nativeIdentity || claim.bindingHash !== row.bindingHash)
           throw new Error("prior_holding_claim_reconciliation_required");
       }
       const existing = [];
@@ -227,6 +239,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
         holdingMemoPolicy: memoPolicy, holdingMemoStatus: memoPolicy === HOLDING_MEMO_POLICY ? "waiting_delivery" : "waiting_acceptance",
         holdingMemoRanges: calculateLiveHolding(plan.sourceEvidence, {now:now()}).holds.map(({start,end})=>({start,end})) });
       write(claimRef, { dispatchToken, dispatchDeferrals, candidateId: plan.id, memberId: plan.memberId, memberPhone: plan.memberPhone,
+        ...(plan.bindingHash ? { bindingHash: plan.bindingHash, nativeIdentity: plan.nativeIdentity } : {}),
         issuanceFingerprint: plan.issuanceFingerprint, creationEvidenceFingerprint: plan.creationEvidenceFingerprint,
         ...(plan.noticePurpose === "holding_period_change" ? { noticePurpose: plan.noticePurpose, changeFingerprint: plan.changeFingerprint,
           originalNoticeId: plan.originalNoticeId } : {}),
@@ -272,6 +285,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
         const candidate = (await tx.get(candidateRef)).data();
         if (!current || current.solapiMessageId !== receipt.solapiMessageId || claim?.solapiMessageId !== receipt.solapiMessageId ||
             !candidate || !sameChangeMetadata(candidate, current) || !sameChangeMetadata(claim, current, true) ||
+            [current, candidate, claim].some(r => r.nativeIdentity !== plan.nativeIdentity || r.bindingHash !== plan.bindingHash) ||
             current.holdingMemoPolicy !== memoPolicy || current.id !== plan.id || current.memberId !== plan.memberId ||
             current.memberPhone !== plan.memberPhone || current.message !== plan.message ||
             holdingMemoAcceptanceFingerprint(current) !== holdingMemoAcceptanceFingerprint({...plan,templateCode:HOLDING_NOTICE_TEMPLATE_ID,...receipt}))
@@ -363,12 +377,12 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
     const candidate = (await tx.get(candidateRef)).data(), claim = (await tx.get(claimRef)).data();
     const identityKeys = ["id", "candidateId", "sendId", "memberId", "memberPhone", "studioId", "templateCode", "isTest",
       "message", "variables", "issuanceFingerprint", "creationEvidenceFingerprint", "payload", "observedAt", "solapiMessageId", "holdingMemoPolicy",
-      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId"];
+      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId", "nativeIdentity", "bindingHash"];
     if (!current || identityKeys.some(key => holdingFingerprint(current[key] ?? null) !== holdingFingerprint(ledger[key] ?? null)) ||
         !candidate || !claim || candidate.candidateId !== id || claim.candidateId !== id ||
         !sameChangeMetadata(candidate, current) || !sameChangeMetadata(claim, current, true) ||
         claim.solapiMessageId !== current.solapiMessageId || [candidate,claim].some(other=>
-          ["memberId","memberPhone","issuanceFingerprint","creationEvidenceFingerprint"].some(key=>other[key]!==current[key])))
+          ["memberId","memberPhone","issuanceFingerprint","creationEvidenceFingerprint","nativeIdentity","bindingHash"].some(key=>other[key]!==current[key])))
       throw new Error("holding_receipt_ledger_changed");
     const needsAcceptance = current.holdingMemoPolicy===HOLDING_ACCEPTANCE_MEMO_POLICY &&
       current.holdingMemoStatus==="waiting_acceptance" && !current.holdingMemoAcceptedMessageId;
@@ -405,7 +419,20 @@ export async function reconcileExistingHoldingAttempt({ db, stamp, plan, request
   if ([candidate, send, claim].every(row => safeQuietHolding(row, plan)) &&
       candidate.dispatchToken === send.dispatchToken && send.dispatchToken === claim.dispatchToken &&
       sameChangeMetadata(candidate, plan) && sameChangeMetadata(send, plan) && sameChangeMetadata(claim, plan, true)) return null;
+  // A delivered, previously unbound original is a receipt, not permission to replay it.
+  // A subsequent edit has its own key and must still pass the current live binding twice.
+  const deliveredOriginal = !plan.noticePurpose && !!plan.nativeIdentity &&
+    [candidate, send, claim].every(row => row && row.nativeIdentity === undefined &&
+      row.bindingHash === undefined && row.noticePurpose === undefined && row.changeFingerprint === undefined) &&
+    send.status === "done" && send.providerStatus === "COMPLETE" && send.providerStatusCode === "4000" &&
+    candidate.status === "sent" && claim.status === "delivered" &&
+    send.holdingMemoStatus !== "waiting_acceptance" &&
+    (Date.parse(send.observedAt) < Date.parse(HOLDING_EXPANDED_FROM) ||
+      (send.summary?.overageDays === 0 && send.variables?.["#{이름}"] === plan.memberName &&
+        Date.parse(send.observedAt) < Date.parse(plan.observedAt)));
   const matches = row => row && row.memberId === plan.memberId && row.memberPhone === plan.memberPhone &&
+    (deliveredOriginal || (row.nativeIdentity === plan.nativeIdentity && row.bindingHash === send?.bindingHash &&
+      (!plan.nativeIdentity || /^[a-f0-9]{64}$/.test(row.bindingHash)))) &&
     row.issuanceFingerprint === plan.issuanceFingerprint && row.creationEvidenceFingerprint === plan.creationEvidenceFingerprint &&
     (row.noticePurpose || null) === (plan.noticePurpose || null) && (row.changeFingerprint || null) === (plan.changeFingerprint || null) &&
     row.candidateId === plan.id;
