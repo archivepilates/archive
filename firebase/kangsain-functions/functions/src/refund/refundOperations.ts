@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { corroboratedOwners, matchesSoleStoredProfile, sameMemberDisplayName } from "../utils/memberDisplayName";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { Timestamp } from "firebase-admin/firestore";
 import { db } from "../config/firebase";
@@ -53,7 +54,7 @@ export async function getRefundMemberTicketsHandler(request: CallableRequest): P
     return { ok: true, candidates };
   }
   const member = memberId
-    ? await resolveMemberById(staff, memberId)
+    ? await resolveMemberById(staff, memberId, memberName, memberPhone)
     : await resolveMember(staff, memberName, memberPhone);
   const tickets = (member.profile.activeTickets || [])
     .filter(isCurrentRefundCandidateTicket)
@@ -401,11 +402,11 @@ function calculateFromTicket(input: RefundPreviewInput, ticket: ActiveTicket, me
 
 async function resolvePreviewMember(staff: StaffDoc, input: RefundPreviewInput): Promise<ResolvedRefundMember> {
   return input.memberId
-    ? resolveMemberById(staff, input.memberId)
+    ? resolveMemberById(staff, input.memberId, input.memberName, input.memberPhone)
     : resolveMember(staff, input.memberName, input.memberPhone);
 }
 
-async function resolveMemberById(staff: StaffDoc, memberId: string): Promise<ResolvedRefundMember> {
+async function resolveMemberById(staff: StaffDoc, memberId: string, memberName: string, memberPhone: string): Promise<ResolvedRefundMember> {
   const snapshot = await db.collection("memberProfiles").doc(memberId).get();
   if (!snapshot.exists) throw new AppError("NOT_FOUND", "선택한 회원카드를 찾지 못했습니다.");
   const profile = snapshot.data() as MemberProfileDoc & Record<string, unknown>;
@@ -414,7 +415,19 @@ async function resolveMemberById(staff: StaffDoc, memberId: string): Promise<Res
   if (member.memberId !== memberId) {
     throw new AppError("INVALID_ARGUMENT", "회원카드가 병합되었습니다. 이름으로 다시 검색해 선택하세요.");
   }
-  requireMemberPhone(member.profile.phone);
+  const phone = requireMemberPhone(member.profile.phone);
+  if (memberPhone && memberPhone !== phone) throw new AppError("INVALID_ARGUMENT", "회원 연락처를 다시 확인하세요.");
+  if (memberName && normalizeName(memberName) !== normalizeName(member.profile.name)) {
+    if (!sameMemberDisplayName(member.profile.name, memberName) || memberPhone !== phone)
+      throw new AppError("INVALID_ARGUMENT", "회원 이름과 전체 연락처를 다시 확인하세요.");
+    const profiles = db.collection("memberProfiles");
+    const exact = await profiles.where("phone", "in", phoneLookupValues(phone)).limit(2).get();
+    const cohort = await profiles.where("phoneLast4", "==", phone.slice(-4)).limit(21).get();
+    const owners = corroboratedOwners(exact.docs, cohort.docs, phone);
+    if (owners[0]?.data()?.name !== member.profile.name ||
+        !matchesSoleStoredProfile(owners, { studioId: staff.studioId, memberId, name: memberName, phone }))
+      throw new AppError("INVALID_ARGUMENT", "회원번호와 전체 연락처를 다시 확인하세요.");
+  }
   return member;
 }
 

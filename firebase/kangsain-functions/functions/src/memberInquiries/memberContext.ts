@@ -1,3 +1,5 @@
+import { corroboratedOwners, matchesSoleStoredProfile, sameMemberDisplayName } from '../utils/memberDisplayName';
+
 const phone = (value: unknown) => String(value || '').replace(/[()\s-]/g,'').replace(/^\+?82/,'0');
 const name = (value: unknown) => String(value || '').normalize('NFC').replace(/\s+/g,'');
 const iso = (value: any): string | null => {
@@ -17,6 +19,19 @@ export async function readInquiryMemberContext(db: any, row: Record<string, any>
   const snapshot=await db.collection('memberProfiles').where('phone','in',phones).limit(21).get();
   if(snapshot.size===21)return {...result,status:'ambiguous',coverage:{...result.coverage,profilesLimited:true}};
   const matches=new Map<string,any>();
+  const possibleAlias=snapshot.docs.some((doc:any)=>{
+    const p=doc.data();
+    return p.studioId===row.studioId && name(p.name)!==expectedName && sameMemberDisplayName(p.name,row.memberName);
+  });
+  if(possibleAlias){
+    if(snapshot.size!==1)return {...result,status:'ambiguous'};
+    if(!row.memberId)return {...result,status:'incomplete'};
+    const cohort=await db.collection('memberProfiles').where('phoneLast4','==',normalized.slice(-4)).limit(21).get();
+    const owners=corroboratedOwners(snapshot.docs,cohort.docs,normalized);
+    if(!matchesSoleStoredProfile(owners,{studioId:row.studioId,memberId:row.memberId,phone:normalized,name:row.memberName}))
+      return {...result,status:'incomplete'};
+    matches.set(row.memberId,owners[0].data());
+  }
   const consistent=(profile:any)=>profile?.studioId===row.studioId&&phone(profile.phone)===normalized&&name(profile.name)===expectedName;
   for(const doc of snapshot.docs){
     let profile=doc.data(),id=doc.id;

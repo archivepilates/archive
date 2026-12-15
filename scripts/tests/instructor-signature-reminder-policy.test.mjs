@@ -70,6 +70,29 @@ function rejectsLive(f, suffix) {
   });
 }
 
+test("only the native label may differ; exact signed recipient, owner and ticket are required", () => {
+  const f = liveFixture();
+  f.job.memberName = f.registration.memberName = f.live.document.recipientName = "가상강사";
+  f.registration.evidence.ticketId = "567";
+  f.plan = planInstructorSignatureReminder(f);
+  f.live.member.name = "가상강사2";
+  f.live.member.phoneMatchCount = 1;
+  f.live.ticket.userTicketId = "567";
+  assert.doesNotThrow(()=>assertInstructorSignatureReminderLive(f));
+  for (const ticketId of [undefined, "568"]) {
+    f.registration.evidence.ticketId = ticketId;
+    f.plan = planInstructorSignatureReminder(f);
+    assert.throws(()=>assertInstructorSignatureReminderLive(f));
+  }
+  f.registration.evidence.ticketId = "567";
+  f.plan = planInstructorSignatureReminder(f);
+  f.live.member.phoneMatchCount = 2;
+  assert.throws(()=>assertInstructorSignatureReminderLive(f));
+  f.live.member.phoneMatchCount = 1;
+  f.live.document.recipientName += "2";
+  assert.throws(()=>assertInstructorSignatureReminderLive(f));
+});
+
 test("exports the versioned policy and exact SMS-only plan without a contract/admin URL", () => {
   const f = fixture(), before = structuredClone(f), p = planInstructorSignatureReminder(f);
   assert.equal(INSTRUCTOR_SIGNATURE_REMINDER_POLICY, POLICY);

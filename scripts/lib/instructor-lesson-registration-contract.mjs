@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sameVerifiedMember } from "./member-display-name.mjs";
 
 export const INSTRUCTOR_LESSON_TICKET_NAME = "강사레슨 (2T)";
 export const INSTRUCTOR_LESSON_TICKET_PRICE = 70_000;
@@ -27,6 +28,18 @@ export function isInstructorLessonWaitlist(value) {
 
 export function normalizeInstructorLessonName(value) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+// Search must already be unique by full phone in both the screen and the native result.
+export function matchesReturningInstructor(job, lookup, detailId) {
+  const selected = lookup.matches[0];
+  const actualName = normalizeInstructorLessonName(selected?.name);
+  if (lookup.matches.length !== 1 || !actualName || actualName !== lookup.apiMemberName ||
+      lookup.apiMemberId !== detailId || (job.studiomateMemberId && job.studiomateMemberId !== detailId)) return false;
+  if (actualName === normalizeInstructorLessonName(job.memberName)) return true;
+  return job.studioId === "5330" && sameVerifiedMember({
+    memberId: job.studiomateMemberId, name: job.memberName, phone: normalizeInstructorLessonPhone(job.memberPhone),
+  }, { memberId: detailId, name: actualName, phone: normalizeInstructorLessonPhone(selected.phone) }, lookup.apiPhoneMatchCount);
 }
 
 export function instructorLessonRegistrationId(studioId, phone, lessonDate) {

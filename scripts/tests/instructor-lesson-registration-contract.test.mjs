@@ -7,6 +7,7 @@ import {
   buildInstructorMemberDocumentName,
   deriveInstructorLessonRegistrationState,
   exactMemberCandidates,
+  matchesReturningInstructor,
   instructorLessonRegistrationId,
   isInstructorMemberEformOrphan,
   isInstructorMemberGrade,
@@ -27,6 +28,17 @@ test("강사레슨 등록키는 스튜디오·전화번호·수강일이 같으�
     instructorLessonRegistrationId("5330", "010-1234-5678", "2026-09-12"),
     instructorLessonRegistrationId("5330", "010-1234-5678", "2026-09-13"),
   );
+});
+
+test("returning instructor: suffix requires bound ID, unique full phone and exact API/UI agreement", () => {
+  const job = { studioId: "5330", memberName: "가상강사", memberPhone: "01000000000", studiomateMemberId: "45" };
+  const result = { apiMemberId: "45", apiMemberName: "가상강사2", apiPhoneMatchCount: 1,
+    matches: [{ name: "가상강사2", phone: "010-0000-0000" }] };
+  assert.ok(matchesReturningInstructor(job, result, "45"));
+  for (const patch of [{apiPhoneMatchCount:2},{apiMemberId:"46"},{apiMemberName:"가상강사3"},
+    {matches:[...result.matches,...result.matches]}]) assert.ok(!matchesReturningInstructor(job, {...result,...patch}, "45"));
+  for (const patch of [{memberPhone:"01000000001"},{studiomateMemberId:""},{memberName:"다른회원"}])
+    assert.ok(!matchesReturningInstructor({...job,...patch}, result, "45"));
 });
 
 test("회원 판정은 이름이 아니라 휴대폰번호 정확 일치를 사용한다", () => {

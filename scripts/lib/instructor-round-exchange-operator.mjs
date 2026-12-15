@@ -1,3 +1,4 @@
+import { sameMemberDisplayName } from "./member-display-name.mjs";
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -252,7 +253,7 @@ function validateNativeProof(proof, scope, binding, memberId, ticketId, now) {
     && fresh(checked, clock(now)) && fresh(started, clock(now)) && started <= checked, 'NATIVE_PROOF_STALE_OR_WRONG_SCOPE');
   const identity = person.member, member = identity?.member;
   requireEvidence(identity?.status === 'verified' && identity.reason === 'exact_phone_match' && identity.matchCount === 1
-    && member?.memberId === memberId && phone(member.phone) === binding.memberPhone && name(member.name) === binding.memberName
+    && member?.memberId === memberId && phone(member.phone) === binding.memberPhone && sameMemberDisplayName(name(member.name), binding.memberName)
     && member.inactive === false && isInstructorMemberGrade(member.memberGrade), 'NATIVE_MEMBER_NOT_VERIFIED');
   const read = person.ticketRead, tickets = read?.tickets;
   requireEvidence(read?.status === 'verified' && read.reason === 'complete_native_ticket_list' && Array.isArray(tickets)

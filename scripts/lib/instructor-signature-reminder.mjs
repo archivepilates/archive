@@ -1,3 +1,4 @@
+import { sameVerifiedMember } from "./member-display-name.mjs";
 import { createHash } from "node:crypto";
 import { contractReminderDispatchWindow } from "./contract-signature-reminder-window.mjs";
 import { INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID } from "./instructor-lesson-registration-contract.mjs";
@@ -153,7 +154,10 @@ export function assertInstructorSignatureReminderLive({ job, registration, plan,
     || doc.recipientName !== current.memberName || doc.recipientPhone !== current.memberPhone || doc.recipientCount !== 1
     || !Number.isFinite(instant(doc.expiresAt)) || instant(doc.expiresAt) <= ms
     || held(doc)) fail("instructor_signature_reminder_document_unverified");
-  if (member.verified !== true || member.memberId !== current.memberId || member.name !== current.memberName
+  if (member.verified !== true || member.memberId !== current.memberId
+    || (member.name !== current.memberName && (!nativeId(ticket.userTicketId) ||
+      String(registration.evidence?.ticketId ?? "") !== ticket.userTicketId ||
+      !sameVerifiedMember({ memberId: current.memberId, name: current.memberName, phone: current.memberPhone }, member, member.phoneMatchCount)))
     || member.phone !== current.memberPhone || member.memberGrade !== "강사회원" || member.inactive !== false
     || (member.studioId != null && member.studioId !== current.studioId)) fail("instructor_signature_reminder_member_unverified");
   if (ticket.verified !== true || ticket.memberId !== current.memberId || ticket.lessonDate !== current.lessonDate

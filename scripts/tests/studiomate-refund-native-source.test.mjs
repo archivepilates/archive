@@ -43,6 +43,18 @@ function fixture() {
   return { job, memberResult, ticketRead, ticket };
 }
 
+test("a refund display alias cannot substitute for exact member, issuance or payment evidence", () => {
+  const { job, memberResult, ticketRead, ticket } = fixture();
+  job.memberName = "가상회원";
+  memberResult.member.name = "가상회원2";
+  assert.equal(assertNativeRefundTicketSource(job,memberResult,ticketRead).studiomateMemberId,"101");
+  for(const patch of [{studiomateMemberId:undefined},{studiomateMemberId:"102"},{memberPhone:"01000000001"}])
+    assert.throws(()=>assertNativeRefundTicketSource({...job,...patch},memberResult,ticketRead));
+  assert.throws(()=>assertNativeRefundTicketSource(job,{...memberResult,matchCount:2},ticketRead));
+  ticket.payment.paidAmount = 1;
+  assert.throws(()=>assertNativeRefundTicketSource(job,memberResult,ticketRead));
+});
+
 test("native guard accepts one exact KST ticket and returns only minimal non-private proof", () => {
   const { job, memberResult, ticketRead } = fixture();
   const before = JSON.stringify({ job, memberResult, ticketRead });

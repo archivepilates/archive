@@ -1,5 +1,6 @@
 import type { AlimtalkCandidateDoc, AlimtalkCandidateType, BookingDoc, MemberProfileDoc } from "../types/models";
 import { refs } from "../firestore/refs";
+import { corroboratedOwners, matchesSoleStoredProfile, sameMemberDisplayName, storedPhoneVariants } from "../utils/memberDisplayName";
 import { ALIMTALK_MEMBER_EXCLUSION_REASONS } from "./templates";
 import { normalizeRecipientPhone } from "./testRecipients";
 import { isOutdoorGroupSurveyBooking, OUTDOOR_GROUP_SURVEY_EXCLUSION_REASON } from "../privateSurvey/groupSurveyBookingPolicy";
@@ -72,7 +73,8 @@ export async function currentAutomaticMemberExclusionReason(candidate: AlimtalkC
   const profile = profileSnap?.data();
   if (candidate.type === "reservation_open" && (
     !profile || profile.studioId !== candidate.studioId || profile.memberId !== candidate.memberId
-    || profile.name !== candidate.memberName || normalizeRecipientPhone(profile.phone || "") !== normalizeRecipientPhone(candidate.memberPhone)
+    || normalizeRecipientPhone(profile.phone || "") !== normalizeRecipientPhone(candidate.memberPhone)
+    || (profile.name !== candidate.memberName && !await verifiedReservationDisplayChange(candidate, profile))
     || (profile as MemberProfileDoc & { externalActionEligible?: boolean }).externalActionEligible === false
   )) return "예약 오픈 수신자 원본 변경 확인 필요";
   const staffIssue = automaticMemberExclusionReason(
@@ -87,6 +89,17 @@ export async function currentAutomaticMemberExclusionReason(candidate: AlimtalkC
   const bookingId = candidate.type === "group_survey" ? String(candidate.payload?.bookingId || "") : "";
   const booking = bookingId ? (await refs.booking(bookingId).get()).data() : undefined;
   return automaticMemberProductIssue(candidate, profile, booking);
+}
+
+async function verifiedReservationDisplayChange(candidate: AlimtalkCandidateDoc, profile: MemberProfileDoc): Promise<boolean> {
+  const phone = normalizeRecipientPhone(candidate.memberPhone);
+  if (!/^010\d{8}$/.test(phone) || !storedPhoneVariants(phone).includes(candidate.memberPhone) ||
+      !sameMemberDisplayName(profile.name, candidate.memberName)) return false;
+  const exact = await refs.memberProfiles().where("phone", "in", storedPhoneVariants(phone)).limit(2).get();
+  const cohort = await refs.memberProfiles().where("phoneLast4", "==", phone.slice(-4)).limit(21).get();
+  const owners = corroboratedOwners(exact.docs, cohort.docs, phone);
+  return owners[0]?.data()?.name === profile.name &&
+    matchesSoleStoredProfile(owners, { studioId: candidate.studioId, memberId: candidate.memberId, name: candidate.memberName, phone });
 }
 
 export async function currentOutdoorGroupSurveyExclusionReason(candidate: AlimtalkCandidateDoc): Promise<string> {
