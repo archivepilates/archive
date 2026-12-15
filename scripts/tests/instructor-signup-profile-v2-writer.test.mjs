@@ -781,6 +781,7 @@ function memoOrchestrator(j, m) {
     doc: path => ref(path), runTransaction: async action => action({ get: async r => r.get(), update: (_ref,patch) => { events.push(['progress',patch]); } }) };
   const ctx = { db, Date, config: { baseUrl: BASE }, admin: { firestore: { Timestamp: { now: () => NOW } } },
     resolveStudioMateMemberId: async () => MEMBER,
+    verifiedMemoMember: async (_page, row) => ({ memberId: MEMBER, name: row.memberName }),
     assertSignupProfileV2Source: () => {}, // The actual validator is covered in the integration suite.
     instructorCompletionNativeMemo,
     applySignupProfileV2: (page, job, memberId, baseUrl, options) => applySignupProfileV2(page, job, memberId, baseUrl, { ...options, lookupApproved: false }),

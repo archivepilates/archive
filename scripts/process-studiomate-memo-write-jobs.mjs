@@ -18,6 +18,7 @@ import { applySignupProfileV2 } from "./lib/instructor-signup-profile-v2-writer.
 import { assertHoldingMemoWriteSource, holdingMemoContentPresent, assertHoldingMemoMemberProfile, pendingHoldingMemoAlerts, settleHoldingMemoAlert } from "./lib/holding-delivery-memo.mjs";
 import { preparePendingMemberOperations } from "./lib/member-operation-service.mjs";
 import { readHoldingMemberProfile } from "./lib/holding-member-identity.mjs";
+import { verifiedMemoMember } from "./lib/memo-member-identity.mjs";
 
 const require = createRequire(import.meta.url);
 const admin = require("../firebase/kangsain-functions/functions/node_modules/firebase-admin");
@@ -592,7 +593,8 @@ async function writeMemo(page, job, authorization) {
         const signedProfile = assertSignupProfileV2Source(job, source, registration);
         content = instructorCompletionNativeMemo(content, signedProfile, job.profileUpdate.memoFormat);
         profileStage='native_profile_read_or_save';
-        profileStatus = await applySignupProfileV2(page, job, studiomateMemberId, config.baseUrl, { recordProgress: async progress => {
+        const native = await verifiedMemoMember(page, job, config.baseUrl);
+        profileStatus = await applySignupProfileV2(page, { ...job, memberName: native.name }, studiomateMemberId, config.baseUrl, { recordProgress: async progress => {
           profileStage='profile_progress_claim';
           const ref=db.doc(`studiomateMemoWriteJobs/${job.jobId}`);
           await db.runTransaction(async tx=>{const snap=await tx.get(ref);if(snap.get('claimToken')!==job.claimToken||snap.get('status')!=='processing')throw new Error('Signup profile writer lease changed');
@@ -606,7 +608,8 @@ async function writeMemo(page, job, authorization) {
         } });
       } else {
         assertSignupProfileSource(job, source, registration);
-        profileStatus = await applySignupBirthDate(page, job, studiomateMemberId, config.baseUrl);
+        const native = await verifiedMemoMember(page, job, config.baseUrl);
+        profileStatus = await applySignupBirthDate(page, { ...job, memberName: native.name }, studiomateMemberId, config.baseUrl);
       }
     } catch (error) {
       const safeError = new Error(/기존 생년월일/.test(String(error?.message || ""))
@@ -662,33 +665,12 @@ async function studioMateMemoExists(page, memberId, content) {
 
 async function resolveStudioMateMemberId(page, job) {
   const current = String(job.studiomateMemberId || job.memberId || "");
-  if (/^\d+$/.test(current)) return current;
-
-  const phone = digitsOnly(job.memberPhone || "");
-  const name = String(job.memberName || "").trim();
-  const query = phone || name;
-  if (!query) throw new Error("StudioMate member id lookup requires memberPhone or memberName.");
-
-  await page.goto(new URL("/users", config.baseUrl).toString(), { waitUntil: "networkidle", timeout: 60000 });
-  await assertLoggedIn(page);
-  const search = page.locator('input[placeholder="이름 또는 전화번호로 검색"]').first();
-  if (!(await search.isVisible().catch(() => false))) throw new Error("StudioMate member search input was not found.");
-  await search.fill(query);
-  await page.waitForTimeout(1200);
-
-  const clicked = await clickSearchResult(page, { phone, name });
-  if (!clicked) {
-    throw new Error(`StudioMate member search result not found for ${name || "-"} ${phone || "-"}.`);
+  if (/^[1-9]\d*$/.test(current)) {
+    if (/^\d+$/.test(job.memberId) && String(job.memberId) !== current)
+      throw Object.assign(new Error("memo_member_id_conflict"), { nonRetryable: true });
+    return current;
   }
-  await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
-  await page.waitForTimeout(1000);
-
-  const url = new URL(page.url());
-  const resolved = url.searchParams.get("id") || "";
-  if (!/^\d+$/.test(resolved)) {
-    throw new Error(`StudioMate member search did not open a member detail page: ${page.url()}`);
-  }
-  return resolved;
+  return (await verifiedMemoMember(page, job, config.baseUrl)).memberId;
 }
 
 async function markMemberIdLookupDone(job, studiomateMemberId) {
@@ -792,24 +774,6 @@ function timestampMillis(value) {
   if (Number.isFinite(seconds)) return seconds * 1000;
   const parsed = Date.parse(String(value));
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-async function clickSearchResult(page, { phone, name }) {
-  const results = page.locator(".members .member");
-  const count = await results.count().catch(() => 0);
-  for (let index = 0; index < count; index += 1) {
-    const candidate = results.nth(index);
-    if (!(await candidate.isVisible().catch(() => false))) continue;
-    const text = await candidate.innerText().catch(() => "");
-    const textPhone = digitsOnly(text);
-    const matchesPhone = phone && textPhone.includes(phone.slice(-8));
-    const matchesName = name && text.includes(name);
-    if (matchesPhone || matchesName) {
-      await candidate.click({ timeout: 5000 });
-      return true;
-    }
-  }
-  return false;
 }
 
 async function assertLoggedIn(page) {
