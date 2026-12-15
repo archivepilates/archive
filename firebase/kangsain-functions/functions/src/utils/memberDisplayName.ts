@@ -33,21 +33,18 @@ export function storedPhoneVariants(phone: string): string[] {
   return [phone, phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3"), "+82" + phone.slice(1), "82" + phone.slice(1)];
 }
 
-// Cross-check the normalized last-four index maintained by both native and Excel imports.
-// Last four alone are never proof. An incomplete index or truncated cohort blocks a new alias.
+// A legacy card can lack phoneLast4. Cross-check the complete studio phone projection,
+// or the full snapshot already in memory during daily generation. Never cache this evidence.
 export function corroboratedOwners(
   exact: readonly ProfileDocument[], cohort: readonly ProfileDocument[], phone: string,
 ): readonly ProfileDocument[] {
-  if (exact.length !== 1 || cohort.length >= 21 || !/^010\d{8}$/.test(phone)) return [];
+  if (exact.length !== 1 || !/^010\d{8}$/.test(phone)) return [];
   const owners = cohort.filter(doc => {
-    const raw = doc.data()?.phone;
-    if (typeof raw !== "string") return true;
-    const normalized = raw.replace(/[()\s.-]/g, "").replace(/^\+?82/, "0");
-    return !/^01\d{8,9}$/.test(normalized) || normalized === phone;
+    const digits = String(doc.data()?.phone ?? "").normalize("NFKC").replace(/\D/g, "");
+    return digits === phone || digits === "82" + phone.slice(1) || digits === phone.slice(1) || digits === "82" + phone;
   });
-  const current = owners[0]?.data();
-  return owners.length === 1 && owners[0].id === exact[0].id && current?.phoneLast4 === phone.slice(-4)
-    && current.phone === exact[0].data()?.phone && current.name === exact[0].data()?.name ? owners : [];
+  return owners.length === 1 && owners[0].id === exact[0].id &&
+    owners[0].data()?.phone === exact[0].data()?.phone ? exact : [];
 }
 
 // Read-only or preflight comparison. Count the complete phone query, not just matching names.

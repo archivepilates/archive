@@ -37,7 +37,11 @@ export function matchesReturningInstructor(job, lookup, detailId) {
   if (lookup.matches.length !== 1 || !actualName || actualName !== lookup.apiMemberName ||
       lookup.apiMemberId !== detailId || (job.studiomateMemberId && job.studiomateMemberId !== detailId)) return false;
   if (actualName === normalizeInstructorLessonName(job.memberName)) return true;
-  return job.studioId === "5330" && sameVerifiedMember({
+  const owner = lookup.verifiedOwner;
+  return job.studioId === "5330" && owner?.status === "verified" && owner.reason === "exact_phone_match" &&
+    owner.matchCount === 1 && owner.member?.inactive === false && owner.member.memberId === detailId &&
+    owner.member.name === actualName && owner.member.phone === normalizeInstructorLessonPhone(selected.phone) &&
+    sameVerifiedMember({
     memberId: job.studiomateMemberId, name: job.memberName, phone: normalizeInstructorLessonPhone(job.memberPhone),
   }, { memberId: detailId, name: actualName, phone: normalizeInstructorLessonPhone(selected.phone) }, lookup.apiPhoneMatchCount);
 }

@@ -62,7 +62,7 @@ export async function runInstructorSignatureReminder({ db, id, eformPage, apply,
       readLive: async ({ job, registration }) => {
         await verifyInstructorPaidOrder(db, registration);
         const document = await readPendingInstructorSignupEvidence(documentPage, job);
-        const memberRead = await readExactStudioMateMember(api, job.memberPhone);
+        const memberRead = await readExactStudioMateMember(api, job.memberPhone, { displayName: job.memberName });
         const memberCheckedAt = now().toISOString();
         if (memberRead.status !== 'verified' || memberRead.matchCount !== 1 || memberRead.member?.inactive !== false)
           throw new Error('instructor_reminder_native_identity_unverified');

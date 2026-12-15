@@ -190,7 +190,7 @@ export async function captureStudioMateNativeApiClient(page, input = {}) {
   });
 }
 
-export async function readExactStudioMateMember(api, phone) {
+export async function readExactStudioMateMember(api, phone, { displayName, requireComplete = false } = {}) {
   const normalizedPhone = normalizeMembershipPhone(phone);
   if (!normalizedPhone) throw new Error("Invalid member phone");
   const body = await api.get(
@@ -224,6 +224,20 @@ export async function readExactStudioMateMember(api, phone) {
       matchCount: 1,
       member: null,
     });
+  }
+  // Only the known non-paginated, unmasked response is evidence for a changed display label.
+  // Historical contract callers without this option retain their exact comparisons.
+  if (requireComplete || (displayName !== undefined && cleanText(detail.name) !== displayName)) {
+    const complete = record(body) && body.can_view_members === true && body.can_view_phone === true &&
+      Object.keys(body).length === 3 && rows === body.members &&
+      rows.every(item => nativeId(item?.id) && normalizeMembershipPhone(item.mobile) &&
+        (item.studio_id == null || String(item.studio_id) === "5330"));
+    if (!complete || (detail.studio_id != null && String(detail.studio_id) !== "5330") ||
+        (detail.inactiveMember !== false && row.inactiveMember !== false) ||
+        (detail.inactiveMember != null && detail.inactiveMember !== false) ||
+        (row.inactiveMember != null && row.inactiveMember !== false)) {
+      return Object.freeze({ status: "review", reason: "member_scope_unverified", member: null });
+    }
   }
   const gradeFields = [
     "grade",

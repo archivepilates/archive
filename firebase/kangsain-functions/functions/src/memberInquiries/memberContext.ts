@@ -26,7 +26,7 @@ export async function readInquiryMemberContext(db: any, row: Record<string, any>
   if(possibleAlias){
     if(snapshot.size!==1)return {...result,status:'ambiguous'};
     if(!row.memberId)return {...result,status:'incomplete'};
-    const cohort=await db.collection('memberProfiles').where('phoneLast4','==',normalized.slice(-4)).limit(21).get();
+    const cohort=await db.collection('memberProfiles').where('studioId','==',row.studioId).select('phone').get();
     const owners=corroboratedOwners(snapshot.docs,cohort.docs,normalized);
     if(!matchesSoleStoredProfile(owners,{studioId:row.studioId,memberId:row.memberId,phone:normalized,name:row.memberName}))
       return {...result,status:'incomplete'};

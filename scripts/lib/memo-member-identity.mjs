@@ -4,7 +4,9 @@ import { captureStudioMateNativeApiClient, readExactStudioMateMember } from "./s
 // No name search. The native reader requires the list and detail IDs, names and full phones to agree.
 export async function verifiedMemoMember(page, job, baseUrl, read = async phone => {
   const api = await captureStudioMateNativeApiClient(page);
-  return readExactStudioMateMember(api, phone);
+  return readExactStudioMateMember(api, phone, {
+    displayName: job.memberName, requireComplete: !job.studiomateMemberId,
+  });
 }) {
   const reject = () => { throw Object.assign(new Error("memo_member_identity_unverified"), { nonRetryable: true }); };
   const phone = typeof job.memberPhone === "string" ? job.memberPhone.replace(/[ -]/g, "") : "";

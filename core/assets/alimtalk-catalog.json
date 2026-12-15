@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "06bbc8910eec1332483460ab34ba869aa3448c1c6ab263fe307373b076ae3e95",
+  "policyFingerprint": "8233a9917c2fe095753c03503dcc3241cae807fb1de16372eb08354969e11cab",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -54,11 +54,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates.ts",
-      "sha256": "911354c5836afeb2893d3cbd1265d7602e237b44c0225872a7fb7373285c4ea7"
+      "sha256": "1518c901dee8ec2a71f802c69feca100426de01a28e99fd5cdf29629ff7402cb"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/recipientExclusion.ts",
-      "sha256": "f655c2b9e33db703334214600031599777649bbcad55ad67ce0fcc58d18ccf8a"
+      "sha256": "a507b9ee6d39c24d31270b88b5cfe472d971ba1f36120b65e515ba20f7e5877c"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard.ts",

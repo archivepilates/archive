@@ -96,7 +96,8 @@ async function verifiedReservationDisplayChange(candidate: AlimtalkCandidateDoc,
   if (!/^010\d{8}$/.test(phone) || !storedPhoneVariants(phone).includes(candidate.memberPhone) ||
       !sameMemberDisplayName(profile.name, candidate.memberName)) return false;
   const exact = await refs.memberProfiles().where("phone", "in", storedPhoneVariants(phone)).limit(2).get();
-  const cohort = await refs.memberProfiles().where("phoneLast4", "==", phone.slice(-4)).limit(21).get();
+  if (exact.docs.length !== 1 || exact.docs[0].id !== candidate.memberId) return false;
+  const cohort = await refs.memberProfiles().where("studioId", "==", candidate.studioId).select("phone").get();
   const owners = corroboratedOwners(exact.docs, cohort.docs, phone);
   return owners[0]?.data()?.name === profile.name &&
     matchesSoleStoredProfile(owners, { studioId: candidate.studioId, memberId: candidate.memberId, name: candidate.memberName, phone });

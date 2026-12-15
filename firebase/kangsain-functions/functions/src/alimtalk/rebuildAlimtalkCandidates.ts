@@ -86,7 +86,7 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
       if (!automaticExclusion) {
         if (!ALIMTALK_MEMBER_EXCLUSION_REASONS[profile.memberId]) {
           for (const ticket of currentLessonProfileTickets(profile, sourceDate)) {
-            const result = await enqueueTicketFacts(profile, ticket, sourceDate, memberBookings(bookingIndex, profile.memberId));
+            const result = await enqueueTicketFacts(profile, ticket, sourceDate, memberBookings(bookingIndex, profile.memberId), profilesSnap.docs);
             for (const id of result.retainedIds) retainedTicketIds.add(id);
             if (result.selectedId) candidateIds.push(result.selectedId);
           }
@@ -409,7 +409,8 @@ export function ticketFactDraftRefresh(
   return refreshed;
 }
 
-async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[]) {
+async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[],
+  studioProfiles: Parameters<typeof corroboratedOwners>[1]) {
   const drafts = ticketFactCandidateOptions(profile, ticket, sourceDate, bookings);
   if (!drafts.length) return { selectedId: "", retainedIds: [] };
   const documents = sameKindFactTypes(ticket).map(type =>
@@ -429,7 +430,7 @@ async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicke
     });
     const owners = needsOwners ? corroboratedOwners(
       (await transaction.get(refs.memberProfiles().where("phone", "in", storedPhoneVariants(drafts[0].memberPhone)).limit(2))).docs,
-      (await transaction.get(refs.memberProfiles().where("phoneLast4", "==", drafts[0].memberPhone.slice(-4)).limit(21))).docs,
+      studioProfiles,
       drafts[0].memberPhone,
     ) : [];
     const refreshable = drafts.some(draft => {

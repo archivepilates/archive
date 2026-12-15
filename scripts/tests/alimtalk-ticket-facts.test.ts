@@ -39,7 +39,7 @@ test("reservation open rechecks suffix differences against the entire phone coho
     memberName: "합성회원", type: "reservation_open" as const };
   const doc = { id: owner.memberId, data: () => owner };
   const docs = [doc];
-  const query = { where: () => query, limit: () => query, get: async () => ({ docs }) };
+  const query = { where: () => query, limit: () => query, select: () => query, get: async () => ({ docs }) };
   t.mock.method(refs, "memberProfile", () => ({ get: async () => doc }));
   t.mock.method(refs, "memberProfiles", () => query);
   const staff = { where: () => staff, get: async () => ({ docs: [] }) };

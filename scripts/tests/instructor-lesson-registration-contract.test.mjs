@@ -33,8 +33,13 @@ test("강사레슨 등록키는 스튜디오·전화번호·수강일이 같으�
 test("returning instructor: suffix requires bound ID, unique full phone and exact API/UI agreement", () => {
   const job = { studioId: "5330", memberName: "가상강사", memberPhone: "01000000000", studiomateMemberId: "45" };
   const result = { apiMemberId: "45", apiMemberName: "가상강사2", apiPhoneMatchCount: 1,
+    verifiedOwner: { status: "verified", reason: "exact_phone_match", matchCount: 1,
+      member: { memberId: "45", inactive: false, phone: job.memberPhone, name: "가상강사2" } },
     matches: [{ name: "가상강사2", phone: "010-0000-0000" }] };
   assert.ok(matchesReturningInstructor(job, result, "45"));
+  for (const verifiedOwner of [undefined, { ...result.verifiedOwner, matchCount: 2 },
+    { ...result.verifiedOwner, member: { ...result.verifiedOwner.member, memberId: "46" } }])
+    assert.ok(!matchesReturningInstructor(job, {...result, verifiedOwner}, "45"));
   for (const patch of [{apiPhoneMatchCount:2},{apiMemberId:"46"},{apiMemberName:"가상강사3"},
     {matches:[...result.matches,...result.matches]}]) assert.ok(!matchesReturningInstructor(job, {...result,...patch}, "45"));
   for (const patch of [{memberPhone:"01000000001"},{studiomateMemberId:""},{memberName:"다른회원"}])

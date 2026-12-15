@@ -12,6 +12,7 @@ function database(rows:Record<string,any>){
   const reads:string[]=[];
   const snapshot=(key:string)=>({id:key.split('/').at(-1),exists:key in rows,data:()=>rows[key]});
   function query(collection:string,filters:Array<[string,string,any]>=[],max=999){return {
+    select:(field:string)=>{assert.equal(field,'phone');return query(collection,filters,max);},
     where:(field:string,op:string,value:any)=>query(collection,[...filters,[field,op,value]],max),
     limit:(value:number)=>query(collection,filters,value),doc:(id:string)=>({get:async()=>{reads.push(collection+'/'+id);return snapshot(collection+'/'+id);}}),
     get:async()=>{reads.push(collection);const docs=Object.keys(rows).filter(key=>key.startsWith(collection+'/')&&key.split('/').length===2)
@@ -26,7 +27,7 @@ test('suffix lookup requires a single native owner, retains display name and blo
   assert.equal((await readInquiryMemberLink(db,row,NOW)).status,'incomplete');
   assert.equal((await readInquiryMemberContext(db,bound,NOW)).profile.name,p.name);
   assert.equal((await readInquiryMemberLink(db,bound,NOW)).status,'ready');
-  const shared=database({'memberProfiles/123':p,'memberProfiles/124':{...p,phone:'010 0000 0000',memberId:'124'}});
+  const shared=database({'memberProfiles/123':p,'memberProfiles/124':{...p,phoneLast4:undefined,phone:'010 0000 0000',memberId:'124'}});
   assert.equal((await readInquiryMemberLink(shared,bound,NOW)).status,'incomplete');
   for (const other of [row.memberName,row.memberName+'3','다른회원']){
     const dup=database({'memberProfiles/123':p,'memberProfiles/124':{...p,name:other,memberId:'124'}});

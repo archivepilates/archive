@@ -233,7 +233,7 @@ for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'reci
     if (name === 'recipientExclusion.ts') {
       const file = prefix + name;
       // Verify the entire new source before checking its reviewed predecessor against older policy.
-      assert.equal(digest(current), 'f655c2b9e33db703334214600031599777649bbcad55ad67ce0fcc58d18ccf8a');
+      assert.equal(digest(current), 'a507b9ee6d39c24d31270b88b5cfe472d971ba1f36120b65e515ba20f7e5877c');
       current = atRevision('2142e413d61a5b419fad93bfd6de46a2a0e4a6b6', file);
       const key = 'currentAutomaticMemberExclusionReason';
       current = replaceOnce(current, functions(ast(atRevision(reservationApproval, file), file)).get(key),

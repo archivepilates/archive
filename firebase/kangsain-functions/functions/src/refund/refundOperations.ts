@@ -422,7 +422,7 @@ async function resolveMemberById(staff: StaffDoc, memberId: string, memberName: 
       throw new AppError("INVALID_ARGUMENT", "회원 이름과 전체 연락처를 다시 확인하세요.");
     const profiles = db.collection("memberProfiles");
     const exact = await profiles.where("phone", "in", phoneLookupValues(phone)).limit(2).get();
-    const cohort = await profiles.where("phoneLast4", "==", phone.slice(-4)).limit(21).get();
+    const cohort = await profiles.where("studioId", "==", staff.studioId).select("phone").get();
     const owners = corroboratedOwners(exact.docs, cohort.docs, phone);
     if (owners[0]?.data()?.name !== member.profile.name ||
         !matchesSoleStoredProfile(owners, { studioId: staff.studioId, memberId, name: memberName, phone }))

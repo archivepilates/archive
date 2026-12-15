@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { captureStudioMateNativeApiClient, readExactStudioMateMember } from "./lib/studiomate-native-contract-source.mjs";
+import { sameMemberDisplayName } from "./lib/member-display-name.mjs";
 
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
@@ -257,6 +259,16 @@ async function processStudioMateRegistration(page, ref, job) {
       } else {
         memberId = detail.memberId;
         mode = job.memberCreatedByRegistration === true ? "new_member" : "returning_member";
+        if (mode === "returning_member" && lookup.apiMemberName !== normalizeInstructorLessonName(job.memberName) &&
+            sameMemberDisplayName(lookup.apiMemberName, job.memberName) && job.studiomateMemberId === memberId) {
+          const readPage = await page.context().newPage();
+          try {
+            const api = await captureStudioMateNativeApiClient(readPage);
+            lookup.verifiedOwner = await readExactStudioMateMember(api, job.memberPhone, { requireComplete: true });
+          } finally {
+            await readPage.close();
+          }
+        }
         if (mode === "returning_member" && !matchesReturningInstructor(job, lookup, memberId)) {
           throw new Error("기존 강사회원의 이름·회원번호·전체 연락처 일치를 확인하지 못했습니다.");
         }
