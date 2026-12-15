@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { membershipWelcomeReadbackIssue } from "../../firebase/kangsain-functions/functions/src/memberSignup/membershipWelcomeReadback";
+import { matchesCurrentWelcomeProfile, membershipWelcomeReadbackIssue } from "../../firebase/kangsain-functions/functions/src/memberSignup/membershipWelcomeReadback";
 import {
   isMembershipWelcomeCandidate,
   membershipActivationScopeIssue,
@@ -14,6 +14,22 @@ const NOW = Date.parse("2026-09-14T04:00:00.000Z");
 const iso = (milliseconds: number): string =>
   new Date(milliseconds).toISOString();
 const kinds = ["member", "ticket", "payment"] as const;
+test("welcome name comparison needs a unique native owner and unchanged contract and issuance", () => {
+  const { source: raw } = fixture();
+  const studioId = "5330";
+  const completion = { ...raw.completion, studioId };
+  const source = { ...raw, studioId, completion, memberName: "합성회원", bindingVerified: true,
+    binding: { ...completion, verified: true },
+    nativeReadback: { member: { ...raw.nativeReadback.member, studioId } } };
+  const profile = { studioId, memberId: "100", name: "합성회원3", phone: "01000000001" };
+  assert.ok(matchesCurrentWelcomeProfile(profile, source));
+  for (const patch of [{ memberId: "101" }, { phone: "01000000002" }, { status: "merged" }, { externalActionEligible: false }])
+    assert.equal(matchesCurrentWelcomeProfile({ ...profile, ...patch }, source), false);
+  for (const patch of [{ memberId: "101" }, { userTicketId: "201" }, { contractId: "b".repeat(64) }, { verified: false }])
+    assert.equal(matchesCurrentWelcomeProfile(profile, { ...source, binding: { ...source.binding, ...patch } }), false);
+  Object.assign(source.nativeReadback.member, { phoneMatchCount: 2 });
+  assert.equal(matchesCurrentWelcomeProfile(profile, source), false);
+});
 type Kind = (typeof kinds)[number];
 
 /** Synthetic canonical shapes only; no Firebase initialization or native collector. */

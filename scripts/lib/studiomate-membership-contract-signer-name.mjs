@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sameMemberDisplayName } from "./member-display-name.mjs";
 
 export const CONTRACT_SIGNER_NAME_POLICY = "member_display_numeric_suffix_v1";
 export const CONTRACT_MEMBER_NAME_POLICY = "exact_native_member_numeric_suffix_v1";
@@ -51,6 +52,10 @@ export function storedMembershipContractMemberName(source) {
 }
 
 export function buildMembershipContractMemberNameReadback(source, currentMemberName, checkedAt) {
+  // Legacy contracts keep their original signer/readback rules and fingerprints.
+  if (source?.contractSignerNamePolicy === CONTRACT_SIGNER_NAME_POLICY &&
+      !sameMemberDisplayName(source.memberName, currentMemberName))
+    throw new Error("contract_member_name_readback_invalid");
   const proof = {
     policy: CONTRACT_MEMBER_NAME_POLICY, verified: true, source: "studiomate_native_contract",
     ...Object.fromEntries(memberIdentityKeys.map(key => [key, source.binding?.[key]])),

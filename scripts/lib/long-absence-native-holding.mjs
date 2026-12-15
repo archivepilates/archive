@@ -1,3 +1,4 @@
+import { sameMemberDisplayName } from "./member-display-name.mjs";
 import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
 import { readOpenHoldingTicket } from "./studiomate-holding-reader.mjs";
 import { normalizeMembershipPhone } from "./studiomate-membership-contract-policy.mjs";
@@ -246,8 +247,8 @@ export async function readLongAbsenceNativeHolding(page, input, { now = () => ne
     requireProof(sameSnapshot(await ticketSnapshot(api, target)), "ticket_list_changed");
     fresh();
     requireProof(held || !uncertain, "ticket_state_unverified");
-    // A verified native hold can suppress a send, but a candidate name mismatch can never clear it.
-    requireProof(held || target.memberName === requested.memberName, "member_scope_unverified");
+    // The two native reads above must still agree exactly. Only compare the candidate label here.
+    requireProof(held || sameMemberDisplayName(target.memberName, requested.memberName), "member_scope_unverified");
     requireProof(held || applicable, "no_applicable_tickets");
     result = { status: held ? "holding" : "clear", observedAt };
   } catch (error) {

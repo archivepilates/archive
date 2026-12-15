@@ -11,7 +11,7 @@ import { loadMembershipWelcomeHistory } from "./membershipWelcomeHistory";
 import { loadMembershipProviderHistory, loadMembershipWelcomeTemplate } from "./membershipWelcomeProvider";
 import { normalizeMembershipPhone } from "./membershipContractPolicy";
 import { MEMBERSHIP_WELCOME_TEMPLATE } from "./membershipWelcomePolicy";
-import { membershipWelcomeReadbackIssue } from "./membershipWelcomeReadback";
+import { membershipWelcomeReadbackIssue, matchesCurrentWelcomeProfile } from "./membershipWelcomeReadback";
 import {
   dispatchMembershipWelcome,
   membershipActivationScopeIssue,
@@ -64,10 +64,7 @@ function dependencies(): MembershipWelcomeDependencies {
         config?.activationScope === "canary" &&
         membershipActivationScopeIssue(config, memberId) === "";
       let recipientIssue =
-        !profile ||
-        profile.studioId !== source.studioId ||
-        profile.name !== source.memberName ||
-        normalizeMembershipPhone(profile.phone) !== phone
+        !matchesCurrentWelcomeProfile(profile, source)
           ? "current_canonical_member_mismatch"
           : "";
       if (

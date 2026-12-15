@@ -39,7 +39,7 @@ test('runtime uses SOLAPI for dispatch and keeps the native verification browser
   assert.match(runtime, /await context\.route\('\*\*\/\*', route => \['GET', 'HEAD', 'OPTIONS'\]\.includes\(route\.request\(\)\.method\(\)\) \? route\.continue\(\) : route\.abort\(\)\)/);
   assert.doesNotMatch(runtime, /createInstructorReminderTransportGuard|sendContractReminderViaBrowser|assertContractReminderSmsResponse|\.arm\(/);
   assert.match(runtime, /serviceWorkers: 'block', acceptDownloads: false/);
-  assert.match(runtime, /readSignupMemberIdentity\(identityPage, job, \{ requireInstructorGrade: true \}\)/);
+  assert.match(runtime, /readSignupMemberIdentity\(identityPage, job, \{ requireInstructorGrade: true, memberRead \}\)/);
   assert.match(runtime, /finally \{ await identityPage\.close\(\); \}/);
   assert.match(runtime, /finally \{\s*try \{ await documentPage\?\.close\(\); \} finally \{\s*try \{ await context\?\.close\(\); \} finally \{ await release\?\.\(\); \}/);
 });

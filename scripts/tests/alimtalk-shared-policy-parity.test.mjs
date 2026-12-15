@@ -47,6 +47,7 @@ const ticketTransition = {
     isTicketReminder: null,
   },
   'templates.ts': {
+    ALIMTALK_MEMBER_EXCLUSION_REASONS: '0027dcd22c6e8f89358f671b42a86e1e8dd5691b69f7c87cab5962b5871ae957',
     'import ./ticketNoticePolicy': '0851b962f20b70a30915d0b01c250a5b91deb6e0d30ff559b2399863e8f6766d',
     ALIMTALK_TEMPLATE_CHANNEL_IDS: '5390469b033010afddbc25835f46c0eca4d45ed06f7a325be4889fe4a819dfc4',
     STATIC_APPROVED_ALIMTALK_TEMPLATE_CODES: '591a5fdc6ece023c7a41d1bb08487d3137abe06c12e199095f705e95458250dd',
@@ -134,6 +135,9 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
         settleBlockedLongAbsence: '4a7a30bf98d0cbf74e3705a7b5935dbf0ec6730a5bc19ccf8ced5587be3986de',
         validLongAbsenceNativeTarget: '58f0ee842840c013e5040c8de06f85788a7774a8cb6326fe2dae3163a27fe4e9',
       });
+      // Reviewed instructor first-confirmation dispatch boundary. Pin only the four changed functions.
+      pinBodies(expected, 'efe47eb96f4e1ad0ba1f4c5d3338ecdedae2b712', file,
+        ['processAlimtalkQueue', 'claimCandidate', 'sendSolapiAlimtalk', 'sendSolapiMessage']);
     }
     if (name === 'instructorLessonSampleApproval.ts') {
       // Normalize only the approved D-1 timing copy; retain all execution-body hashes.
@@ -228,6 +232,9 @@ for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'reci
     }
     if (name === 'recipientExclusion.ts') {
       const file = prefix + name;
+      // Verify the entire new source before checking its reviewed predecessor against older policy.
+      assert.equal(digest(current), 'a507b9ee6d39c24d31270b88b5cfe472d971ba1f36120b65e515ba20f7e5877c');
+      current = atRevision('2142e413d61a5b419fad93bfd6de46a2a0e4a6b6', file);
       const key = 'currentAutomaticMemberExclusionReason';
       current = replaceOnce(current, functions(ast(atRevision(reservationApproval, file), file)).get(key),
         functions(ast(atRevision(`${reservationApproval}^`, file), file)).get(key));

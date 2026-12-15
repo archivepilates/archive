@@ -14,6 +14,7 @@ import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy
 import { renewalCandidateProfileIssue } from "../../firebase/kangsain-functions/functions/src/alimtalk/renewalSendGuard";
 import { alimtalkDedupeKey, memberCareCandidatesConflict, findCompletedDuplicateForCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/dedupe";
 import { refs } from "../../firebase/kangsain-functions/functions/src/firestore/refs";
+import { currentAutomaticMemberExclusionReason } from "../../firebase/kangsain-functions/functions/src/alimtalk/recipientExclusion";
 import { db } from "../../firebase/kangsain-functions/functions/src/config/firebase";
 import { claimTicketExpiryTransport, unresolvedExpiryCandidate } from "../../firebase/kangsain-functions/functions/src/alimtalk/ticketExpiryTransport";
 import { isStarterPrivateIntroTicket } from "../../firebase/kangsain-functions/functions/src/renewal/renewalPolicy";
@@ -31,6 +32,27 @@ const profile: MemberProfileDoc = {
   syncedAt: stamp("2026-09-30"), updatedAt: stamp("2026-09-30"),
 };
 const candidate = (): AlimtalkCandidateDoc => directTicketCandidate(profile, target, "2026-09-30")!;
+
+test("reservation open rechecks suffix differences against the entire phone cohort", async t => {
+  const owner = { ...profile, studioId: "5330", memberId: "111", name: "합성회원2", phoneLast4: "0001" };
+  const row = { ...candidate(), studioId: owner.studioId, memberId: owner.memberId, memberPhone: owner.phone,
+    memberName: "합성회원", type: "reservation_open" as const };
+  const doc = { id: owner.memberId, data: () => owner };
+  const docs = [doc];
+  const query = { where: () => query, limit: () => query, select: () => query, get: async () => ({ docs }) };
+  t.mock.method(refs, "memberProfile", () => ({ get: async () => doc }));
+  t.mock.method(refs, "memberProfiles", () => query);
+  const staff = { where: () => staff, get: async () => ({ docs: [] }) };
+  t.mock.method(refs, "staffs", () => staff);
+  assert.equal(await currentAutomaticMemberExclusionReason(row), "");
+  docs.push({ id: "112", data: () => ({ ...owner, memberId: "112", name: "합성회원3" }) });
+  assert.match(await currentAutomaticMemberExclusionReason(row), /원본 변경/);
+  docs.pop();
+  for (const patch of [{ memberId: "112" }, { memberPhone: "01000000009" }, { memberName: "다른회원" }])
+    assert.match(await currentAutomaticMemberExclusionReason({ ...row, ...patch }), /원본 변경/);
+  Object.assign(owner, { externalActionEligible: false });
+  assert.match(await currentAutomaticMemberExclusionReason(row), /원본 변경/);
+});
 
 const starter = {
   ...target, name: "스타터 패키지 OT 2회권", classType: "프라이빗", maxCount: 2,
@@ -224,6 +246,24 @@ test("daily generation selects one reason and does not let a duplicate count mas
       async () => assert.fail("past attempt must be reconciled first"))).selected, null);
     await assert.rejects(planTicketFactEnqueue([count, expiry], new Map(), async () => { throw Error("source unavailable"); }), /source unavailable/);
   }
+});
+
+test("count / expiry draft alias requires a unique owner and identical issuance; approval stays frozen", () => {
+  const day = "2026-09-30";
+  const member = {...profile, memberId:"101", studioId:"5330"};
+  const current = {...member, name:"합성회원2"};
+  const ticket = {...target, userTicketId:"1001"};
+  const prior = directTicketCandidate(member, ticket, day)!;
+  const next = directTicketCandidate(current, {...ticket, remainingCount:2}, day)!;
+  const doc = {id:"101", data:()=>current};
+  const refresh = ticketFactDraftRefresh(next,prior,day,[],[doc])!;
+  assert.equal(refresh.payload.remainingCount,"2");
+  assert.equal(refresh.memberName,prior.memberName);
+  assert.equal(refresh.payload.memberName,prior.payload.memberName);
+  for(const docs of [[],[doc,doc],[{...doc,id:"102"}]]) assert.equal(ticketFactDraftRefresh(next,prior,day,[],docs),undefined);
+  assert.equal(ticketFactDraftRefresh(next,prior,day,[{candidateIds:[prior.candidateId]} as any],[doc]),undefined);
+  for(const patch of [{attempts:1},{memberId:"102"},{memberPhone:"01000000002"},{payload:{...prior.payload,userTicketId:"1002"}}])
+    assert.equal(ticketFactDraftRefresh(next,{...prior,...patch},day,[],[doc]),undefined);
 });
 
 test("same-day unapproved draft uses changed source while preserving past, frozen, or attempted records", async () => {

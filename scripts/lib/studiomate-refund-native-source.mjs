@@ -1,4 +1,5 @@
 import { archiveAutomationPath } from "./archive-automation-paths.mjs";
+import { sameVerifiedMember } from "./member-display-name.mjs";
 import os from "node:os";
 import path from "node:path";
 import { acquireStudioMateBrowserLock } from "./studiomate-browser-lock.mjs";
@@ -132,7 +133,7 @@ export async function readNativeRefundSource(job, { page, profileDir, headless =
     stage = "읽기 전용 세션 확인";
     const { api, readExactStudioMateMember, readStudioMateUserTickets } = await readonlyBootstrap(readPage);
     stage = "정확한 회원 원천 조회";
-    const memberResult = await readExactStudioMateMember(api, job.memberPhone);
+    const memberResult = await readExactStudioMateMember(api, job.memberPhone, { displayName: job.memberName });
     const memberId = assertNativeMember(job, memberResult);
     stage = "수강권 전체 원천 조회";
     const ticketRead = await readStudioMateUserTickets(api, memberId);
@@ -185,15 +186,18 @@ function refundSource(job) {
 
 function assertNativeMember(job, result) {
   const member = result?.member;
+  const pointer = refundNativeMemberPointer(job);
   if (result?.status !== "verified" || result.reason !== "exact_phone_match" || result.matchCount !== 1
-    || !nativeId(member?.memberId) || member.name !== job.memberName || member.phone !== job.memberPhone) {
+    || !nativeId(member?.memberId) || member.phone !== job.memberPhone
+    || (member.name !== job.memberName && (!/^userTicket:[1-9]\d*$/.test(job.ticketKey) || !sameVerifiedMember(
+      { memberId: pointer, name: job.memberName, phone: job.memberPhone },
+      { ...member, memberId: String(member.memberId) }, result.matchCount)))) {
     throw new Error("네이티브 회원의 전체 연락처·이름·고유 ID를 정확히 한 명으로 검증하지 못했습니다.");
   }
   if (member.inactive !== false) {
     throw new Error("네이티브 회원이 비활성이거나 상태 검증이 불완전하여 환불 안내 발송을 중단했습니다.");
   }
-  if (job.studiomateMemberId != null && job.studiomateMemberId !== ""
-    && (!nativeId(job.studiomateMemberId) || String(job.studiomateMemberId) !== String(member.memberId))) {
+  if (pointer && pointer !== String(member.memberId)) {
     throw new Error("환불 작업의 StudioMate 회원 ID와 네이티브 회원 ID가 다릅니다.");
   }
   return String(member.memberId);

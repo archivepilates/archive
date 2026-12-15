@@ -1,6 +1,28 @@
 import { normalizeMembershipPhone, isExcludedMembershipContractProductTitle } from "./membershipContractPolicy";
+import { sameVerifiedMember } from "../utils/memberDisplayName";
 
 type Data = Record<string, any>;
+
+// Called only after membershipWelcomeReadbackIssue validates fresh ticket, payment and signature evidence.
+export function matchesCurrentWelcomeProfile(profile: Data | undefined, source: Data): boolean {
+  const completed = source.completion, binding = source.binding, read = source.nativeReadback?.member;
+  const phone = normalizeMembershipPhone(completed?.memberPhone);
+  if (!profile || !phone || profile.studioId !== source.studioId || normalizeMembershipPhone(profile.phone) !== phone)
+    return false;
+  if (profile.name === source.memberName) return true;
+  return source.bindingVerified === true && source.studioId === "5330" && binding?.studioId === source.studioId &&
+    binding.verified === true && /^[a-f0-9]{64}$/.test(source.contractId) &&
+    binding.contractId === source.contractId && completed.contractId === source.contractId &&
+    binding.productId === completed.productId &&
+    binding.memberId === completed.memberId && binding.userTicketId === completed.userTicketId &&
+    /^[1-9]\d*$/.test(binding.userTicketId) && normalizeMembershipPhone(binding.memberPhone) === phone &&
+    read?.verified === true && read.memberId === completed.memberId && normalizeMembershipPhone(read.phone) === phone &&
+    profile.status !== "merged" && !profile.mergedInto && profile.externalActionEligible !== false &&
+    (!profile.canonicalMemberId || profile.canonicalMemberId === profile.memberId) &&
+    (profile.studiomateMemberId == null || String(profile.studiomateMemberId) === completed.memberId) &&
+    sameVerifiedMember({ memberId: completed.memberId, name: source.memberName, phone },
+      { memberId: profile.memberId, name: profile.name, phone: normalizeMembershipPhone(profile.phone) }, read.phoneMatchCount);
+}
 // The native StudioMate refresh request is handled by the Mac mini and the
 // Alimtalk queue runs every 10 minutes. Keep one cadence plus a small margin.
 const MAX_AGE_MS = 12 * 60_000;

@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { memberNameForComparison, sameMemberDisplayName, matchesWelcomeAuditProfile } from "../lib/member-display-name.mjs";
+import { memberNameForComparison, sameMemberDisplayName, sameVerifiedMember, matchesWelcomeAuditProfile } from "../lib/member-display-name.mjs";
+
+test("same base is not authority to link a different member or a shared phone", () => {
+  const owner = { memberId: "11", phone: "01000000000", name: "테스트회원" };
+  const native = { ...owner, name: "테스트회원２" };
+  assert.ok(sameVerifiedMember(owner, native, 1));
+  for (const count of [undefined,0,2,3]) assert.ok(!sameVerifiedMember(owner, native, count));
+  for (const patch of [{memberId:"12"}, {memberId:"excel_11"}, {phone:"01000000001"}, {phone:"0000"}, {name:"다른회원2"}])
+    assert.ok(!sameVerifiedMember(owner, {...native,...patch}, 1));
+  assert.ok(!sameVerifiedMember(native, {...owner, name:"테스트회원3", memberId:"12"}, 2));
+});
 
 test("compare Korean member display names only, without mutating source or accepting empty identities", () => {
   assert.ok(sameMemberDisplayName("김가상", "김가상2"));

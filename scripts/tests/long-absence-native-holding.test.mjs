@@ -206,6 +206,14 @@ test("clearly canceled/refunded, nonregular, expired and future-start passes do 
   assert.equal((await fakeNative({ rows: [] }).read()).reason, "no_applicable_tickets");
 });
 
+test("a candidate display suffix is allowed only after both exact live reads", async () => {
+  const member = {...identity, name:"테스트회원2"};
+  const request = {...scope, memberName:"테스트회원"};
+  assert.equal((await fakeNative({member}).read(request)).status,"clear");
+  assert.equal((await fakeNative({member,views:{201:{ranges:[hold]}}}).read(request)).status,"holding");
+  assert.equal((await fakeNative({member}).read({...request,memberName:"다른회원"})).reason,"member_scope_unverified");
+});
+
 test("native name mismatch can only withhold; phone collisions, ID swaps and inconsistent names are rejected", async () => {
   const member = { ...identity, name: "Fixture Member2" };
   const fake = fakeNative({ member, views: { 201: { ranges: [hold] } } });

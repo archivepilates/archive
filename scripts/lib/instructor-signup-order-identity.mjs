@@ -1,3 +1,4 @@
+import { sameVerifiedMember } from "./member-display-name.mjs";
 import { INSTRUCTOR_MEMBER_EFORMSIGN_TEMPLATE_ID, normalizeInstructorLessonName as name, normalizeInstructorLessonPhone as phone, instructorLessonRegistrationId } from './instructor-lesson-registration-contract.mjs';
 import { assertSamePaidOrder } from './imweb-instructor-order-policy.mjs';
 
@@ -149,17 +150,21 @@ const nativeIdentityFailure = stage => Object.assign(new Error('StudioMate 회�
 });
 
 // Uses the supported existing-member editor but never changes or saves a field.
-export async function readSignupMemberIdentity(page, job, { requireInstructorGrade = false } = {}) {
+export async function readSignupMemberIdentity(page, job, { requireInstructorGrade = false, memberRead } = {}) {
   const id = memberId(job);
   const expectedPhone = phone(job.memberPhone), expectedName = name(job.memberName);
   if (!/^[1-9]\d*$/.test(id) || job.studioId !== '5330' || !/^010\d{8}$/.test(expectedPhone) || !expectedName)
     throw nativeIdentityFailure('identity_unverified');
+  if (memberRead && (memberRead.status !== 'verified' || memberRead.reason !== 'exact_phone_match' ||
+      !memberRead.member || !sameVerifiedMember({ memberId:id, phone:expectedPhone, name:expectedName },
+        memberRead.member, memberRead.matchCount))) throw nativeIdentityFailure('identity_unverified');
+  const nativeName = memberRead ? memberRead.member.name : job.memberName;
   const matchesRoute = (url, paths) => url.origin === nativeMemberOrigin && paths.test(url.pathname)
     && url.searchParams.getAll('id').length === 1 && url.searchParams.get('id') === id;
   try {
     await page.goto(`${nativeMemberOrigin}/users/detail?id=${id}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (!matchesRoute(new URL(page.url()), /^\/users\/detail\/?$/)) throw new Error();
-    await page.getByRole('heading', { name: job.memberName, exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('heading', { name: nativeName, exact: true }).waitFor({ state: 'visible', timeout: 15000 });
     await page.getByRole('button', { name: '회원정보 수정', exact: true }).click({ timeout: 15000 });
   } catch {
     throw nativeIdentityFailure('profile_unavailable');
@@ -199,10 +204,10 @@ export async function readSignupMemberIdentity(page, job, { requireInstructorGra
   if (!['text', 'tel'].includes(phoneControl.type) || fields.names[0].type !== 'text'
     || (phoneControl.placeholder === '휴대폰 번호를 입력해주세요'
       && (phoneControl.type !== 'text' || phoneControl.maxLength !== 14 || phoneControl.disabled))
-    || phone(phoneControl.value) !== expectedPhone || name(fields.names[0].value) !== expectedName)
+    || phone(phoneControl.value) !== expectedPhone || name(fields.names[0].value) !== name(nativeName))
     throw nativeIdentityFailure('identity_unverified');
   if (requireInstructorGrade && (fields.grades.length !== 1 || fields.grades[0] !== '강사회원'))
     throw nativeIdentityFailure('member_grade_unverified');
-  return { status: 'verified', member: { memberId: id, phone: expectedPhone, name: expectedName,
+  return { status: 'verified', member: { memberId: id, phone: expectedPhone, name: name(nativeName),
     ...(requireInstructorGrade ? { memberGrade: fields.grades[0] } : {}) } };
 }

@@ -29,34 +29,43 @@ runInNewContext(compile(errorClass.getText(queue)), { exports: errorExports });
 const { MembershipWelcomePreflightError } = errorExports;
 const processor = parse("src/alimtalk/processAlimtalkQueue.ts");
 
-function extractFirstIf(name) {
+function extractGuardChain(name) {
   const fn = processor.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(fn?.body, `${name} must exist`);
   const catches = [];
   const visit = (node) => {
     if (node !== fn && ts.isFunctionLike(node)) return;
     if (ts.isCatchClause(node)) {
-      const first = node.block.statements[0];
+      const statements = [...node.block.statements];
+      const first = statements.find(s => ts.isIfStatement(s) && ts.isBinaryExpression(s.expression) &&
+        s.expression.right.getText(processor) === "MembershipWelcomePreflightError");
       if (first && ts.isIfStatement(first) && ts.isBinaryExpression(first.expression) &&
         first.expression.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
         ts.isIdentifier(first.expression.right) && first.expression.right.text === "MembershipWelcomePreflightError") {
         assert.ok(node.variableDeclaration && ts.isIdentifier(node.variableDeclaration.name));
         assert.equal(first.expression.left.getText(processor), node.variableDeclaration.name.text);
-        catches.push({ binding: node.variableDeclaration.name.text, branch: first.getText(processor) });
+        const guards = statements.slice(0, statements.indexOf(first));
+        assert.deepEqual(guards.map(s => ts.isIfStatement(s) && s.expression.getText(processor)), [
+          ...(name === "processAlimtalkQueue" ? [] : ["err instanceof LongAbsenceHoldingBlock"]),
+          "err instanceof TicketExpiryTransportBlocked", "err instanceof InstructorOrderAttendeePreflightError",
+          "err instanceof MemberDispatchRequestBlockedError", "isMemberDispatchDeferred(err)",
+        ]);
+        catches.push({ binding: node.variableDeclaration.name.text,
+          branch: [...guards, first].map(s => s.getText(processor)).join("\n") });
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(fn);
-  assert.equal(catches.length, 1, `${name} must have exactly one catch beginning with the typed guard`);
+  assert.equal(catches.length, 1, `${name} must have exactly one typed welcome guard`);
   return catches[0];
 }
 
 const entrypoints = [
   { name: "processAlimtalkQueue", bulk: true },
-  { name: "processAlimtalkCandidate", bulk: false },
+  { name: "processAlimtalkCandidateOutcome", bulk: false },
 ].map((entry) => {
-  const { binding, branch } = extractFirstIf(entry.name);
+  const { binding, branch } = extractGuardChain(entry.name);
   // The marker represents generic fallback, not the production fallback's writes.
   // A real loop preserves the bulk branch's continue and exposes any fallthrough.
   const body = entry.bulk
@@ -90,6 +99,11 @@ function harness(entry, helperOutcome, patches = [{}]) {
   const db = new Proxy({}, { get() { assert.fail("entrypoint must not access Firebase directly"); } });
   const nowTimestamp = () => assert.fail("only the deferral helper may create timestamps");
   const execute = runInNewContext(entry.code, {
+    LongAbsenceHoldingBlock: class extends Error {},
+    TicketExpiryTransportBlocked: class extends Error {},
+    InstructorOrderAttendeePreflightError: class extends Error {},
+    MemberDispatchRequestBlockedError: class extends Error {},
+    isMemberDispatchDeferred: () => false,
     MembershipWelcomePreflightError,
     db,
     nowTimestamp,

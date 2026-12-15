@@ -12,6 +12,7 @@ function database(rows:Record<string,any>){
   const reads:string[]=[];
   const snapshot=(key:string)=>({id:key.split('/').at(-1),exists:key in rows,data:()=>rows[key]});
   function query(collection:string,filters:Array<[string,string,any]>=[],max=999){return {
+    select:(field:string)=>{assert.equal(field,'phone');return query(collection,filters,max);},
     where:(field:string,op:string,value:any)=>query(collection,[...filters,[field,op,value]],max),
     limit:(value:number)=>query(collection,filters,value),doc:(id:string)=>({get:async()=>{reads.push(collection+'/'+id);return snapshot(collection+'/'+id);}}),
     get:async()=>{reads.push(collection);const docs=Object.keys(rows).filter(key=>key.startsWith(collection+'/')&&key.split('/').length===2)
@@ -19,6 +20,24 @@ function database(rows:Record<string,any>){
     set:()=>assert.fail('No mutations'),update:()=>assert.fail('No mutations')};}
   return {collection:query,reads};
 }
+test('suffix lookup requires a single native owner, retains display name and blocks shared phones',async()=>{
+  const p={...profile,name:row.memberName+'2',memberId:'123',phoneLast4:'0000'};
+  const bound={...row,memberId:'123'};
+  const db=database({'memberProfiles/123':p});
+  assert.equal((await readInquiryMemberLink(db,row,NOW)).status,'incomplete');
+  assert.equal((await readInquiryMemberContext(db,bound,NOW)).profile.name,p.name);
+  assert.equal((await readInquiryMemberLink(db,bound,NOW)).status,'ready');
+  const shared=database({'memberProfiles/123':p,'memberProfiles/124':{...p,phoneLast4:undefined,phone:'010 0000 0000',memberId:'124'}});
+  assert.equal((await readInquiryMemberLink(shared,bound,NOW)).status,'incomplete');
+  for (const other of [row.memberName,row.memberName+'3','다른회원']){
+    const dup=database({'memberProfiles/123':p,'memberProfiles/124':{...p,name:other,memberId:'124'}});
+    assert.equal((await readInquiryMemberLink(dup,row,NOW)).status,'ambiguous');
+    assert(!dup.reads.includes('bookings'));
+  }
+  for(const patch of [{memberId:'124'},{memberPhone:'01000000001'},{studioId:'9999'}])
+    assert.notEqual((await readInquiryMemberLink(db,{...row,...patch},NOW)).status,'ready');
+});
+
 test('member context is exact stored-source matching, read-only and field projected',async()=>{
   const db=database({'memberProfiles/native':profile,'bookings/booking':{memberId:'native',memberPhone:row.memberPhone,studioId:'5330',lectureDate:'2026-11-11',startTime:'10:00',staffName:'가상강사',title:'그룹',appStatus:'booked',privateNote:'private'}});
   const result=await readInquiryMemberContext(db,row,NOW);

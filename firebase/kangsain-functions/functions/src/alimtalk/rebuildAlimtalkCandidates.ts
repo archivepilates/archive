@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { corroboratedOwners, matchesSoleStoredProfile, sameMemberDisplayName, storedPhoneVariants } from "../utils/memberDisplayName";
 import {
   TICKET_NOTICE_POLICY, isTicketFactNotice, ticketFactExpiry, ticketFactTemplateForPayload, type TicketFactNoticeType,
 } from "./ticketNoticePolicy";
@@ -85,7 +86,7 @@ export async function rebuildAlimtalkCandidatesForRange(input: {
       if (!automaticExclusion) {
         if (!ALIMTALK_MEMBER_EXCLUSION_REASONS[profile.memberId]) {
           for (const ticket of currentLessonProfileTickets(profile, sourceDate)) {
-            const result = await enqueueTicketFacts(profile, ticket, sourceDate, memberBookings(bookingIndex, profile.memberId));
+            const result = await enqueueTicketFacts(profile, ticket, sourceDate, memberBookings(bookingIndex, profile.memberId), profilesSnap.docs);
             for (const id of result.retainedIds) retainedTicketIds.add(id);
             if (result.selectedId) candidateIds.push(result.selectedId);
           }
@@ -383,12 +384,20 @@ export function ticketFactDraftRefresh(
   previous: AlimtalkCandidateDoc & Partial<AlimtalkApprovalBinding>,
   today: string,
   approvals: TicketDraftApproval[] = [],
+  owners: Parameters<typeof matchesSoleStoredProfile>[0] = [],
 ): AlimtalkCandidateDoc | undefined {
   if (!isUnattemptedTicketFactDraft(previous) || draft.sourceDate !== today || previous.sourceDate !== today
     || previous.candidateId !== draft.candidateId || previous.studioId !== draft.studioId
-    || previous.memberId !== draft.memberId || previous.memberName !== draft.memberName || previous.memberPhone !== draft.memberPhone
+    || previous.memberId !== draft.memberId || previous.memberPhone !== draft.memberPhone
     || previous.type !== draft.type || previous.sourceActionKey !== draft.sourceActionKey
     || ["userTicketId", "ticketId", "renewalCaseId", "ticketName"].some(key => previous.payload?.[key] !== draft.payload[key])) return;
+  if (previous.memberName !== draft.memberName && (
+    !/^[1-9]\d*$/.test(String(draft.payload.userTicketId || "")) ||
+    !sameMemberDisplayName(previous.memberName, draft.memberName) ||
+    previous.payload.memberName !== previous.memberName || draft.payload.memberName !== draft.memberName ||
+    owners[0]?.data()?.name !== draft.memberName ||
+    !matchesSoleStoredProfile(owners, { studioId: draft.studioId, memberId: draft.memberId, phone: draft.memberPhone, name: previous.memberName })
+  )) return;
   const payload = { ...previous.payload, remainingCount: draft.payload.remainingCount,
     remainingDays: draft.payload.remainingDays, expiresAt: draft.payload.expiresAt, reason: draft.reason };
   const refreshed = { ...previous, templateCode: draft.templateCode, reason: draft.reason, payload };
@@ -400,7 +409,8 @@ export function ticketFactDraftRefresh(
   return refreshed;
 }
 
-async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[]) {
+async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicket, sourceDate: string, bookings: BookingDoc[],
+  studioProfiles: Parameters<typeof corroboratedOwners>[1]) {
   const drafts = ticketFactCandidateOptions(profile, ticket, sourceDate, bookings);
   if (!drafts.length) return { selectedId: "", retainedIds: [] };
   const documents = sameKindFactTypes(ticket).map(type =>
@@ -412,9 +422,20 @@ async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicke
       return row ? [[snapshot.id, row] as const] : [];
     }));
     const today = todayKst();
+    // Only read the phone cohort for a possible alias on an untouched draft, in this transaction.
+    const needsOwners = drafts.some(draft => {
+      const prior = existing.get(draft.candidateId);
+      return prior && isUnattemptedTicketFactDraft(prior) && prior.memberName !== draft.memberName &&
+        sameMemberDisplayName(prior.memberName, draft.memberName) && /^010\d{8}$/.test(draft.memberPhone);
+    });
+    const owners = needsOwners ? corroboratedOwners(
+      (await transaction.get(refs.memberProfiles().where("phone", "in", storedPhoneVariants(drafts[0].memberPhone)).limit(2))).docs,
+      studioProfiles,
+      drafts[0].memberPhone,
+    ) : [];
     const refreshable = drafts.some(draft => {
       const previous = existing.get(draft.candidateId);
-      return previous && ticketFactDraftRefresh(draft, previous, today);
+      return previous && ticketFactDraftRefresh(draft, previous, today, [], owners);
     });
     const refreshes = new Map<string, AlimtalkCandidateDoc>();
     if (refreshable) {
@@ -435,7 +456,7 @@ async function enqueueTicketFacts(profile: MemberProfileDoc, ticket: DirectTicke
         const latest = currentDrafts.get(draft.candidateId);
         if (!latest || alimtalkApprovalSnapshotKey(latest) !== alimtalkApprovalSnapshotKey(draft))
           return { selectedId: "", retainedIds };
-        const refresh = previous && ticketFactDraftRefresh(latest, previous, today, approvals);
+        const refresh = previous && ticketFactDraftRefresh(latest, previous, today, approvals, owners);
         if (refresh) refreshes.set(refresh.candidateId, refresh);
       }
     }
