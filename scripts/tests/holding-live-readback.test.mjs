@@ -58,6 +58,21 @@ test("never use a cached allowance or an extended expiry to calculate the origin
   assert.equal(result.summary.remainingDays, 56);
 });
 
+test("populated controls expire at midnight KST, not UTC", () => {
+  const raw = fixture();
+  const creationEvidenceFingerprint = normalizeHoldingObservation(raw).history.at(-1).fingerprint;
+  const read = at => calculateLiveHolding({ ...raw, observedAt: at }, { creationEvidenceFingerprint, now: new Date(at) });
+  assert.ok(read("2026-10-26T14:59:59.999Z").selected);
+  assert.throws(() => read("2026-10-26T15:00:00.000Z"), /selected_hold_not_current/);
+});
+
+test("two older overlapping holds block even a separate current notice before memo creation", () => {
+  const raw = fixture();
+  raw.history.splice(1, 0, create("2026. 10. 01.", "2026-10-04", "2026-10-07"));
+  raw.activeHolds.unshift({ start: "2026-10-04", end: "2026-10-07" });
+  assert.throws(() => calculate(raw), /overlapping_live_hold_identity/);
+});
+
 function scheduledLiveFixture() {
   const raw = fixture();
   raw.currentHold = null;

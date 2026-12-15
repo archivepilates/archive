@@ -78,8 +78,15 @@ test("shadow output includes three balances with no unexpanded variables and can
   assert.equal(result.ok, true); assert.equal(result.sendAllowed, false);
   assert.match(result.message, /전체 홀딩 가능 기간: 73일/);
   assert.match(result.message, /누적 사용 홀딩 기간: 75일/);
-  assert.match(result.message, /잔여 홀딩 가능 기간: 0일/);
+  assert.match(result.message, /잔여 홀딩 가능 기간: 초과 2일/);
   assert.doesNotMatch(result.message, /#\{/);
+});
+test("exact limit stays zero and does not report an overage", () => {
+  const i = input();
+  i.snapshot.originalPeriod.days = 375;
+  const result = planHoldingNotice(i);
+  assert.equal(result.variables["#{잔여홀딩일수}"], "0");
+  assert.match(result.message, /잔여 홀딩 가능 기간: 0일/);
 });
 test("equivalent duplicate records do not depend on object property order", () => {
   const s = snapshot(), h = s.holds[0];

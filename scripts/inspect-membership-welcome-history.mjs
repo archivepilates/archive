@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { matchesWelcomeAuditProfile } from "./lib/member-display-name.mjs";
 
 async function main() {
   const args = process.argv.slice(2);
@@ -87,11 +88,7 @@ async function main() {
     const profile = (
       await db.doc(`memberProfiles/${record.completion.memberId}`).get()
     ).data();
-    if (
-      profile?.name !== record.memberName ||
-      String(profile.phone || "").replace(/\D/g, "") !== phone ||
-      profile.studioId !== "5330"
-    )
+    if (!matchesWelcomeAuditProfile(profile, record))
       throw new Error("Canonical member identity mismatch");
     const local = await loadMembershipWelcomeHistory(db, {
       studioId: "5330",

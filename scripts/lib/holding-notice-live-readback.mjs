@@ -74,25 +74,38 @@ export function calculateLiveHolding(raw, { creationEvidenceFingerprint, now = n
   const currentHold = raw.currentHold ? { start: sourceDate(raw.currentHold.start), end: sourceDate(raw.currentHold.end) } : null;
   const selected = creationEvidenceFingerprint ? holds.find(hold => hold.id === creationEvidenceFingerprint) : null;
   if (creationEvidenceFingerprint) {
-    const savedCurrent = currentHold && selected?.start === currentHold.start && selected?.end === currentHold.end;
+    const today = kstDay(now.toISOString());
+    const savedCurrent = currentHold && selected?.start === currentHold.start && selected?.end === currentHold.end &&
+      currentHold.start <= today && today <= currentHold.end;
     const savedFuture = !currentHold && selected?.start > kstDay(now.toISOString()) &&
       observation.activeHolds.some(range => range.start === selected.start && range.end === selected.end);
     requireEvidence(selected && !selected.cancelledAt && (savedCurrent || savedFuture),
       "selected_hold_not_current_saved_controls");
-    requireEvidence(!holds.some(hold => hold.id !== selected.id && hold.start <= selected.end && selected.start <= hold.end),
-      "overlapping_live_hold_identity");
-    requireEvidence(!summary.overageDays, "holding_allowance_overage");
+    // The accepted-message memo must be reproducible before we can send.
+    const sorted = [...holds].sort((a, b) => a.start.localeCompare(b.start));
+    requireEvidence(sorted.length <= 100, "holding_memo_range_limit");
+    requireEvidence(!sorted.some((hold, i) => i && hold.start <= sorted[i - 1].end), "overlapping_live_hold_identity");
   }
   return { observation, summary, holds, selected, currentHold, periodChanges, calculationMode: "live_studiomate_readback" };
+}
+
+// A new policy must never promote a previously blocked registration on a refreshed import.
+export const HOLDING_EXPANDED_FROM = "2026-12-15T15:00:00.000Z"; // Dec 16, 00:00 KST
+export function assertHoldingExpansionEligible(raw, proof) {
+  if (!proof.live.summary.overageDays && !raw.nativeBinding) return;
+  const at = proof.change ? proof.change.changedAt : proof.selected.registeredAt;
+  requireEvidence(Date.parse(at) >= Date.parse(HOLDING_EXPANDED_FROM), "holding_prior_review_no_backfill");
+  requireEvidence(raw.nativeBinding, "holding_native_binding_required");
 }
 
 export async function verifyHoldingAtDispatch(plan, readLatest, calculatePlan, now = () => new Date()) {
   requireEvidence(typeof readLatest === "function", "live_ticket_reader_required_at_dispatch");
   const started = now().getTime();
-  const raw = await readLatest({ memberId: plan.memberId, ticketName: plan.sourceEvidence.ticketName });
+  const raw = await readLatest({ memberId: plan.memberId, ticketName: plan.sourceEvidence.ticketName,
+    ...(plan.bindingHash ? { requireBinding: true } : {}) });
   requireEvidence(Date.parse(raw.observedAt) >= started, "post_request_live_readback_required");
   const fresh = calculatePlan(raw, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
-  requireEvidence(fresh.id === plan.id && fresh.observationFingerprint === plan.observationFingerprint &&
+  requireEvidence(fresh.id === plan.id && fresh.bindingHash === plan.bindingHash && fresh.observationFingerprint === plan.observationFingerprint &&
     JSON.stringify(fresh.variables) === JSON.stringify(plan.variables), "live_ticket_changed_reapproval_required");
   return structuredClone(fresh);
 }

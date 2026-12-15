@@ -17,6 +17,12 @@
 - Use `scripts/lib/archive-automation-paths.mjs` for active local defaults. It supports the real legacy root before migration and verifies the exact top-level alias afterward. Keep explicit environment overrides and nested private-path/security checks intact. Credentials, state, locks, profiles and source files retain their existing identity and permissions.
 - Installed LaunchAgent path values are updated without changing schedules or forcing job restarts. Loaded definitions may retain old text until normal reload; compatibility access is intentional. A path update is not proof of external delivery or a completed business action. See `docs/tasks/2026-11-19-automation-root-migration.md`.
 
+### Member display name comparison
+
+- For a confirmed member, use `sameMemberDisplayName` in `scripts/lib/member-display-name.mjs` only at a display-name comparison boundary. Compare a Korean personal name with and without trailing administrative digits. Never use the base name for search, linking, deduplication, authentication, or deciding who receives a message. Do not normalize businesses, usernames, internal digits, number-only values, or signed content.
+- Require independent native studio/member ID, unique full phone and the exact issuance/transaction for consequential actions. Shared phone, unknown identity, multiple possible periods, changed evidence or exclusions block dispatch. Preserve original display and signer names, keys, consent, exclusions, claims, payment records and historical approvals. Use exact checks where the proof is unavailable. Existing signer-display policy remains separate.
+- Effective for new or changed native holding events from 2026-12-16 00:00 KST: independently verify the current native issuance, hold ID and exact dates twice for suffix differences, duplicate products and allowance overruns. No automatic backfill of earlier holds. Welcome history comparison is read-only; it does not authorize dispatch.
+
 ### Contract Signer Names
 
 - Effective 2026-11-16, new StudioMate membership/renewal contracts omit trailing member-management digits from the signer name only. Preserve native member display names, exact member ID, full-phone uniqueness, purchase IDs and canonical job keys. Never select or merge members by the stripped name.

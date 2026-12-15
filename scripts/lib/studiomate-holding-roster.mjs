@@ -201,10 +201,17 @@ export async function observeHoldingRoster({ db, rows, source, profiles, now = n
     let readbackJobs = 0;
     for (const [index, job] of plan.jobs.entries()) {
       const old = oldJobs[index];
+      // A later import can stop reporting a duplicate without proving the old hold was never sent.
+      const nativeReview = old?.nativeReview === true || old?.status === "review" || job.status === "review";
       if (job.transition === "ticket_changed" && job.ticketRevision === old?.ticketRevision &&
-          job.memberId === old.memberId && old.status === "review" && old.reason === job.reason) continue;
+          job.memberId === old.memberId && old.status === "review" && old.reason === job.reason && job.status === "review") {
+        tx.set(refs[index], { ...old, nativeReview, sourceImportId: job.sourceImportId, downloadedAt: job.downloadedAt,
+          discoveryVersion: job.discoveryVersion, updatedAt: now });
+        continue;
+      }
       // Excel dates have no event time; a new export must recheck same-day native changes.
       tx.set(refs[index], { ...job, ...holdingBrowserRetryCarry(old, job),
+        ...(nativeReview ? { nativeReview: true } : {}),
         requestedAt: old?.status === "pending" && instant(old.requestedAt) ? old.requestedAt : now,
         ...(instant(old?.lastCheckedAt) ? { lastCheckedAt: old.lastCheckedAt } : {}),
         updatedAt: now });
@@ -216,18 +223,33 @@ export async function observeHoldingRoster({ db, rows, source, profiles, now = n
   });
 }
 
+// This exception permits a native read only. It never turns a reviewed row into a pending job.
+export function duplicateHoldingReadAllowed(job) {
+  return job?.status === "review" && job.reason === "duplicate_product_readback_review_required" &&
+    nativeId(job.memberId) && job.baselineOnly === false && ["continued", "entered", "changed", "ticket_changed"].includes(job.transition);
+}
+
 export function holdingRosterReadbackIssue(job, profile) {
   if (!record(job) || !digest(job.memberKey) || !nativeId(job.memberId) || !digest(job.discoveryVersion) ||
     job.jobId !== hash([job.memberKey, job.ticketName]) || typeof job.ticketName !== "string" || !job.ticketName.trim() ||
-    job.status !== "pending" || job.studioId !== "5330" || job.sendAllowed !== false || job.absenceConfirmed !== false ||
+    !(job.status === "pending" || (job.requireBinding === true && duplicateHoldingReadAllowed(job))) ||
+    job.studioId !== "5330" || job.sendAllowed !== false || job.absenceConfirmed !== false ||
     !instant(job.downloadedAt) || !instant(job.requestedAt) ||
     typeof job.sourceImportId !== "string" || !job.sourceImportId.trim()) return "holding_roster_job_invalid";
-  return profile?.memberId === job.memberId && profile.studioId === "5330" && holdingRosterMemberKey(profile.phone) === job.memberKey
+  return profile?.memberId === job.memberId && profile.studioId === "5330" && holdingRosterMemberKey(profile.phone) === job.memberKey &&
+    profile.externalActionEligible !== false && profile.status !== "merged" &&
+    (!profile.canonicalMemberId || profile.canonicalMemberId === job.memberId) && (!profile.mergedInto || profile.mergedInto === job.memberId)
     ? "" : "holding_roster_native_member_recheck_failed";
 }
 
 export function holdingRosterReadbackIsCurrent(current, target) {
-  return !!current && current.status === "pending" && current.discoveryVersion === target.discoveryVersion &&
+  const eligible = target.requireBinding === true
+    ? duplicateHoldingReadAllowed(current) && duplicateHoldingReadAllowed(target) && current.transition === target.transition
+    : current?.status === "pending";
+  return eligible && current.nativeReview === target.nativeReview &&
+    current.studioId === "5330" && current.studioId === target.studioId &&
+    current.sourceImportId === target.sourceImportId && current.downloadedAt === target.downloadedAt &&
+    current.discoveryVersion === target.discoveryVersion &&
     current.memberKey === target.memberKey && current.memberId === target.memberId && current.ticketName === target.ticketName &&
     current.sendAllowed === false && current.absenceConfirmed === false;
 }

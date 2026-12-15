@@ -20,6 +20,19 @@ test("readback jobs are hints bound to a current native profile, never send auth
     { sourceImportId: "" }, { studioId: "9999" }, { ticketName: "Other" }])
     assert.equal(holdingRosterReadbackIssue({ ...current, ...patch }, profile), "holding_roster_job_invalid");
 });
+test("only an explicit bound read can investigate duplicate names, never a missing contact or an old job", () => {
+  const current = { ...job(), status: "review", transition: "ticket_changed", baselineOnly: false,
+    reason: "duplicate_product_readback_review_required" };
+  const target = { ...current, requireBinding: true };
+  assert.equal(holdingRosterReadbackIssue(current, profile), "holding_roster_job_invalid");
+  assert.equal(holdingRosterReadbackIssue(target, profile), "");
+  assert.ok(holdingRosterReadbackIsCurrent(current, target));
+  for (const patch of [{ status: "pending" }, { transition: "left" }, { baselineOnly: true },
+    { sourceImportId: "changed" }, { downloadedAt: "different" }, { studioId: "5331" }, { nativeReview: true },
+    { reason: "native_member_phone_match_required" }, { discoveryVersion: "x" }, { memberId: null }])
+    assert.equal(holdingRosterReadbackIsCurrent({ ...current, ...patch }, target), false);
+  assert.ok(holdingRosterReadbackIssue(target, { ...profile, externalActionEligible: false }));
+});
 test("worker remains bounded, checks roster freshness and preserves audit/write gates", async () => {
   const source = await readFile(new URL("../run-studiomate-holding-sync.mjs", import.meta.url), "utf8");
   assert.match(source, /settings\.rosterDiscoveryEnabled !== true/);

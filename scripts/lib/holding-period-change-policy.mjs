@@ -1,6 +1,6 @@
 import { HOLDING_NOTICE_TEMPLATE_ID } from "./holding-allowance-notice.mjs";
 import { holdingOperatorNoticeId, holdingPeriodChangeFingerprint } from "./holding-notice-identity.mjs";
-import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
+import { assertHoldingExpansionEligible, calculateLiveHolding } from "./holding-notice-live-readback.mjs";
 import { sourceDate } from "./studiomate-holding-source.mjs";
 
 export const HOLDING_PERIOD_CHANGE_POLICY = "holding_period_change_20261026_v1";
@@ -134,6 +134,7 @@ export function automaticHoldingPeriodChangeReadback(raw, config, originalSend, 
 /** Receipt reconciliation may precede this gate; a new transport may never bypass it. */
 export function automaticHoldingPeriodChangeEvidence(raw, config, originalSend, now = new Date(), completedChanges = []) {
   const proof = automaticHoldingPeriodChangeReadback(raw, config, originalSend, now, completedChanges);
+  if (proof) assertHoldingExpansionEligible(raw, proof);
   if (proof) requireEvidence(now.getTime() - Date.parse(proof.change.changedAt) <= 48 * 3600_000,
     "holding_period_change_too_old_review_required");
   return proof;

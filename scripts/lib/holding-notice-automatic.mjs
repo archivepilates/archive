@@ -1,5 +1,5 @@
 import { HOLDING_NOTICE_TEMPLATE_ID } from "./holding-allowance-notice.mjs";
-import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
+import { assertHoldingExpansionEligible, calculateLiveHolding } from "./holding-notice-live-readback.mjs";
 import { automaticHoldingPeriodChangeEvidence } from "./holding-period-change-policy.mjs";
 
 export const HOLDING_AUTO_MODE = "live_readback_auto";
@@ -48,6 +48,7 @@ export function automaticHoldingReadback(raw, config, now = new Date()) {
 /** Only receipt matching may precede this age gate; every new send still requires it. */
 export function automaticHoldingEvidence(raw, config, now = new Date()) {
   const proof = automaticHoldingReadback(raw, config, now);
+  assertHoldingExpansionEligible(raw, proof);
   if (now.getTime() - Date.parse(proof.selected.registeredAt) > 48 * 3600_000)
     throw new Error("holding_registration_too_old_review_required");
   return proof;
@@ -59,6 +60,7 @@ export function automaticHoldingEvent(plan, selected, config) {
     memberPhone: plan.memberPhone, studioId: plan.studioId, ticketName: plan.sourceEvidence.ticketName,
     issuanceFingerprint: plan.issuanceFingerprint, creationEvidenceFingerprint: plan.creationEvidenceFingerprint,
     registeredAt: selected.registeredAt, policyId: change ? config.periodChangeNotice.policyId : config.automaticPolicyId, cutoverAt: config.cutoverAt,
+    ...(plan.bindingHash ? { bindingHash: plan.bindingHash } : {}),
     ...(change ? { noticePurpose: plan.noticePurpose, changeFingerprint: plan.changeFingerprint,
       originalNoticeId: plan.originalNoticeId, changedAt: plan.periodChange.changedAt } : {}),
     status: "ready", canonical: true };

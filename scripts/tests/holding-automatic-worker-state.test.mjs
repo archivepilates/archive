@@ -223,7 +223,11 @@ test("successful child output and spawn failures settle without retained timers"
 test("worker wires warning/email, read-only collector, promotion gating and a shared child deadline", async () => {
   const worker = await readFile(new URL("../run-automatic-holding-notices.ts", import.meta.url), "utf8");
   assert.doesNotMatch(worker, /execFileSync|eventRef\.update|event\.ref\.update|started = Date\.now/);
-  assert.match(worker, /readback.readLatest\(\{ memberId, ticketName \}, \{ signal \}\)/);
+  assert.match(worker, /readback.readLatest\(\{ memberId, ticketName, profile, requireBinding \}, \{ signal \}\)/);
+  assert.match(worker, /const requireBinding = job\.requireBinding === true \|\| job\.nativeReview === true/);
+  assert.match(worker, /readLatest\(\{ \.\.\.job, requireBinding \}\)/);
+  assert.match(worker, /if \(requireBinding && !raw.nativeBinding\) throw new Error\("holding_native_binding_required"\)/);
+  assert.match(worker, /if \(apply && eventId && await eventStatus/);
   assert.match(worker, /await readback.close\(\)/);
   assert.doesNotMatch(worker, /collect-studiomate-holding-source/);
   assert.match(worker, /let promoted = false/);

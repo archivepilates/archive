@@ -438,7 +438,7 @@ test("an observed ticket with a changed end on the same modification day is reop
   assertReadOnly({ ...result, jobs: [current] });
 });
 
-test("unchanged unresolved review is skipped, but a verified pointer can reopen it", async () => {
+test("unchanged unresolved review remains visible without promotion; a verified pointer can reopen it", async () => {
   const db = fakeDb();
   await observe(db, 2, { profiles: [linkedProfile({ studiomateMemberId: undefined })] });
   const path = jobPath(discover().jobs[0]);
@@ -446,8 +446,11 @@ test("unchanged unresolved review is skipped, but a verified pointer can reopen 
   assert.equal(review.status, "review");
   const start = db.writes.length;
   await observe(db, 4, { profiles: [] });
-  assert.deepEqual(db.records.get(path), review);
-  assert.deepEqual(db.writes.slice(start).map(([key]) => key), [HOLDING_ROSTER_STATE]);
+  const refreshed = db.records.get(path);
+  assert.notEqual(refreshed.discoveryVersion, review.discoveryVersion);
+  assert.deepEqual(refreshed, { ...review, sourceImportId: source(4).sourceImportId, downloadedAt: source(4).downloadedAt,
+    discoveryVersion: refreshed.discoveryVersion, updatedAt: at(5) });
+  assert.deepEqual(db.writes.slice(start).map(([key]) => key), [path, HOLDING_ROSTER_STATE]);
   await observe(db, 6, { profiles: [linkedProfile()] });
   const current = db.records.get(path);
   assert.equal(current.memberId, "1901");
@@ -455,6 +458,9 @@ test("unchanged unresolved review is skipped, but a verified pointer can reopen 
   assert.equal(current.reason, "");
   assert.equal(current.requestedAt, at(7));
   assert.equal(current.ticketRevision, review.ticketRevision);
+  assert.equal(current.nativeReview, true);
+  await observe(db, 8);
+  assert.equal(db.records.get(path).nativeReview, true);
 });
 
 test("changed resolved native pointer reopens an observed revision under the same stable job key", async () => {

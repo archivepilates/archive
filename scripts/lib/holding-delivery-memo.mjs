@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID, calculateHoldingAllowance } from "./holding-allowance-notice.mjs";
+import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID, calculateHoldingAllowance, holdingBalanceVariable } from "./holding-allowance-notice.mjs";
 import { holdingFingerprint } from "./studiomate-holding-source.mjs";
 import { readHoldingMemberProfile } from "./holding-member-identity.mjs";
 import { holdingOperatorNoticeId, holdingPeriodChangeFingerprint } from "./holding-notice-identity.mjs";
@@ -40,6 +40,7 @@ export function holdingMemoAcceptanceFingerprint(send) {
   return digest(JSON.stringify([send.id, send.memberId, send.memberPhone, send.templateCode,
     send.message, Object.entries(send.variables || {}).sort(([a],[b])=>a.localeCompare(b)),
     send.issuanceFingerprint, send.creationEvidenceFingerprint, send.solapiMessageId,
+    ...(send.nativeIdentity ? [send.nativeIdentity, send.bindingHash] : []),
     ...(isPeriodChange(send) ? changeIdentity(send) : [])]));
 }
 
@@ -72,6 +73,7 @@ export function holdingDeliveryMemoPlan(send, candidate, claim, { markerFormat =
   if (send.id !== expected || send.sendId !== expected || send.candidateId !== expected || candidate.id !== expected || candidate.candidateId !== expected ||
       claim.candidateId !== expected || claim.solapiMessageId !== send.solapiMessageId ||
       [candidate,claim].some(row=>row.memberId !== send.memberId || row.memberPhone !== send.memberPhone ||
+        row.nativeIdentity !== send.nativeIdentity || row.bindingHash !== send.bindingHash ||
         row.issuanceFingerprint !== send.issuanceFingerprint || row.creationEvidenceFingerprint !== send.creationEvidenceFingerprint ||
         row.noticePurpose !== send.noticePurpose || row.changeFingerprint !== send.changeFingerprint) ||
       isPeriodChange(send) && (!same(changeIdentity(candidate),changeIdentity(send)) ||
@@ -86,14 +88,14 @@ export function holdingDeliveryMemoPlan(send, candidate, claim, { markerFormat =
   if (sorted.some((r,i)=>i>0 && r.start<=sorted[i-1].end)) fail();
   const summary = calculateHoldingAllowance({originalPeriod:{days:send.summary?.originalDays,source:"issuance_record",evidenceRef:send.id},holdsComplete:true,
     holds:sorted.map((r,i)=>({...r,id:String(i),status:"registered",kind:"member",evidenceRef:send.id}))});
-  if (!summary.ok || summary.overageDays !== 0 || Object.keys(summary).some(key=>summary[key] !== send.summary?.[key])) fail();
+  if (!summary.ok || Object.keys(summary).some(key=>summary[key] !== send.summary?.[key])) fail();
   const v=send.variables, start=v?.["#{홀딩시작일}"], end=v?.["#{홀딩종료일}"];
   if (!v || v["#{이름}"] !== send.memberName || typeof v["#{수강권명}"] !== "string" || !v["#{수강권명}"].trim() ||
       !sorted.some(r=>r.start===start && r.end===end) ||
       isPeriodChange(send) && (send.periodChange.start !== start || send.periodChange.end !== end) ||
       v["#{이번홀딩일수}"] !== String((Date.parse(end)-Date.parse(start))/86400000+1) ||
       v["#{전체홀딩일수}"] !== String(summary.totalDays) || v["#{사용홀딩일수}"] !== String(summary.usedDays) ||
-      v["#{잔여홀딩일수}"] !== String(summary.remainingDays) || Object.keys(v).length !== 8 ||
+      v["#{잔여홀딩일수}"] !== holdingBalanceVariable(summary) || Object.keys(v).length !== 8 ||
       send.message !== HOLDING_NOTICE_TEMPLATE.content.replace(/#\{[^}]+\}/g,key=>v[key])) fail();
   const observed = Date.parse(send.observedAt);
   if (typeof send.observedAt!=="string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(send.observedAt) ||
@@ -104,7 +106,7 @@ export function holdingDeliveryMemoPlan(send, candidate, claim, { markerFormat =
   const marker = markerFormat === "legacy" ? memoId : `H-${memoHash.slice(0,24)}`;
   const content = [`[홀딩 안내] ${v["#{수강권명}"]} · 최초 ${summary.originalDays}일권`,
     `홀딩 가능 ${summary.totalDays}일 · 사용 ${summary.usedDays}일 (${sorted.map(r=>`${shortDate(r.start)}~${shortDate(r.end)}`).join(", ")})`,
-    `잔여 ${summary.remainingDays}일`, `이번 홀딩: ${start}~${end}`, `확인일: ${checkedDate}`,
+    summary.overageDays ? `초과 ${summary.overageDays}일` : `잔여 ${summary.remainingDays}일`, `이번 홀딩: ${start}~${end}`, `확인일: ${checkedDate}`,
     ...(isPeriodChange(send) ? ["유형: 홀딩 기간 변경",
       `기간 변경: ${send.periodChange.beforeStart}~${send.periodChange.beforeEnd} -> ${send.periodChange.start}~${send.periodChange.end}`] : []),
     ...(acceptance ? ["알림톡: 발송 접수 (전달 완료 여부와 별도)"] : []),

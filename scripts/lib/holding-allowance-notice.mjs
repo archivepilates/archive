@@ -81,6 +81,11 @@ export function holdingTemplateIssue(template, { requireApproved = true } = {}) 
   return "";
 }
 
+// The approved template already appends “일” after this variable.
+export function holdingBalanceVariable(summary) {
+  return summary.overageDays > 0 ? `초과 ${summary.overageDays}` : String(summary.remainingDays);
+}
+
 // This is a shadow planner, NOT a send adapter. Caller-supplied JSON is never production authority.
 export function planHoldingNotice(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return fail("invalid_input");
@@ -106,7 +111,7 @@ export function planHoldingNotice(input = {}) {
     "#{홀딩시작일}": hold.start, "#{홀딩종료일}": hold.end,
     "#{이번홀딩일수}": String(day(hold.end) - day(hold.start) + 1),
     "#{전체홀딩일수}": String(summary.totalDays), "#{사용홀딩일수}": String(summary.usedDays),
-    "#{잔여홀딩일수}": String(summary.remainingDays),
+    "#{잔여홀딩일수}": holdingBalanceVariable(summary),
   };
   return { ok: true, mode: "shadow", sendAllowed: false, reason: "canonical_adapter_promotion_required",
     key, summary, variables, message: HOLDING_NOTICE_TEMPLATE.content.replace(/#\{[^}]+\}/g, (key) => variables[key]) };
