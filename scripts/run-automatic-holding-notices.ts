@@ -216,7 +216,11 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
             currentBaseline?.sourceImportId !== job.sourceImportId || currentBaseline.downloadedAt !== job.downloadedAt ||
             !holdingRosterReadbackIsCurrent(currentJob, job)) throw new Error("holding_promotion_source_changed");
         if (!currentEvent.exists) tx.create(eventRef, event);
+        // Even if an edit later removes an overage, compare against the same native issuance again.
+        if (plan.bindingHash && currentJob?.nativeReview !== true)
+          tx.update(db.doc(`${HOLDING_ROSTER_JOBS}/${job.jobId}`), { nativeReview: true });
       });
+      if (plan.bindingHash) job.nativeReview = true;
       promoted = true;
       // From this point the canonical event, not the provisional hint, authorizes a send.
       const promotedPrior = await reconcileExistingHoldingAttempt({ db, stamp: nowTimestamp, plan, request });

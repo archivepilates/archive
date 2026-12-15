@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { HOLDING_NOTICE_TEMPLATE_ID } from "../lib/holding-allowance-notice.mjs";
-import { HOLDING_SOURCE } from "../lib/studiomate-holding-source.mjs";
+import { HOLDING_SOURCE, holdingFingerprint } from "../lib/studiomate-holding-source.mjs";
 import { HOLDING_AUTO_MODE, HOLDING_AUTO_EVENTS, HOLDING_AUTO_POLICY, HOLDING_AUTO_CUTOVER,
   automaticHoldingReadback, automaticHoldingSourceReadback, automaticHoldingEvent, automaticHoldingEventIssue } from "../lib/holding-notice-automatic.mjs";
 import { HOLDING_PERIOD_CHANGE_POLICY } from "../lib/holding-period-change-policy.mjs";
@@ -83,6 +83,43 @@ function seedAttempt(h, plan, complete = true) {
   h.docs.set(`alimtalkCandidates/${plan.id}`, { ...send, status: complete ? "sent" : "processing" });
   h.docs.set(`holdingNoticeClaims/${plan.id}`, { ...send, status: complete ? "delivered" : "accepted_pending_readback" });
 }
+
+test("a later overage reconciles a delivered legacy original read-only and binds only the change", async () => {
+  const now = new Date("2026-12-16T02:00:00.000Z");
+  const raw = evidence({ edited: false, registeredAt: "2026. 12. 01. 09:00" });
+  raw.history[1].changes = [field("정지시작일", "내역없음", "2026-12-01"), field("정지종료일", "내역없음", "2026-12-20")];
+  raw.observedAt = "2026-12-01T01:00:00.000Z";
+  raw.currentHold = { start: "2026-12-01", end: "2026-12-20" };
+  raw.activeHolds = [raw.currentHold];
+  const original = fixture(structuredClone(raw), config(), new Date(raw.observedAt)).originalPlan;
+  raw.history.push({ at: "2026. 12. 16. 10:00", staff: "Synthetic Operator", type: "수강권정지수정",
+    changes: [field("정지종료일", "2026-12-20", "2027-03-01")] });
+  raw.observedAt = now.toISOString();
+  raw.currentHold.end = "2027-03-01";
+  raw.nativeBinding = { memberId: MEMBER.memberId, studioId: MEMBER.studioId, nativeName: MEMBER.name,
+    userTicketId: "501", holdId: "601", ticketName: raw.ticketName, ...raw.currentHold,
+    profileHash: holdingFingerprint([MEMBER.memberId, MEMBER.name, MEMBER.phone]) };
+  const h = fixture(raw, config(), now);
+  assert.equal(h.originalPlan.id, original.id);
+  seedAttempt(h, original);
+  const before = structuredClone(h.docs);
+  const prior = () => reconcileExistingHoldingAttempt({ db: h.db, request: h.request, plan: h.originalPlan });
+  const originalPrior = await prior();
+  assert.equal(originalPrior.deliveryComplete, true);
+  const selected = await h.select({ originalPrior });
+  assert.ok(selected.isPeriodChange && selected.plan.summary.overageDays > 0);
+  assert.notEqual(selected.plan.id, original.id);
+  assert.equal(selected.plan.nativeIdentity, h.originalPlan.nativeIdentity);
+  assert.match(selected.plan.bindingHash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(h.docs, before);
+  assert.deepEqual(h.requests, []);
+  const claim = h.docs.get(`holdingNoticeClaims/${original.id}`);
+  claim.nativeIdentity = "a".repeat(64);
+  await assert.rejects(prior(), /prior_claim_reconciliation_required/);
+  delete claim.nativeIdentity;
+  claim.status = "accepted_pending_readback";
+  await assert.rejects(prior(), /prior_claim_reconciliation_required/);
+});
 
 test("no original attempt selects registration only, with its unchanged inclusive 48-hour gate", async () => {
   const fresh = fixture(evidence({ registeredAt: "2026. 10. 26. 09:00" }));

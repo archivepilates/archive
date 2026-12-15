@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { memberDispatchWindow, assertMemberDispatchAllowed, isMemberDispatchDeferred } from "./member-dispatch-window.mjs";
 import { holdingFingerprint, normalizeHoldingObservation } from "./studiomate-holding-source.mjs";
 import { completeProviderRows } from "./holding-notice-test-dispatch.mjs";
-import { calculateLiveHolding, verifyHoldingAtDispatch } from "./holding-notice-live-readback.mjs";
+import { calculateLiveHolding, verifyHoldingAtDispatch, HOLDING_EXPANDED_FROM } from "./holding-notice-live-readback.mjs";
 import { HOLDING_AUTO_EVENTS, automaticHoldingEventIssue } from "./holding-notice-automatic.mjs";
 import { readHoldingMemberProfile } from "./holding-member-identity.mjs";
 import { holdingNativeIdentity, verifyHoldingBinding } from "./holding-native-binding.mjs";
@@ -419,8 +419,20 @@ export async function reconcileExistingHoldingAttempt({ db, stamp, plan, request
   if ([candidate, send, claim].every(row => safeQuietHolding(row, plan)) &&
       candidate.dispatchToken === send.dispatchToken && send.dispatchToken === claim.dispatchToken &&
       sameChangeMetadata(candidate, plan) && sameChangeMetadata(send, plan) && sameChangeMetadata(claim, plan, true)) return null;
+  // A delivered, previously unbound original is a receipt, not permission to replay it.
+  // A subsequent edit has its own key and must still pass the current live binding twice.
+  const deliveredOriginal = !plan.noticePurpose && !!plan.nativeIdentity &&
+    [candidate, send, claim].every(row => row && row.nativeIdentity === undefined &&
+      row.bindingHash === undefined && row.noticePurpose === undefined && row.changeFingerprint === undefined) &&
+    send.status === "done" && send.providerStatus === "COMPLETE" && send.providerStatusCode === "4000" &&
+    candidate.status === "sent" && claim.status === "delivered" &&
+    send.holdingMemoStatus !== "waiting_acceptance" &&
+    (Date.parse(send.observedAt) < Date.parse(HOLDING_EXPANDED_FROM) ||
+      (send.summary?.overageDays === 0 && send.variables?.["#{이름}"] === plan.memberName &&
+        Date.parse(send.observedAt) < Date.parse(plan.observedAt)));
   const matches = row => row && row.memberId === plan.memberId && row.memberPhone === plan.memberPhone &&
-    row.nativeIdentity === plan.nativeIdentity && row.bindingHash === send?.bindingHash &&
+    (deliveredOriginal || (row.nativeIdentity === plan.nativeIdentity && row.bindingHash === send?.bindingHash &&
+      (!plan.nativeIdentity || /^[a-f0-9]{64}$/.test(row.bindingHash)))) &&
     row.issuanceFingerprint === plan.issuanceFingerprint && row.creationEvidenceFingerprint === plan.creationEvidenceFingerprint &&
     (row.noticePurpose || null) === (plan.noticePurpose || null) && (row.changeFingerprint || null) === (plan.changeFingerprint || null) &&
     row.candidateId === plan.id;
