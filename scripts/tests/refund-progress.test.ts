@@ -79,3 +79,18 @@ test("case dispatch evidence cannot prove receipt, member signature or payment",
     assert.equal(stages({ smsNotice: { ...sms, ...patch } })[1], "원본 확인 필요");
   assert.equal(stages({ calculationHash: "old" })[0], "원본 확인 필요");
 });
+
+test("independent recipient readback binds the specific agreement, never the actual refund", () => {
+  const time = "2022-01-02T12:00:00Z";
+  const proof = { source: "eformsign_recipient_readback_v1", caseId: "case-a", documentId: "doc-a",
+    templateId: "form-a", calculationHash: calculation.calculationHash, signedAt: time, completedAt: time, verifiedAt: time };
+  const stages = (patch = {}, extra = {}) => refundProgress({ id: proof.caseId, caseId: proof.caseId,
+    calculation, calculationHash: proof.calculationHash, status: "agreement_sent", agreementSentAt: time,
+    eformsignDocumentId: proof.documentId, eformsignTemplateId: proof.templateId,
+    agreementCompletion: { ...proof, ...patch }, ...extra }, Date.parse).slice(3).map(([, v]) => v);
+  assert.deepEqual(stages(), ["이폼싸인 서명 확인", "결제 내역 확인 필요"]);
+  for (const key of Object.keys(proof)) assert.equal(stages({ [key]: "invalid" })[0], "이폼싸인 확인 필요");
+  for (const extra of [{ id: "other" }, { status: "failed" }, { agreementSentAt: "2022-01-03" }])
+    assert.equal(stages({}, extra)[0], "이폼싸인 확인 필요");
+  assert.equal(stages({ signedAt: "2022-01-03" })[0], "이폼싸인 확인 필요");
+});

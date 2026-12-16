@@ -3,6 +3,7 @@ import { sameVerifiedMember } from "./member-display-name.mjs";
 import os from "node:os";
 import path from "node:path";
 import { acquireStudioMateBrowserLock } from "./studiomate-browser-lock.mjs";
+import { REFUND_BROWSER_BUSY } from "./eformsign-refund-browser-defer.mjs";
 import { normalizeQueuedTicketSourceSnapshot } from "./eformsign-refund-browser-contract.mjs";
 
 const nativeId = (value) => (
@@ -122,7 +123,13 @@ export async function readNativeRefundSource(job, { page, profileDir, headless =
       readPage = await page.context().newPage();
     } else {
       stage = "공용 브라우저 잠금 획득";
-      release = await acquireStudioMateBrowserLock({ owner: "refund-native-source-read", waitMs: 0 });
+      try {
+        release = await acquireStudioMateBrowserLock({ owner: "refund-native-source-read", waitMs: 0 });
+      } catch (error) {
+        if (error?.code !== "STUDIOMATE_BROWSER_BUSY") throw error;
+        // No browser inspection or provider action has taken place at this point.
+        throw Object.assign(new Error("스튜디오메이트 공용 브라우저 사용 중. 다음 실행에서 원천을 다시 확인합니다."), { code: REFUND_BROWSER_BUSY });
+      }
       stage = "공용 브라우저 준비";
       const { chromium } = await import("playwright");
       const directory = profileDir?.startsWith("~/") ? path.join(os.homedir(), profileDir.slice(2))
@@ -139,6 +146,7 @@ export async function readNativeRefundSource(job, { page, profileDir, headless =
     const ticketRead = await readStudioMateUserTickets(api, memberId);
     return assertNativeRefundTicketSource(job, memberResult, ticketRead);
   } catch (error) {
+    if (error?.code === REFUND_BROWSER_BUSY) throw error;
     if (error instanceof Error && /^(네이티브|환불 작업)/.test(error.message)) throw error;
     // Do not propagate session headers, native response bodies, or member identifiers.
     throw new Error(`네이티브 환불 원천의 ${stage}에 실패했습니다. 로그인·잠금·조회 권한을 확인한 뒤 원천을 재검증하세요.`);

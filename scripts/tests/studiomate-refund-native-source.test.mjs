@@ -400,3 +400,25 @@ test("borrowed context uses a separate GET-only page and closes only that page o
     assert.equal(outcome, ["GET", "HEAD", "OPTIONS"].includes(method) ? "continue" : "abort");
   }
 });
+
+test("real browser lock contention propagates the typed deferral before opening a session", async () => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { acquireStudioMateBrowserLock } = await import("../lib/studiomate-browser-lock.mjs");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "refund-lock-fixture-"));
+  const lockPath = path.join(dir, "busy.lock");
+  const saved = process.env.STUDIOMATE_BROWSER_LOCK_PATH;
+  process.env.STUDIOMATE_BROWSER_LOCK_PATH = lockPath;
+  const release = await acquireStudioMateBrowserLock({ owner: "synthetic-reservation", lockPath });
+  try {
+    const { job } = fixture();
+    await assert.rejects(() => readNativeRefundSource(job), error =>
+      error.code === "REFUND_STUDIOMATE_BROWSER_BUSY" && !error.message.includes("synthetic-reservation"));
+  } finally {
+    if (saved === undefined) delete process.env.STUDIOMATE_BROWSER_LOCK_PATH;
+    else process.env.STUDIOMATE_BROWSER_LOCK_PATH = saved;
+    await release();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

@@ -10,7 +10,7 @@ import { ALERT_STATE_FILE, deferReferralHealthFinding, deferInstructorOrderHealt
 import { HEALTH_WEB_SURFACES, probeWebSurface } from "./lib/system-health-web-surfaces.mjs";
 import { inspectHealthWorktrees } from "./lib/system-health-worktrees.mjs";
 import { systemHealthEmail } from "./lib/system-health-email.mjs";
-import { loadHealthReview, reviewedChartIds, isReviewedMacRelease } from "./lib/system-health-operator-decisions.mjs";
+import { hasIncompleteIdentityReview, loadHealthReview, reviewedChartIds, isReviewedMacRelease } from "./lib/system-health-operator-decisions.mjs";
 import { shouldApplyOperationalDataPurge } from "./lib/operational-data-retention-policy.mjs";
 import { isActionableAlimtalkFailure } from "./lib/system-health-alimtalk.mjs";
 import { monthlySettlementArtifacts, monthlySettlementIndexPath } from "./lib/system-health-schedule-evidence.mjs";
@@ -51,6 +51,8 @@ const REPORT_DIR = path.join(archiveAutomationRoot(HOME), "automation/reports/sy
 // Pin the separately verified, private receipt without embedding member or chart identifiers.
 const healthReview = loadHealthReview(archiveAutomationRoot(HOME),
   "aa8efa233beb2c6ea4c456dae291f432ec21426c8e3ffb5e6694dac3137e74da");
+const chartRetryPin = loadHealthReview(archiveAutomationRoot(HOME),
+  "96ed038a5cd18510c37e7af2f4ebcf48b213c454a3d88a0584001936852e8a21", "retryClocks");
 const PLIST_DIR = path.join(HOME, "Library/LaunchAgents");
 const UID = String(process.getuid?.() || execText("id", ["-u"]).trim() || "501");
 const GH = process.env.GH_BIN || "/opt/homebrew/bin/gh";
@@ -552,7 +554,22 @@ async function checkLaunchAgents() {
         sourceRefs: [pipeline.latestPath], autoRepairable: false,
       });
       const contractCheckKey = `${checkKey}:membership-contract`;
+      let identityReview = false;
+      if (contractIssues.length === 1 && contractIssues[0].reason.trim() === "member_coverage_review_1") {
+        try {
+          identityReview = await hasIncompleteIdentityReview(db,
+            JSON.parse(readFileSync(pipeline.latestPath, "utf8")), contractIssues);
+        } catch { /* Missing evidence retains the coverage alarm. */ }
+      }
       if (!contractIssues.length) completedChecks.add(contractCheckKey);
+      else if (identityReview) addFinding({
+        checkKey: contractCheckKey, area: item.area, severity: "action_required",
+        title: "회원 계약 필수정보·수강권 이력 확인 필요",
+        cause: "수강권 내역 감소 1건과 같은 기준선에 회원 필수정보 미비 기록이 있습니다.",
+        impact: "회원·예약 동기화와 별개로 해당 회원의 계약 처리는 보류 중입니다.",
+        suggestedAction: "StudioMate 회원 원본에서 생년월일 등 필수정보를 확인한 뒤 발급·환불 이력과 기존 계약을 다시 대조하세요. 자동으로 보류를 풀거나 재전송하지 않습니다.",
+        sourceRefs: [pipeline.latestPath], autoRepairable: false,
+      });
       else addFinding({
         checkKey: contractCheckKey, area: item.area, severity: "action_required",
         title: contractIssues.every((issue) => issue.reason === "signature_recovery_approval_unavailable")
@@ -936,7 +953,7 @@ async function checkNotionSync() {
     const coverage = queryCoverage({ size: docs.length, limit: 250, error: queryError });
     const states = docs.map((doc) => ({ doc, ...classifyNotionDocument(doc.data, { nowMs: now.getTime(), staleMinutes: input.staleMinutes }) }));
     const closed = input.collection === "privateLessonChartRecords" && coverage.complete
-      ? await reviewedChartIds(db, healthReview?.notion, states) : new Set();
+      ? await reviewedChartIds(db, healthReview?.notion, states, chartRetryPin) : new Set();
     for (const row of states) if (closed.has(row.doc.id)) {
       row.state = "closed_without_submission";
       row.needsAttention = false;
