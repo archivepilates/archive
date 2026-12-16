@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
+import { compareImport } from "./lib/notification-gap-readback.mjs";
 import { zeroSeatProofs } from "./lib/internal-seat-evidence.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -120,6 +121,10 @@ if (plannedWrites > maxWrites) {
 
 if (apply) {
   await applyPlans(plans);
+  if (args.has("--verify-notification-gap")) {
+    summary.gapReadback = await compareImport(db, "memberProfiles",
+      plans.filter(p => p.profileDoc).map(p => p.profileDoc), "memberId", memberProfileImportHash);
+  }
   await db.collection("opsState").doc("studiomateExcelEmergency").set(
     {
       active: true,

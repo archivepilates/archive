@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
+import { compareImport } from "./lib/notification-gap-readback.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -173,6 +174,9 @@ if (apply) {
   });
   await rebuildInstructorViews(staffDates);
   await rebuildAttendanceSummaries(changedMemberIds, dateBounds.endDate);
+  if (args.has("--verify-notification-gap")) {
+    summary.gapReadback = await compareImport(db, "bookings", bookings, "bookingId", bookingImportHash);
+  }
   await db.collection("opsState").doc("studiomateReservationExcelEmergency").set(
     {
       active: true,

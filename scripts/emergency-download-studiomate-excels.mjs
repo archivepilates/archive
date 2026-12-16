@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { collectRecentAttendance } from "../services/archive-help-member-access/recent-attendance.mjs";
 import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs";
+import { confirmMemberDownload, MemberDownloadError, memberResponseFailure } from "./lib/studiomate-download-outcome.mjs";
 import { ensureStudioMateLoggedIn } from "./lib/studiomate-login.mjs";
 
 const args = new Set(process.argv.slice(2));
@@ -125,19 +126,35 @@ try {
 }
 
 async function downloadMemberExcel(page) {
-  await page.goto(new URL("/users", config.baseUrl).toString(), { waitUntil: "networkidle", timeout: 60000 });
-  await closeNoticeDialog(page);
-  await assertLoggedIn(page);
-  if (result.dryRun) return inspectOnly(page, "member", /회원/);
+  let failure = "page_failed";
+  try {
+    const response = await page.goto(new URL("/users", config.baseUrl).toString(), { waitUntil: "networkidle", timeout: 60000 });
+    const problem = memberResponseFailure(response?.status());
+    if (problem) throw new MemberDownloadError(problem);
+    await closeNoticeDialog(page);
+    failure = "session_check_failed";
+    await assertLoggedIn(page);
+    if (result.dryRun) {
+      const hasButton = await hasExcelButton(page);
+      const current = new URL(page.url());
+      return {
+        ok: hasButton || await page.getByText(/회원/).first().isVisible(),
+        dryRun: true, currentUrl: current.origin + (current.pathname === "/users" ? "/users" : ""),
+        hasExcelButton: hasButton, textHint: "", kind: "member",
+      };
+    }
 
-  const button = locatorByText(page, /엑셀\s*다운로드|엑셀다운로드|엑셀\s*다운/i);
-  if (!(await button.isVisible().catch(() => false))) throw new Error("Member Excel download button not found.");
-  await button.click();
-  await page.waitForTimeout(800);
-  await tryEnsureCheckbox(page, "잔여 포인트");
-  await tryEnsureCheckbox(page, "만료된 수강권 포함");
-  const download = await clickDownloadConfirmation(page);
-  return saveDownload(download, "member");
+    failure = "dialog_failed";
+    const button = locatorByText(page, /엑셀\s*다운로드|엑셀다운로드|엑셀\s*다운/i);
+    await button.click({ timeout: 10_000 });
+    await page.waitForTimeout(800);
+    const download = await clickDownloadConfirmation(page);
+    failure = "save_failed";
+    return await saveDownload(download, "member");
+  } catch (error) {
+    if (error instanceof MemberDownloadError) throw error;
+    throw new MemberDownloadError(failure);
+  }
 }
 
 async function downloadReservationExcel(page) {
@@ -284,18 +301,24 @@ async function hasExcelButton(page) {
 
 async function tryEnsureCheckbox(page, labelText) {
   const label = page.locator("label").filter({ hasText: labelText }).first();
-  if (!(await label.isVisible().catch(() => false))) return false;
-  const checked = await label.locator("input").first().isChecked().catch(() => null);
-  if (checked !== true) await label.click().catch(() => {});
-  return true;
+  if (!(await label.isVisible().catch(() => false))) return;
+  const input = label.locator("input").first();
+  if (!await input.count() || await input.isChecked({ timeout: 3000 })) return;
+  await label.click({ timeout: 3000 });
+  if (!await input.isChecked({ timeout: 3000 })) throw new MemberDownloadError("dialog_failed");
 }
 
 async function clickDownloadConfirmation(page) {
-  const downloadPromise = page.waitForEvent("download", { timeout: 120000 });
-  const finalButton = page.locator("button").filter({ hasText: /^다운로드$|확인|내려받기/ }).last();
-  if (await finalButton.isVisible().catch(() => false)) await finalButton.click();
-  else await locatorByText(page, /다운로드|내려받기/).click();
-  return downloadPromise;
+  // Keep the legacy button and link variants, but never click the opener again.
+  const primary = page.locator("button").filter({ hasText: /^다운로드$|확인|내려받기/, hasNotText: /엑셀\s*다운/i, visible: true });
+  const fallback = page.locator("button, a, [role=button], .el-tabs__item, .menu-item, li")
+    .filter({ hasText: /다운로드|내려받기/, hasNotText: /엑셀\s*다운/i, visible: true });
+  const confirm = primary.or(fallback);
+  await confirm.first().waitFor({ state: "visible", timeout: 10_000 });
+  await tryEnsureCheckbox(page, "잔여 포인트");
+  await tryEnsureCheckbox(page, "만료된 수강권 포함");
+  if (await confirm.count() !== 1) throw new MemberDownloadError("ambiguous");
+  return confirmMemberDownload(page, confirm);
 }
 
 async function saveDownload(download, name) {

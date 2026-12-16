@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
+import { compareImport } from "./lib/notification-gap-readback.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -58,6 +59,9 @@ const summary = {
 
 if (apply) {
   await applyLogs(logs);
+  if (args.has("--verify-notification-gap")) {
+    summary.gapReadback = await compareImport(db, "studiomateDeletedClassLogs", logs, "logId", deletedClassLogId);
+  }
   await db.collection("opsState").doc("studiomateDeletedClassExcelEmergency").set(
     {
       active: true,

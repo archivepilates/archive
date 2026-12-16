@@ -47,6 +47,8 @@ export function classifyQueueDocument(data, {
 }
 
 export function canAutoRetryQueueDocument(collection, data, options = {}) {
+  // A lost refresh completion acknowledgement is not permission to rerun the import.
+  if (collection === "adminSyncRequests" && data?.source === "studiomate-notification-hints-v1") return false;
   // Retired intake and legacy API writes must never be revived, even in repair mode.
   if (collection === "writeQueue" || collection === "onsiteWelcomeRequests" || isExplicitlyRetired(data)) return false;
   if (options.worker && options.worker.state !== "enabled") return false;

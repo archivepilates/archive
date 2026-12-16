@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -8,6 +9,8 @@ import path from "node:path";
 import { writeIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { observeStudioMateNotifications } from "./observe-studiomate-notifications.mjs";
 import { recordNotificationIngressHealth } from "./lib/studiomate-notification-health.mjs";
+import { NOTIFICATION_INGRESS_VERSION } from "./lib/studiomate-notification-ingress.mjs";
+import { finishNotificationRefresh, isNotificationRefresh, recoverNotificationResults, refreshReceipt } from "./lib/notification-refresh-receipts.mjs";
 
 const require = createRequire(import.meta.url);
 const admin = require("../firebase/kangsain-functions/functions/node_modules/firebase-admin");
@@ -31,6 +34,11 @@ const FieldValue = admin.firestore.FieldValue;
 mkdirSync(REPORT_DIR, { recursive: true });
 
 const processed = [];
+
+if (PROJECT_ID === "archive-pilates") {
+  try { await recoverNotificationResults(db); }
+  catch { console.error("알림 갱신 결과 기록 보류 · 원본 작업 재실행 없음"); process.exitCode = 1; }
+}
 
 // Reuse this existing timer. Notification hints can request canonical refresh, never sends.
 let notificationIngress = null;
@@ -87,11 +95,16 @@ async function claimNextRequest() {
     const data = fresh.data() || {};
     if (data.status !== "pending" || !SUPPORTED_REQUEST_MODES.has(data.requestMode))
       return null;
+    const notification = data.source === NOTIFICATION_INGRESS_VERSION || ref.id.startsWith("studiomate_notification_");
+    if (notification && (PROJECT_ID !== "archive-pilates" || !isNotificationRefresh(ref.id, data)))
+      throw new Error("notification_identity_review_required");
+    const attempt = notification ? randomUUID() : null;
     tx.set(
       ref,
       {
         status: "running",
-        progressPercent: 8,
+        progressPercent: notification ? 15 : 8,
+        ...(notification ? { notificationAttempt: attempt } : {}),
         progressLabel:
           data.requestMode === "membership_contract_readback"
             ? "계약 원본 재확인 시작"
@@ -103,12 +116,28 @@ async function claimNextRequest() {
       },
       { merge: true },
     );
-    return { id: ref.id, ref, data };
+    return { id: ref.id, ref, data, attempt };
   });
 }
 
 async function processRequest(request) {
   const { ref, id } = request;
+  // Keep a terminal write failure out of the execution error path. Only the
+  // exact claimed notification request can have its outcome recorded later.
+  if (request.attempt) {
+    const claimed = await ref.get();
+    const data = claimed.data();
+    if (!isNotificationRefresh(id, data) || data.notificationAttempt !== request.attempt ||
+        data.status !== "running" || data.claimedBy !== os.hostname() || data.progressPercent !== 15 || data.completedAt)
+      throw new Error("notification_claim_changed");
+    const result = await runNotificationRefresh();
+    const note = refreshReceipt(id, claimed.updateTime, result);
+    const detail = ["success", "partial"].includes(note.outcome) ? result.stdout : undefined;
+    const outcome = await finishNotificationRefresh(db, note, detail);
+    return { id, ok: outcome === "saved" && ["success", "busy"].includes(note.outcome),
+      deferred: note.outcome === "busy", partial: note.outcome === "partial", outcome, status: note.outcome,
+      sourceImportIds: note.sourceImportIds };
+  }
   const steps = [];
   try {
     if (request.data.requestMode === "membership_contract_readback") {
@@ -144,7 +173,7 @@ async function processRequest(request) {
       return { id, ok: true, result: result.stdout };
     }
     await updateProgress(ref, 15, "스튜디오메이트 엑셀 다운로드 준비");
-    const result = runEmergencyExcelMode(request.data.source === 'studiomate-notification-hints-v1');
+    const result = runEmergencyExcelMode();
     steps.push(result);
     if (result.stdout?.skipped === 'excel_sync_already_running') {
       await ref.set({ status: 'pending', progressPercent: 0, progressLabel: '기존 동기화 종료 대기',
@@ -186,9 +215,18 @@ async function processRequest(request) {
   }
 }
 
-function runEmergencyExcelMode(notificationRefresh = false) {
-  const command = ["scripts/run-studiomate-excel-emergency-mode.mjs", "--download", "--apply",
-    ...(notificationRefresh ? ['--notification-refresh'] : [])];
+// Leave the parent's Firestore connection responsive during the native export.
+// Still await this exact child before settling the claim or starting another job.
+function runNotificationRefresh() {
+  return new Promise(resolve => {
+    execFile(NODE, ["scripts/run-studiomate-excel-emergency-mode.mjs", "--download", "--apply", "--notification-refresh"],
+      { encoding: "utf8", maxBuffer: 96 * 1024 * 1024 },
+      (error, stdout) => resolve({ exitCode: error ? 1 : 0, stdout: parseJsonOrText(stdout) }));
+  });
+}
+
+function runEmergencyExcelMode() {
+  const command = ["scripts/run-studiomate-excel-emergency-mode.mjs", "--download", "--apply"];
   const result = spawnSync(NODE, command, {
     cwd: process.cwd(),
     encoding: "utf8",

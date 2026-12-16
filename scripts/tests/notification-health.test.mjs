@@ -248,6 +248,33 @@ test('read-only and failed reads preserve a prior unresolved gap without rewriti
   `);
 });
 
+test('cloud status outage does not lose the local failure receipt or bypass backoff and recovery review', async t => {
+  await fixture(t, `
+    await observe([A], now - 600000);
+    const broken = { collection() { throw Error('cloud_offline'); } };
+    await seedFailure();
+    await assert.rejects(recordNotificationIngressHealth(broken,
+      {ok: false, status: 'review', code: 'LIVE_TIMEOUT'}, {execute}), /notification_cloud_status_unavailable/);
+    const receipt = JSON.parse(await readFile(alertPath, 'utf8'));
+    assert.equal(receipt.consecutiveFailures, 4);
+    let calls = 0;
+    const read = async () => { calls++; return { rows: [A], checkedAt: new Date(now + 300000).toISOString() }; };
+    const run = time => observe([], time, { apply: true, forceRead: false, read });
+    assert.equal((await run(now + 30000)).status, 'not_due');
+    assert.equal(calls, 0);
+    const recovered = await run(now + 300000);
+    assert.equal(calls, 1);
+    assert.equal(recovered.continuityLost, true);
+    assert.equal(recovered.currentContinuityLost, false);
+    const saved = await state();
+    assert.equal(saved.lastRecoveredGap.firstFailureAt, receipt.firstFailureAt);
+    assert.equal(saved.lastRecoveredGap.lastSuccessAt, new Date(now - 600000).toISOString());
+    assert.equal(saved.lastRecoveredGap.recoveredAt, new Date(now + 300000).toISOString());
+    assert.equal(saved.pending.length, 0);
+    assert.equal(emails.length, 0);
+  `);
+});
+
 test('deferred statuses do not replace health, send mail or read the source before the poll is due', async t => {
   await fixture(t, `
     await observe([A]);
