@@ -96,10 +96,14 @@ export function createLiveReader({ launch = options => chromium.launchPersistent
     void promise.then(() => pending.delete(promise), () => pending.delete(promise));
     return promise;
   }
+  const shellReady = () => document.querySelector('.member-detail__header, .search-bar, input[type="password"]');
   async function navigate(page, pathname) {
     checkpoint(page);
     await page.goto(`${STUDIO_ORIGIN}${pathname}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.querySelector('.member-detail__header, .search-bar, input[type="password"]'));
+    await page.waitForFunction(shellReady);
+    await verifyPage(page, pathname);
+  }
+  async function verifyPage(page, pathname) {
     const url = new URL(page.url());
     requireValue(url.origin === STUDIO_ORIGIN, 'LIVE_IDENTITY_MISMATCH', 'StudioMate 센터 주소가 다릅니다.');
     requireValue(!(await page.getByRole('textbox', { name: /비밀번호/ }).count())
@@ -176,22 +180,85 @@ export function createLiveReader({ launch = options => chromium.launchPersistent
         && ![...section.querySelectorAll('.el-loading-mask')].some(e => e.getClientRects().length > 0);
     });
   }
-  return {
-    getNotifications: signal => session(async page => {
-      await navigate(page, '/users');
-      await page.waitForFunction(() => document.querySelectorAll('.notification__list__item h6').length > 0);
+  async function getNotifications(signal) {
+    // Share a single startup allowance, including lock/setup time. Leave at least 20% for the list.
+    const started = Date.now();
+    const bootDeadline = started + Math.min(24_000, Math.floor(budgetMs * 0.8));
+    const remaining = deadline => Math.max(1, deadline - Date.now()); // Zero disables Playwright's timeout.
+    let reason = 'browser_setup';
+    async function read(page) {
       checkpoint(page);
-      const rows = await page.evaluate(() => {
+      let stage = 'navigation';
+      try {
+        await page.goto(`${STUDIO_ORIGIN}/users`, { waitUntil: 'commit', timeout: remaining(bootDeadline) });
+        stage = 'load';
+        await page.waitForLoadState('domcontentloaded', { timeout: remaining(bootDeadline) });
+        stage = 'app_boot';
+        await page.waitForFunction(shellReady, undefined, { timeout: remaining(bootDeadline) });
+        await verifyPage(page, '/users');
+        checkpoint(page);
+        stage = 'list_render';
+        // Keep the normal 8s list limit and reserve a short window for the DOM check.
+        await page.waitForFunction(() => {
+          const aside = document.querySelector('aside.notification');
+          return aside && ![...aside.querySelectorAll('.el-loading-mask')].some(e => e.getClientRects().length)
+            && document.querySelectorAll('.notification__list__item h6').length > 0;
+        },
+          undefined, { timeout: Math.min(8000, remaining(started + budgetMs - 500)) });
+      } catch (error) {
+        const timeout = error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT';
+        const url = timeout && stage !== 'navigation' ? URL.parse(page.url()) : null;
+        if (url?.origin === STUDIO_ORIGIN && /login|signin/i.test(url.pathname)) reason = 'login_required';
+        else if (/^(?:page\.goto: )?net::ERR_/.test(error?.message)
+          || ['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(error?.code)) reason = 'network_error';
+        else reason = timeout ? `${stage}_timeout` : `${stage}_failed`;
+        if (reason !== 'list_render_timeout') throw error;
+      }
+      checkpoint(page);
+      // After a render timeout inspect only the panel shape. Never accept late rows.
+      const timedOut = reason === 'list_render_timeout';
+      if (!timedOut) reason = 'list_render_failed';
+      const rows = await page.evaluate(inspectOnly => {
+        if (document.querySelector('input[type="password"]') || /login|signin/i.test(location.pathname)) return 'login';
         const aside = document.querySelector('aside.notification');
-        if (!aside || aside.querySelector('input')?.value) throw new Error('notification_filter_not_all');
-        return [...aside.querySelectorAll('.notification__list__item')].slice(0, 30).map(item => ({
+        if (!aside) return 'missing';
+        if (aside.querySelector('input')?.value) return 'filtered';
+        if ([...aside.querySelectorAll('.el-loading-mask')].some(e => e.getClientRects().length)) return 'loading';
+        const items = [...aside.querySelectorAll('.notification__list__item')].slice(0, 30);
+        if (inspectOnly && items.length) return 'pending';
+        return items.map(item => ({
           title: item.querySelector('h6')?.textContent?.trim(),
           body: item.querySelector('p')?.textContent?.trim(),
         }));
-      });
-      requireValue(rows.length > 0, 'LIVE_INCOMPLETE', '알림 목록을 확인하지 못했습니다.');
+      }, timedOut);
+      const empty = Array.isArray(rows) && rows.length === 0;
+      if ((timedOut && rows !== 'loading') || rows === 'login' || rows === 'missing' || rows === 'filtered') {
+        if (rows === 'login') reason = 'login_required';
+        else if (rows === 'missing') reason = 'list_missing';
+        else if (rows === 'filtered') reason = 'list_filtered';
+        else if (empty) reason = 'list_empty';
+        throw new Error('notification_list_unavailable');
+      }
+      // Match the observer's notificationHint limits; never hand off a partial window.
+      if (!Array.isArray(rows) || empty || rows.some(row => !row?.title?.trim() || !row?.body?.trim()
+        || clean(row.title).length > 100 || clean(row.body).length > 4000)) {
+        reason = empty ? 'list_empty' : 'list_incomplete';
+        throw new OperationError('LIVE_INCOMPLETE', '알림 목록을 확인하지 못했습니다.');
+      }
       return { rows, coverage: 'latest_rendered_notifications', livePushVerified: false };
-    }, signal),
+    }
+    try {
+      return await session(read, signal);
+    } catch (error) {
+      // The local observer can inspect this tag; MCP keeps the original code and safe message.
+      if (error.code === 'LIVE_LOGIN_REQUIRED') reason = 'login_required';
+      else if (error.code === 'LIVE_TIMEOUT') reason = 'session_timeout';
+      else if (!['LIVE_UNAVAILABLE', 'LIVE_INCOMPLETE'].includes(error.code)) throw error;
+      throw Object.defineProperty(error, 'notificationReason', { value: reason });
+    }
+  }
+  return {
+    getNotifications,
     getInventory: (signal, { recheckAll = false } = {}) =>
       session(page => readNativeInventory(page, { navigate, checkpoint, recheckAll }), signal),
     getBookings: (expected, range, signal) => session(page => readNativeBookings(page, expected, range,

@@ -7,6 +7,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { recordAutomationStatus } from "./lib/archive-core-ops-logging.mjs";
 import { cleanupImportedSourceFiles } from "./lib/imported-source-retention.mjs";
+import { gapReadbackStatus, pendingGapReadback } from "./lib/notification-gap-readback.mjs";
 import { membershipContractDiscoveryWarning } from "./lib/studiomate-membership-contract-observer.mjs";
 import { acquireStudioMateSyncRun } from "./lib/studiomate-sync-run-lock.mjs";
 import { shouldRunClassCorrection } from "./run-class-cancellation-correction.mjs";
@@ -73,6 +74,10 @@ const reservationWindow = download
   : null;
 
 let downloadFailedWithoutMember = false;
+const gapReadback = apply && scheduledRun && download && !notificationRefresh &&
+  !memberFile && !reservationFile && !requestedStartDate && !requestedEndDate &&
+  PROJECT_ID === "archive-pilates" && STUDIO_ID === "5330" ? pendingGapReadback(normalReportDir) : null;
+const verifyGap = gapReadback ? ["--verify-notification-gap"] : [];
 if (download) {
   // Conservative freshness: the member export is fetched before the other files.
   const downloadStartedAt = new Date().toISOString();
@@ -109,6 +114,7 @@ if (!downloadFailedWithoutMember) {
   steps.push(
     runStep("memberProfiles", [
       "scripts/emergency-import-studiomate-member-excel.mjs",
+      ...verifyGap,
       ...(memberFile || downloadedMemberFile ? ["--file", memberFile || downloadedMemberFile] : []),
       "--allow-new-excel-profiles",
       ...(!notificationRefresh ? ["--queue-contact-sync"] : []),
@@ -141,6 +147,7 @@ if (!downloadFailedWithoutMember) {
   steps.push(
     runStep("reservations", [
       "scripts/emergency-import-studiomate-reservation-excel.mjs",
+      ...verifyGap,
       ...(reservationFile || downloadedReservationFile ? ["--file", reservationFile || downloadedReservationFile] : []),
       ...(downloadedReservationRange?.startDate ? ["--start-date", downloadedReservationRange.startDate] : []),
       ...(downloadedReservationRange?.endDate ? ["--end-date", downloadedReservationRange.endDate] : []),
@@ -152,6 +159,7 @@ if (!downloadFailedWithoutMember) {
     steps.push(
       runStep("deletedClassLogs", [
         "scripts/emergency-import-studiomate-deleted-class-excel.mjs",
+        ...verifyGap,
         "--file",
         downloadedDeletedClassFile,
         ...(apply ? ["--apply"] : []),
@@ -215,12 +223,17 @@ if (shouldPublishHelpCurrentPasses({enabled:helpMemberSyncEnabled(),
 const failed = steps.filter((step) => !sidecars.has(step.name) && step.exitCode && step.exitCode !== 0);
 const warnings = steps.filter((step) => step.stdoutOk === false || step.requiredFailed ||
   (sidecars.has(step.name) && step.exitCode !== 0));
+if (gapReadback && !downloadFailedWithoutMember) {
+  gapReadback.status = gapReadbackStatus(steps);
+  if (gapReadback.status !== "planned_rows_matched") warnings.push({ name: "notificationGapReadback" });
+}
 const sourceImportIds = steps
   .map((step) => (step.stdout && typeof step.stdout === "object" ? step.stdout.sourceImportId : ""))
   .filter(Boolean);
 const sourceFileCleanup = await cleanupDownloadedCounterparts();
 const summary = {
   ok: failed.length === 0,
+  ...(gapReadback && !downloadFailedWithoutMember ? { gapReadback } : {}),
   status: failed.length ? "failed" : warnings.length ? "partial" : "success",
   mode: apply ? "apply" : "dry-run",
   download,

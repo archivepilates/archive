@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from './lib/archive-automation-paths.mjs';
-import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename, lstat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,31 @@ import { notificationHint, observeNotificationHints, planNotificationRefresh,
 
 const stateDir = archiveAutomationPath('automation/state');
 const statePath = path.join(stateDir, 'studiomate-notification-ingress.json');
+const healthPath = archiveAutomationPath('automation/reports/notification-ingress/query-alert-state.json');
 const require = createRequire(import.meta.url);
+
+// Failures must not advance the hint cursor. Throttle from the existing local
+// health receipt instead, even if the cloud status write was unavailable.
+export function notificationReadDelay(health, now) {
+  const count = health?.consecutiveFailures;
+  const at = Date.parse(health?.lastRunFinishedAt);
+  if (health?.lastOutcome !== 'read_failure' || !Number.isSafeInteger(count) || count < 3 ||
+      !Number.isFinite(at) || at > now) return 0;
+  const delay = count === 3 ? 120000 : count === 4 ? 240000 : 300000;
+  return Math.max(0, at + delay - now);
+}
+
+async function lastHealth() {
+  try {
+    const stat = await lstat(healthPath);
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size > 32768)
+      throw new Error('notification_health_review_required');
+    return JSON.parse(await readFile(healthPath, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
 
 export async function observeStudioMateNotifications({ apply = false, forceRead = false,
   readOnly = false, now = Date.now(), read = null, db = null } = {}) {
@@ -26,7 +50,10 @@ export async function observeStudioMateNotifications({ apply = false, forceRead 
     const previous = await readState();
     continuityLost = !!previous?.continuityLost;
     if (!forceRead && previous?.nextPollAt > now) return { ok: true, status: 'not_due' };
-    reader = read ? null : createLiveReader({ budgetMs: 20_000,
+    const health = apply && !readOnly ? await lastHealth() : null;
+    const delay = notificationReadDelay(health, now);
+    if (!forceRead && delay) return { ok: true, status: 'not_due', retryAfterMs: delay };
+    reader = read ? null : createLiveReader({ budgetMs: 30_000,
       acquire: () => acquireStudioMateBrowserLock({ owner: 'notification-ingress-read', waitMs: 0 }) });
     const source = await (read ? read() : reader.getNotifications());
     const observed = observeNotificationHints(previous, source.rows.map(notificationHint), now);
@@ -37,6 +64,14 @@ export async function observeStudioMateNotifications({ apply = false, forceRead 
       coverage: source.coverage, continuityLost, currentContinuityLost: observed.continuityLost,
       livePushVerified: false, externalActions: 0 };
     let next = observed.state;
+    if (health?.lastOutcome === 'read_failure' && health.consecutiveFailures >= 3) {
+      // A rendered list is a bounded window, never a proof of full coverage.
+      next.continuityLost = continuityLost = true;
+      if (health.firstFailureAt && next.lastRecoveredGap?.firstFailureAt !== health.firstFailureAt) {
+        next.lastRecoveredGap = { lastSuccessAt: previous?.observedAt || null,
+          firstFailureAt: health.firstFailureAt, recoveredAt: source.checkedAt };
+      }
+    }
     const plan = planNotificationRefresh(next, now);
     let routing = { status: apply ? plan.status : 'shadow' };
     if (apply && plan.status === 'ready') {
@@ -62,6 +97,7 @@ export async function observeStudioMateNotifications({ apply = false, forceRead 
   } catch (error) {
     if (error?.code === 'LIVE_BUSY') return { ok: true, status: 'browser_busy', externalActions: 0 };
     return { ok: false, status: 'review', code: /^LIVE_[A-Z_]+$/.test(error?.code || '') ? error.code : 'NOTIFICATION_INGRESS_FAILED',
+      ...(error?.notificationReason && !read ? { reason: error.notificationReason } : {}),
       continuityLost, externalActions: 0 };
   } finally {
     try {
