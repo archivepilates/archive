@@ -144,7 +144,7 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
         processAlimtalkCandidateOutcome: '70a38696e3be18751eb299285d916a2c7d8ddb33434ea800ac0d9db8aef70ddd',
         claimCandidate: 'ea62796a1b1ca639405dd3b29c2283cd7237ef09c15b38640634839a31436275',
         deferMemberDispatchCandidate: 'a694ebe101f5f0f00d9017f964ee65c63c68edd541159216ca0c249d7ad1b070',
-        finalPrivateLessonReportSendabilityIssue: 'a2991bd00df7baf5e5b7ac0f5aac6dd441af1e801077aadd7405cde3fd33473b',
+        finalPrivateLessonReportSendabilityIssue: '9c97a5749ba6771c48698d357ff124ff17ae4d9135bb6e63b355a3c40b4d5d2a',
         inbodyLinkIdForCandidate: '3febb82e7ddd51415b6fb498b4aedf84b0c52b9ae06c2fc0f7183f578e450f4d',
         lockPrivateLessonReportForSend: '968278e014799180c17d82b813d5df59aaee3d0ccf1f088e2f2c3eda74f4676d',
         markPrivateLessonReportFailed: 'ef7ddcdb865f33f5baba643a1291b75d60372822b4403848cd218dac3273f86d',

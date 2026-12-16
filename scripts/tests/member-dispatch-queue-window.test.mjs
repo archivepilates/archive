@@ -154,6 +154,7 @@ function harness(at = DAY) {
   }, { dependencies: () => deps });
   const refs = { alimtalkCandidates: () => h.db.collection("alimtalkCandidates"),
     memberProfiles: () => h.db.collection("memberProfiles"),
+    memberProfile: id => h.db.doc(`memberProfiles/${id}`),
     staffs: () => h.db.collection("staffs"),
     privateLessonChartRecord: id => h.db.doc(`privateLessonChartRecords/${id}`),
     privateLessonChartRequest: id => h.db.doc(`privateLessonChartRequests/${id}`),
@@ -175,11 +176,14 @@ function harness(at = DAY) {
   });
   const display = load("utils/memberDisplayName.ts");
   const queue = load("alimtalk/processAlimtalkQueue.ts", {
-    "../utils/memberDisplayName": display,
-    "./recipientExclusion": load("alimtalk/recipientExclusion.ts", {
-      "../firestore/refs": { refs }, "../utils/memberDisplayName": display,
-      "./templates": { ALIMTALK_MEMBER_EXCLUSION_REASONS: {} }, "./testRecipients": recipients,
-      "../privateSurvey/groupSurveyBookingPolicy": {},
+    "../privateLessonChart/privateReportRecipient": load("privateLessonChart/privateReportRecipient.ts", {
+      "../config/firebase": { db: h.db }, "../firestore/refs": { refs }, "../utils/memberDisplayName": display,
+      "../alimtalk/dedupe": { normalizePhone: v => v.replace(/\D/g, "") },
+      "../alimtalk/recipientExclusion": load("alimtalk/recipientExclusion.ts", {
+        "../firestore/refs": { refs }, "../utils/memberDisplayName": display,
+        "./templates": { ALIMTALK_MEMBER_EXCLUSION_REASONS: { "902": "excluded" } }, "./testRecipients": recipients,
+        "../privateSurvey/groupSurveyBookingPolicy": {},
+      }),
     }),
     "../utils/hash": hashes,
     "./memberDispatchRequests": requests,
@@ -248,7 +252,7 @@ function harness(at = DAY) {
   };
   h.row = id => h.db.rows.get(`alimtalkCandidates/${id}`);
   h.claims = family => [...h.db.rows].filter(([path]) => path.startsWith(`${family === "holding" ? "holdingNoticeClaims" : "membershipWelcomeClaims"}/`));
-  h.seedReport = (summary = "summary") => {
+  h.seedReport = (summary = "summary", memberId = "901") => {
     const { onPrivateReportTransition } = load("alimtalk/privateReportDispatch.ts", {
       "node:timers/promises": { setTimeout: async () => {} }, "../config/firebase": { db: h.db }, "../firestore/refs": { refs },
       "../privateLessonChart/privateReportDelivery": load("privateLessonChart/privateReportDelivery.ts"),
@@ -257,8 +261,8 @@ function harness(at = DAY) {
       "./dedupe": { normalizePhone: value => value },
     });
     const recordId = "plc_synthetic", lessonDate = "2026-10-22", lessonStartAt = stamp();
-    const person = { studioId: "5330", memberId: "901", memberName: "Synthetic", memberPhone: "01000000001" };
-    h.db.seed("memberProfiles/901", { studioId: person.studioId, memberId: person.memberId, name: person.memberName,
+    const person = { studioId: "5330", memberId, memberName: "Synthetic", memberPhone: "01000000001" };
+    h.db.seed("memberProfiles/" + memberId, { studioId: person.studioId, memberId: person.memberId, name: person.memberName,
       phone: person.memberPhone, phoneLast4: "0001" });
     const base = { ...person, bookingId: "booking", staffId: "staff", staffName: "Staff" };
     const request = { ...base, requestId: recordId, lessonDate, lessonStartAt };
@@ -388,6 +392,23 @@ for (const change of ["changed-phone", "shared-phone", "merged", "excluded", "st
     await r.trigger();
     assert.equal(h.fetches.length, 0);
     assert.equal(h.db.rows.get(r.recordPath).publicReportApproval.status, "failed");
+  });
+}
+
+for (const mode of ["verified", "no-proof", "superseded", "conflict", "changed", "native-exclusion"]) {
+  test(`private report: linked import ${mode} must retain one exact source and lookup`, async () => {
+    const memberId = "excel_synthetic", h = harness(), r = h.seedReport("summary", memberId);
+    const native = mode === "native-exclusion" ? "902" : "901";
+    const resolvedAt = new Stamp(h.clock - 10_000);
+    h.db.patch("memberProfiles/" + memberId, { studiomateMemberId: native, studiomateMemberIdResolvedAt: resolvedAt });
+    if (mode !== "no-proof") h.db.seed("studiomateMemberIdLookupJobs/studiomate_member_id_lookup_" + memberId, {
+      status: "done", memberId, studioId: "5330", studiomateMemberId: native, memberName: "Synthetic",
+      memberPhone: mode === "changed" ? "01000000002" : "01000000001", resolvedAt,
+    });
+    if (mode === "superseded") h.db.seed("memberProfiles/901", { memberId: native });
+    if (mode === "conflict") h.db.seed("memberProfiles/other", { studiomateMemberId: native });
+    await r.trigger();
+    assert.equal(h.fetches.length, mode === "verified" ? 1 : 0);
   });
 }
 

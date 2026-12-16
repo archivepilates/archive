@@ -28,8 +28,7 @@ import type {
 import { errorMessage } from "../utils/errors";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { stableHash } from "../utils/hash";
-import { matchesSoleStoredProfile, storedPhoneVariants } from "../utils/memberDisplayName";
-import { automaticMemberExclusionReason, loadActiveStaffPhones } from "./recipientExclusion";
+import { privateReportRecipientIssue } from "../privateLessonChart/privateReportRecipient";
 import { ensureShortLink } from "../utils/shortLinks";
 import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
 import { isRetryableTemplateStatusIssue } from "./eligibility";
@@ -1211,20 +1210,11 @@ async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandi
   }
   if (tx) {
     if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return "기존 리포트 발송 기록 확인 필요";
-    const phone = normalizePhone(candidate.memberPhone);
-    if (!/^010\d{8}$/.test(phone)) return "회원 연락처 확인 필요";
-    const [profiles, lastFour, staff, history] = await Promise.all([
-      tx.get(refs.memberProfiles().where("phone", "in", storedPhoneVariants(phone)).limit(2)),
-      tx.get(refs.memberProfiles().where("phoneLast4", "==", phone.slice(-4)).select("phone")),
-      loadActiveStaffPhones(candidate.studioId),
+    const [recipientIssue, history] = await Promise.all([
+      privateReportRecipientIssue(tx, candidate),
       tx.get(refs.alimtalkCandidates().where("sourceActionKey", "==", recordId)),
     ]);
-    if (!matchesSoleStoredProfile(profiles.docs, { studioId: candidate.studioId, memberId: candidate.memberId,
-        name: candidate.memberName, phone }) || lastFour.docs.some(doc =>
-        doc.id !== candidate.memberId && normalizePhone(doc.data().phone || "") === phone))
-      return "리포트 수신자 원본 또는 연락처 중복 확인 필요";
-    const exclusion = automaticMemberExclusionReason(profiles.docs[0].data(), staff);
-    if (exclusion) return exclusion;
+    if (recipientIssue) return recipientIssue;
     if (history.docs.some(doc => {
       const other = doc.data();
       return other.type === "private_lesson_report" && doc.id !== candidate.candidateId &&
