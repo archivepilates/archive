@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isReviewedMacRelease, loadHealthReview, reviewedChartIds } from "../lib/system-health-operator-decisions.mjs";
+import { chartRetryProof, hasIncompleteIdentityReview, isReviewedMacRelease, loadHealthReview, reviewedChartIds } from "../lib/system-health-operator-decisions.mjs";
 import { systemHealthEmail } from "../lib/system-health-email.mjs";
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -81,6 +81,56 @@ test("chart, request or attendance drift, missing records and failed reads do no
   }
   const failed = database(() => { throw new Error("read unavailable"); });
   assert.equal((await reviewedChartIds(failed, decisions, states)).size, 0);
+});
+
+test("only a pinned pair of newer retry clocks can vary on an otherwise unchanged historical chart", async () => {
+  const initial = { ...states[0].doc.data, notionSync: { error: "identity", status: "failed",
+    attemptedAt: "2025-01-01T12:00:00Z", failedAt: "2025-01-01T12:01:00Z" } };
+  const next = { ...initial, notionSync: { ...initial.notionSync,
+    attemptedAt: "2025-02-01T12:00:00Z", failedAt: "2025-02-01T12:01:00Z" } };
+  const source = ["privateLessonChartRecords/a", "privateLessonChartRequests/a", "bookings/book-a"]
+    .map(path => ({ ref: { path }, exists: true, updateTime: timestamp() }));
+  const pin = { charts: [chartRetryProof(decisions[0].sourceVersionDigest, initial, source)] };
+  const changed = (data = next, receipt = pin, changedIndex = 0) => reviewedChartIds(database(group => {
+    group[0].updateTime = timestamp(2);
+    group[changedIndex].updateTime = timestamp(2);
+  }), decisions, [{ ...states[0], doc: { ...states[0].doc, data, updateTime: timestamp(2) } }], receipt);
+  assert.deepEqual([...(await changed())], ["a"]);
+  for (const patch of [{ preSubmittedAt: "new" }, { postSubmittedAt: "new" }, { cancelledAt: "now" },
+    { memberId: "other" }, { notionPageId: "other" }, { bookingId: "different" },
+    ...[{ error: "new" }, { status: "pending" }, { failedAt: "" }, { attemptedAt: "invalid" },
+      { failedAt: "2099-01-01" }, { attemptedAt: initial.notionSync.attemptedAt }]
+      .map(p => ({ notionSync: { ...next.notionSync, ...p } }))]) {
+    assert.equal((await changed({ ...next, ...patch })).size, 0);
+  }
+  for (const index of [1, 2]) assert.equal((await changed(next, pin, index)).size, 0);
+  for (const receipt of [null, { charts: [] }, { charts: [...pin.charts, ...pin.charts] }])
+    assert.equal((await changed(next, receipt)).size, 0);
+});
+
+test("incomplete identity is a diagnostic only for the exact held fingerprint and matching import", async () => {
+  const id = "a".repeat(64);
+  const issues = [{ name: "membershipContractDiscovery", reason: "member_coverage_review_1" }];
+  const report = { sourceImportIds: ["import"], steps: [{ name: issues[0].name,
+    stdout: { coverageLossIds: [id], sourceDownloadedAt: "latest" } }] };
+  const state = { coverageLossIds: [id], fingerprints: { [id]: "before" }, coverageDiagnostics: {
+    [hash(["coverage-diagnostic", id])]: { baseline: { rowCount: 5, rowDigest: "before" },
+      latest: { rowCount: 4, sourceImportId: "import", asOf: "latest" } } } };
+  const hint = { fingerprint: "before", status: "review", reason: "member_identity_is_incomplete" };
+  const db = (rows = [hint]) => ({
+    doc: () => ({ collection: () => ({ doc: () => "state", where: () => ({ select: () => ({ limit: () => "hints" }) }) }) }),
+    runTransaction(fn, { readOnly }) {
+      if (!readOnly) throw new Error("unexpected write");
+      return fn({ get: async ref => ref === "state" ? { data: () => state } :
+        { size: rows.length, docs: rows.map(row => ({ get: key => row[key] })) } });
+    },
+  });
+  assert.equal(await hasIncompleteIdentityReview(db(), report, issues), true);
+  for (const rows of [[], [hint, hint], [{ ...hint, status: "resolved" }], [{ ...hint, fingerprint: "other" }]])
+    assert.equal(await hasIncompleteIdentityReview(db(rows), report, issues), false);
+  assert.equal(await hasIncompleteIdentityReview(db(), { ...report, sourceImportIds: ["later"] }, issues), false);
+  assert.equal(await hasIncompleteIdentityReview(null, report, issues), false);
+  assert.equal(await hasIncompleteIdentityReview(db(), report, [...issues, ...issues]), false);
 });
 
 test("only the confirmed failed manual attempt has evidence of a replacement release", () => {

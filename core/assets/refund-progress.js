@@ -52,11 +52,22 @@ export function refundProgress(item, timestampMs) {
     if (item.status === "sending") request = "처리 중";
     if (item.status === "failed") request = "실패 · 확인 필요";
   }
+  const receipt = item.agreementCompletion;
+  const verified = matched && item.status === "agreement_sent" &&
+    receipt?.source === "eformsign_recipient_readback_v1" &&
+    hasId(item.caseId) && receipt.caseId === item.caseId && (!item.id || item.id === item.caseId) &&
+    hasId(item.eformsignDocumentId) && receipt.documentId === item.eformsignDocumentId &&
+    hasId(item.eformsignTemplateId) && receipt.templateId === item.eformsignTemplateId &&
+    receipt.calculationHash === item.calculationHash && timestampMs(item.agreementSentAt) > 0 &&
+    timestampMs(receipt.signedAt) >= timestampMs(item.agreementSentAt) &&
+    timestampMs(receipt.completedAt) >= timestampMs(receipt.signedAt) &&
+    timestampMs(receipt.verifiedAt) >= timestampMs(receipt.completedAt) &&
+    timestampMs(receipt.verifiedAt) <= Date.now();
   return [
     ["계산 확인", matched ? "예상액 산정" : review],
     ["안내 문자", notice],
     ["서명 요청", request],
-    ["서명 완료", "이폼싸인 확인 필요"],
+    ["서명 완료", verified ? "이폼싸인 서명 확인" : "이폼싸인 확인 필요"],
     ["실제 환불 완료", "결제 내역 확인 필요"],
   ];
 }

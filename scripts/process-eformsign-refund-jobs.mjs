@@ -231,9 +231,10 @@ async function claimJob(ref) {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists || !["pending", "retry"].includes(String(snapshot.data()?.status || ""))) return null;
     const data = snapshot.data();
-    if (data.sendClickedAt || data.externalEffectStarted) return null;
+    if (data.sendClickedAt || data.externalEffectStarted || data.retiredAt || data.documentId || data.sentAt) return null;
     const caseRef = db.collection("refundCases").doc(String(data.caseId || ref.id));
     const caseData = (await transaction.get(caseRef)).data() || {};
+    if (caseData.eformsignDocumentId || caseData.agreementSentAt || caseData.agreementCompletion) return null;
     if (!memberDispatchWindow().allowed) return null;
     const dispatchToken = randomUUID();
     const attempts = Number(data.attempts || 0) + 1;

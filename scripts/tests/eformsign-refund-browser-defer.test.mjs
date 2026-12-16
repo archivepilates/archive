@@ -4,11 +4,12 @@ import { deferRefundBrowserClaim, isRefundBrowserBusyBeforeSend, REFUND_BROWSER_
 
 function setup({ previous = "pending", attempts = 0, jobPatch = {}, casePatch = {} } = {}) {
   const ref = { id: "fixture" };
+  const binding = { caseId: ref.id, memberId: "member", ticketKey: "ticket", studioId: "5330", calculationHash: "hash" };
   const caseRef = { id: "case-fixture" };
   const nowIso = "2026-12-14T09:00:00.000Z";
   const data = new Map([
-    [ref, { status: "processing", attempts: attempts + 1, dispatchToken: "claim-a", ...jobPatch }],
-    [caseRef, { status: "sending", ...casePatch }],
+    [ref, { ...binding, status: "processing", attempts: attempts + 1, dispatchToken: "claim-a", ...jobPatch }],
+    [caseRef, { ...binding, status: "sending", ...casePatch }],
   ]);
   const patches = [];
   const db = {
@@ -27,7 +28,7 @@ function setup({ previous = "pending", attempts = 0, jobPatch = {}, casePatch = 
     ref, caseRef, patches,
     input: {
       db, ref, nowIso, updatedAt: "SERVER_TIMESTAMP",
-      job: { caseId: "fixture", dispatchToken: "claim-a", dispatchUndo: {
+      job: { ...binding, attempts: attempts + 1, dispatchToken: "claim-a", dispatchUndo: {
         job: { status: previous, attempts, dispatchToken: "old" },
         case: { status: previous === "pending" ? "agreement_queued" : "retry" },
       } },
@@ -69,6 +70,11 @@ test("send evidence, changed claims, and terminal states never re-enter the queu
     { jobPatch: { dispatchToken: "claim-b" } },
     { jobPatch: { sendClickedAt: "sent" } },
     { jobPatch: { externalEffectStarted: true } },
+    { jobPatch: { retiredAt: "now" } },
+    { jobPatch: { attempts: 5 } },
+    { casePatch: { agreementCompletion: {} } },
+    { casePatch: { ticketKey: "another" } },
+    { casePatch: { calculationHash: "new" } },
     { jobPatch: { documentId: "existing-document" } },
     { casePatch: { sendClickedAt: "sent" } },
     { casePatch: { eformsignDocumentId: "existing-document" } },

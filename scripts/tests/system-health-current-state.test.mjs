@@ -402,7 +402,7 @@ test("capped and permission-failed queue reads preserve prior age, failure and c
 
 async function notionAudit(rows, error = null, { auditNow = now, collectionName = "privateLessonChartRecords" } = {}) {
   const globals = findingHarness({ now: auditNow, classifyNotionDocument, notionAttentionSummary, queryCoverage,
-    reviewedChartIds, healthReview: null, db: { collection: (collection) => ({
+    reviewedChartIds, healthReview: null, chartRetryPin: null, db: { collection: (collection) => ({
     where(field, op, statuses) {
       assert.equal(field, "notionSync.status");
       assert.equal(op, "in");
