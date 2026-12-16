@@ -621,7 +621,8 @@
       previewRefreshNeeded: false,
     };
     const STATUS_REFRESH_MS = 10_000;
-    // The queue runs every 10 minutes; allow a full cycle plus dispatch time.
+    const EARLY_REFRESH_MS = [2000, 3000, 5000];
+    // Keep the scheduled fallback covered without polling rapidly for the entire cycle.
     const MAX_STATUS_REFRESHES = 90;
     const GET_TIMEOUT_MS = 15_000;
     const POST_TIMEOUT_MS = 45_000;
@@ -700,7 +701,9 @@
       meta.innerHTML = `<span>${escapeHtml(data.staffName || "강사")} · ${escapeHtml(data.date || "")}</span><span>전체 ${Number(data.total || 0)}건 · 전달 완료 ${Number(data.completed || 0)}건</span>`;
       workflowSteps.innerHTML = "";
       summary.innerHTML = "";
-      const labels = { recording: "기록 필요", preparing: "리포트 준비", review: "확인 필요", delivered: "전달 완료" };
+      const labels = { recording: "기록 필요", preparing: "리포트 준비", review: "확인 필요", delivered: "전달 완료",
+        report_queued: "발송 대기", report_processing: "발송 처리 중", report_accepted: "발송 접수 · 전달 미확인",
+        report_failed: "전달 실패", report_review_needed: "결과 확인 필요" };
       dailyPanel.innerHTML = (data.items || []).length
         ? data.items.map((item) => `<a class="daily-card" href="${escapeAttr(dailyItemUrl(item))}"><span><strong>${escapeHtml(item.memberName || "회원")} · ${Number(item.sessionNumber || 0)}회차</strong><span>${escapeHtml(item.lessonTime || "")}</span></span><span class="daily-status ${item.status === "delivered" ? "done" : ""}">${escapeHtml(labels[item.status] || "확인")}</span></a>`).join("")
         : `<div class="summary"><p>오늘 작성할 프라이빗 기록이 없습니다.</p></div>`;
@@ -709,7 +712,7 @@
 
     function dailyItemUrl(item) {
       const url = String(item.postUrl || "#");
-      if (item.status !== "review" || url === "#") return url;
+      if (["recording", "preparing"].includes(item.status) || url === "#") return url;
       return `${url}${url.includes("?") ? "&" : "?"}focus=report`;
     }
 
@@ -895,11 +898,13 @@
         removeDraft();
         draftStatus.hidden = true;
         submitButton.disabled = true;
-        submitButton.textContent = "회원 리포트 발송 완료";
+        submitButton.textContent = data.report?.delivery?.status === "delivered" ? "회원 리포트 전달 완료" : "기록 수정 잠김";
         const note = document.createElement("p");
         note.id = "lockedNote";
         note.className = "locked-note";
-        note.textContent = "회원 리포트 발송이 완료되어 기록을 수정할 수 없습니다. 화면에 남은 미저장 수정은 발송본에 포함되지 않습니다.";
+        note.textContent = (data.report?.delivery?.status === "delivered"
+          ? "회원 리포트 알림톡 발송이 완료되어 기록을 수정할 수 없습니다."
+          : "발송을 요청한 리포트는 수정할 수 없습니다.") + " 화면에 남은 미저장 수정은 발송본에 포함되지 않습니다.";
         sections.after(note);
       } else {
         submitButton.textContent = data.postStatus === "submitted"
@@ -936,9 +941,9 @@
         ? sent
           ? "회원 리포트가 발송 요청된 상태입니다. 아래에서 실제 전달 결과를 확인해 주세요."
           : processing
-            ? "회원 리포트 알림톡을 발송하고 있습니다. 처리 결과가 확인될 때까지 잠시 기다려 주세요."
+            ? "발송 처리 중이에요. 화면을 닫아도 처리가 계속돼요."
           : approved
-            ? "승인이 반영되었습니다. 발송 전 수정하면 기존 발송 후보를 보류하고 다시 승인해 주세요."
+            ? "발송 요청을 저장했어요. 화면을 닫아도 처리가 계속돼요. 처리 시작 전 수정하면 다시 승인해 주세요."
             : "오늘 기록이 반영된 최종 리포트입니다. 문장을 확인한 뒤 한 번에 발송해 주세요."
         : submitted
           ? "리포트를 자동으로 준비하고 있습니다. 지연될 때만 다시 생성을 눌러 주세요."
@@ -959,7 +964,7 @@
           ${!ready ? `<button type="button" data-convert-report ${sent || processing ? "disabled" : ""}>리포트 생성 다시 시도</button>` : ""}
           ${ready ? `<button class="secondary" type="button" data-open-report>리포트 새 창으로 보기</button>` : ""}
           <button class="secondary" type="button" data-refresh-report>${ready ? "발송 상태 확인" : "리포트 상태 새로고침"}</button>
-          ${ready ? `<button type="button" data-approve-report>${sent ? "발송 완료" : processing ? "발송 처리 중" : approved ? "발송 대기 중" : "검토 완료 · 회원에게 발송"}</button>` : ""}
+          ${ready ? `<button type="button" data-approve-report>${sent ? "전달 확인" : processing ? "발송 처리 중" : approved ? "발송 대기 중" : "검토 완료 · 회원에게 발송"}</button>` : ""}
         </div>`;
       const nextFrame = nextPanel.querySelector("iframe");
       if (nextFrame) {
@@ -1055,7 +1060,7 @@
         requesting: "발송 요청 중", approved: "발송 대기 중", queued: "발송 대기 중",
         processing: "발송 처리 중", blocked: "미발송", retry_available: "미발송",
         failed: "발송 실패", submitted: "카카오 발송 접수 · 전달 확인 중",
-        delivered: "카카오 전달 완료", unknown: "발송 결과 확인 필요", legacy_sent: "발송 완료",
+        delivered: "카카오 전달 완료", unknown: "발송 결과 확인 필요", legacy_sent: "전달 미확인",
       };
       const label = labels[effective] || "발송 전";
       let detail = effective === "requesting" ? "요청 결과를 확인하고 있어요." :
@@ -1101,7 +1106,7 @@
         : cannotSend && !sent ? (delivery === "blocked" ? "발송할 수 없음" : "발송 결과 확인 필요")
         : state.submittingReport ? "발송 요청 중"
         : delivery === "retry_available" ? "발송 다시 요청"
-        : sent ? "발송 완료"
+        : sent ? "발송 결과 확인 필요"
         : processing
           ? "발송 처리 중"
           : state.uploading > 0
@@ -1328,7 +1333,7 @@
       const reportReady = Boolean(report.url);
       const postSubmitted = data.postStatus === "submitted" || Boolean(report.postSubmitted);
       const activeIndex = sent ? 2 : reportReady || postSubmitted ? 1 : 0;
-      const labels = ["오늘 기록", "확인 후 발송", "전달 완료"];
+      const labels = ["오늘 기록", "확인 후 발송", report.delivery?.status === "delivered" ? "전달 완료" : "전달 확인"];
       workflowSteps.innerHTML = labels
         .map((label, index) => `<span class="workflow-step ${index < activeIndex ? "done" : index === activeIndex ? "active" : ""}">${escapeHtml(label)}</span>`)
         .join("");
@@ -1429,7 +1434,7 @@
       event.preventDefault();
       if (state.loading || state.uploading > 0) return;
       if (isReportLocked()) {
-        setStatus("회원 리포트 알림톡 발송이 완료되어 기록을 수정할 수 없습니다.", true);
+        setStatus("이미 발송 요청한 리포트는 수정할 수 없습니다.", true);
         return;
       }
       if (state.data?.report?.status === "processing") return;
@@ -1492,7 +1497,7 @@
           await refreshReportSafely();
         }
         scheduleStatusRefresh();
-      }, STATUS_REFRESH_MS);
+      }, EARLY_REFRESH_MS[state.refreshAttempts] ?? STATUS_REFRESH_MS);
     }
 
     function resumeStatusRefresh() {
@@ -1534,9 +1539,10 @@
         if (isReportLocked()) {
           removeDraft();
           state.uncertainWrite = false;
-          if (!data.report?.delivery || data.report.delivery.status === "delivered") {
-            setStatus("회원 리포트 알림톡 발송이 완료되었습니다.", false);
-          }
+          const delivery = data.report?.delivery?.status;
+          if (delivery === "delivered") setStatus("회원 리포트가 카카오톡으로 전달됐어요.", false);
+          else if (delivery === "submitted") setStatus("발송이 접수됐어요. 화면을 닫아도 됩니다.", false);
+          else setStatus(sourceStatusText(), true);
         }
         return data;
       })();
@@ -1571,7 +1577,7 @@
       if (delivery === "blocked" || delivery === "retry_available") return "미발송";
       if (delivery === "failed") return "발송 실패";
       if (delivery === "unknown") return "발송 결과 확인 필요";
-      if (isReportLocked()) return "발송 완료";
+      if (isReportLocked()) return "전달 미확인";
       if (state.data?.report?.status === "processing") return "발송 처리 중";
       if (["approved", "queued"].includes(state.data?.report?.status)) return "발송 대기 중";
       return state.data?.postStatus === "submitted" ? "기록 저장됨 · 발송 확인 안 됨" : "저장·발송 확인 안 됨";
@@ -1695,6 +1701,14 @@
           removeDraft("report");
         }
         const data = await postJson({ requestId: state.requestId, token: state.token, action: "approveReport" });
+        if (data.reportStatus === "queued") {
+          // A failed follow-up GET must not re-enable the button on the stale pre-approval view.
+          Object.assign(state.data.report, { summary, nextDirection });
+          state.data.report.status = "queued";
+          state.data.report.delivery = { status: "queued" };
+          state.submittingReport = false;
+          syncInteractionState();
+        }
         setStatus(data.message || "검토한 리포트를 발송 대기열에 등록했습니다.", false);
         await refreshReportSafely({ fresh: true });
       } catch (error) {

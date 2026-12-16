@@ -12,6 +12,8 @@ const ROUTES = [
 const STATUS_LABELS = {
   pending: "기록 대기", waiting: "대기", recording: "기록 중", submitted: "기록 제출",
   report_review: "리포트 확인", completed: "완료", done: "완료",
+  report_queued: "발송 대기", report_processing: "발송 처리 중", report_accepted: "발송 접수 · 전달 미확인",
+  report_failed: "전달 실패", report_review_needed: "결과 확인 필요",
   sent: "발송 완료", delivered: "전달 완료", approved: "리포트 승인",
   cancelled: "취소", canceled: "취소",
 };
@@ -32,8 +34,10 @@ let sequenceNext;
 let accountBar;
 let climateDashboard;
 let disposeClimate;
+let cancelChartReturn;
 
 function clearAccessMarkers() {
+  cancelChartReturn?.();
   delete document.documentElement.dataset.coreAccess;
   delete document.documentElement.dataset.coreInstructorUid;
   delete document.documentElement.dataset.coreInstructorStaffId;
@@ -272,6 +276,7 @@ function bindLogout(runtime) {
 }
 
 function renderShell(runtime, session, route) {
+  cancelChartReturn?.();
   isolateOperatorContent();
   root.classList.remove("core-instructor-access--gate");
   root.innerHTML = `
@@ -650,6 +655,25 @@ export async function renderInstructorCore(runtime, session, view = {}) {
         if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(event.target.value)) renderInstructorCore(runtime, session, { month: event.target.value, filter });
       });
       content.querySelector("[data-private-refresh]")?.addEventListener("click", () => renderInstructorCore(runtime, session, { month, filter }));
+      // Refresh once after a chart opened in a separate tab, never on unrelated window focus.
+      content.querySelectorAll(".cia-task-actions a").forEach(link => link.addEventListener("click", () => {
+        cancelChartReturn?.();
+        const onReturn = () => {
+          if (document.visibilityState === "hidden") return;
+          cancelChartReturn();
+          if (generation === ticket && activeSession?.session === session && content.isConnected &&
+              activeSession.uid === runtime.authClient.currentUser?.uid && link.isConnected) {
+            void renderInstructorCore(runtime, session, { month, filter });
+          }
+        };
+        cancelChartReturn = () => {
+          window.removeEventListener("focus", onReturn);
+          document.removeEventListener("visibilitychange", onReturn);
+          cancelChartReturn = null;
+        };
+        window.addEventListener("focus", onReturn);
+        document.addEventListener("visibilitychange", onReturn);
+      }));
     };
     paint();
     status.textContent = "";
