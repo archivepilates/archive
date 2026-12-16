@@ -198,6 +198,9 @@ function harness(quantity = 2) {
     "./instructorLessonDeliveryGuard": { genericInstructorLessonQueueBlock: () => null },
     "./testRecipients": { hasExplicitAlimtalkTestOverride: () => false },
     "../privateLessonChart/privateLessonReportRevision": {},
+    "../privateLessonChart/privateReportRecipient": {
+      privateReportRecipientIssue: () => fail("instructor flow must not query private report recipients"),
+    },
     "./ticketNoticePolicy": evaluate("alimtalk/ticketNoticePolicy", { "node:crypto": crypto }),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => "" },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},

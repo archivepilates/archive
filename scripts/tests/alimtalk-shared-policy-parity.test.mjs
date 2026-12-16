@@ -138,6 +138,22 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
       // Reviewed instructor first-confirmation dispatch boundary. Pin only the four changed functions.
       pinBodies(expected, 'efe47eb96f4e1ad0ba1f4c5d3338ecdedae2b712', file,
         ['processAlimtalkQueue', 'claimCandidate', 'sendSolapiAlimtalk', 'sendSolapiMessage']);
+      // Private report trigger, exact lease/revision checks and pre-POST marker. Keep every other hash pinned.
+      Object.assign(expected, {
+        processAlimtalkQueue: 'fdf10cc762c064a13e714b85929a4e7a583b649b01d39ac19420405eeb0d54a2',
+        processAlimtalkCandidateOutcome: '70a38696e3be18751eb299285d916a2c7d8ddb33434ea800ac0d9db8aef70ddd',
+        claimCandidate: 'ea62796a1b1ca639405dd3b29c2283cd7237ef09c15b38640634839a31436275',
+        deferMemberDispatchCandidate: 'a694ebe101f5f0f00d9017f964ee65c63c68edd541159216ca0c249d7ad1b070',
+        finalPrivateLessonReportSendabilityIssue: '9c97a5749ba6771c48698d357ff124ff17ae4d9135bb6e63b355a3c40b4d5d2a',
+        inbodyLinkIdForCandidate: '3febb82e7ddd51415b6fb498b4aedf84b0c52b9ae06c2fc0f7183f578e450f4d',
+        lockPrivateLessonReportForSend: '968278e014799180c17d82b813d5df59aaee3d0ccf1f088e2f2c3eda74f4676d',
+        markPrivateLessonReportFailed: 'ef7ddcdb865f33f5baba643a1291b75d60372822b4403848cd218dac3273f86d',
+        matchesReportApproval: 'edfc044f212f14bbe113edebd9676fb1b250638378a5177a55028441ecef9bdc',
+        processJustApprovedPrivateReport: '2a30e9b8a27edd05b0dbdaeae882ae757351bb167508e5ce8086e2cf5363bb16',
+        reportLinkIdForCandidate: '66427e391f18470f4dfb4fd5ba34888909ac300bb87e41578ea8e206493160f6',
+        sameReportLease: 'fb162ef8bc48fe3f61aa7a775c3fc236e0b1d6fdb1ca7bc91923518a6bb5bb3a',
+        sendSolapiMessage: '203d1182d4e22250d533763a2b410588d5b1c8fd34da65a3e0828817fe19db64',
+      });
     }
     if (name === 'instructorLessonSampleApproval.ts') {
       // Normalize only the approved D-1 timing copy; retain all execution-body hashes.

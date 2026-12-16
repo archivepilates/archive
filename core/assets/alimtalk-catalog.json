@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "8233a9917c2fe095753c03503dcc3241cae807fb1de16372eb08354969e11cab",
+  "policyFingerprint": "e3eaaa81bec2c01bf3f6b3ce151dcbf597228dfc0bee4592e06891f9c67419a6",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -41,12 +41,16 @@
       "sha256": "47ecba6e740df0f74b5e2caaf071bd893d478c6916685d03d07588eca4f6be60"
     },
     {
+      "path": "firebase/kangsain-functions/functions/src/alimtalk/privateReportDispatch.ts",
+      "sha256": "5fda95adbcee3bb5e3dec9f52fa7ba9f22559c2ff65e3812c6bdd3b3bd3c2e17"
+    },
+    {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/privateSurveySendGuard.ts",
       "sha256": "dc44217bb04e0167ab95919670aa989e35b42dad65db728ef9f3fb2206bae25e"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue.ts",
-      "sha256": "10eae2603112b48ee225cba5f4c022217616fcfb7e830b4f0eb3190b1750fb2e"
+      "sha256": "269f04238237c8e5dbe3326c3449497bed75d0c31fcc74be2188a9f5d7cbeb05"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/queueDailyAlimtalk.ts",
@@ -82,7 +86,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
-      "sha256": "4a4d0a8ca89fcbc7bfa56d3468f23136f90e81692b7fa4958706681641ac3be7"
+      "sha256": "6422bc3cc4b8d9d2c9a9f42882c78314c1dbc6417222db1363c0f4c35825fed0"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/exports/privateChart.ts",
@@ -98,7 +102,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChart.ts",
-      "sha256": "64858997b7557893b77a47b106358c6061196798d2b24faeb1619f26fb6f1123"
+      "sha256": "cf3932af4204dc72753864dea83468b4e16592d2ae25539aa35e888333b8ba2a"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/privateSurvey/groupSurveyBookingPolicy.ts",
@@ -126,7 +130,7 @@
     },
     {
       "path": "scripts/generate-alimtalk-catalog.mjs",
-      "sha256": "7801e2a97bfcdcf28850cacf802beb1a39ce9e0a9a80eef386a6386d256efb0e"
+      "sha256": "105102ca7b3604503ce56e3a66726fa91453f0a33009d3c058d7845d2ba57ec5"
     },
     {
       "path": "scripts/lib/alimtalk-catalog-metadata.mjs",
@@ -270,7 +274,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendReservationOpenAlimtalk",
-          "line": 101
+          "line": 116
         }
       ],
       "visibility": {
@@ -510,7 +514,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
@@ -613,7 +617,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
@@ -716,7 +720,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
@@ -815,7 +819,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {
@@ -912,7 +916,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {
@@ -1004,7 +1008,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         },
         {
           "path": "firebase/kangsain-functions/functions/src/alimtalk/ticketNoticePolicy.ts",
@@ -1095,7 +1099,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {
@@ -1473,7 +1477,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {
@@ -1944,7 +1948,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {
@@ -2025,7 +2029,7 @@
         {
           "path": "firebase/kangsain-functions/functions/src/exports/alimtalk.ts",
           "symbol": "scheduledQueueAndSendAlimtalkDaily",
-          "line": 75
+          "line": 90
         }
       ],
       "visibility": {

@@ -62,7 +62,7 @@ import {
 } from "./privateLessonReportRevision";
 
 import { privateReportInternalExclusionSkip, resolvePrivateReportDelivery,
-  readPrivateReportProviderReceipt, type PrivateReportProviderReceipt } from "./privateReportDelivery";
+  privateReportListStatus, lookupPrivateReportReceipt, type PrivateReportProviderReceipt } from "./privateReportDelivery";
 
 const PUBLIC_BASE_URL = process.env.PRIVATE_CHART_BASE_URL || "https://in.archivepilates.com/private-chart/";
 const NOTION_API_VERSION = "2022-06-28";
@@ -767,9 +767,9 @@ async function approvePrivateLessonReportFromChart(
     reportUrl: approvedRecord.publicReportUrl || approvedRecord.publicReportCanonicalUrl || "",
     message:
       status === "queued"
-        ? "회원 알림톡 발송 후보에 등록되었습니다."
+        ? "발송 요청을 저장했어요. 화면을 닫아도 처리가 계속돼요."
         : status === "sent"
-          ? "이미 발송 완료된 리포트입니다."
+          ? "기존 발송 기록이 있어요. 다시 보내지 않고 결과를 확인합니다."
           : status === "pending"
             ? "리포트 내용이 변경되어 발송 후보를 만들지 않았습니다. 최신 내용을 확인한 뒤 다시 승인해 주세요."
             : status === "failed"
@@ -2556,7 +2556,7 @@ async function publicDailyChartRequest(request: any): Promise<Record<string, unk
         sessionNumber: row.sessionNumber,
         lessonTime: lessonTimeText(row),
         postUrl: row.postShortUrl,
-        status: sent ? "delivered" : ready ? "review" : postSubmitted ? "preparing" : "recording",
+        status: privateReportListStatus(record, sent) || (ready ? "review" : postSubmitted ? "preparing" : "recording"),
       };
     });
   return {
@@ -2598,20 +2598,10 @@ function privateReportReceipt(messageId: string, memberPhone: string, templateId
   const cached = reportReceiptCache.get(key);
   if (cached && cached.until > Date.now()) return cached.outcome;
   if (reportReceiptCache.size >= 100) reportReceiptCache.delete(reportReceiptCache.keys().next().value!);
-  const outcome = (async () => {
-    try {
-      const params = new URLSearchParams({ messageId, limit: "5" });
-      const response = await fetch(`https://api.solapi.com/messages/v4/list?${params}`, {
-        headers: { Authorization: solapiAuthHeader() }, signal: AbortSignal.timeout(3500),
-      });
-      if (!response.ok) return undefined;
-      const json = await response.json();
-      return readPrivateReportProviderReceipt(json?.messageList, messageId, memberPhone, templateId);
-    } catch {
-      return undefined; // A lookup timeout never authorizes another send.
-    }
-  })();
-  reportReceiptCache.set(key, { until: Date.now() + 25_000, outcome });
+  const outcome = lookupPrivateReportReceipt(messageId, memberPhone, templateId, solapiAuthHeader);
+  const entry = { until: Date.now() + 25_000, outcome };
+  reportReceiptCache.set(key, entry);
+  void outcome.then(receipt => { if (!receipt) entry.until = Date.now() + 1_500; });
   return outcome;
 }
 
@@ -2641,7 +2631,9 @@ async function chartReportDelivery(record: PrivateLessonChartRecordDoc | null) {
   const template = ALIMTALK_TEMPLATES.private_lesson_report.code;
   const messageId = !stale && send?.candidateId === candidateId && send?.memberId === record.memberId
     && send?.templateCode === template ? send.solapiMessageId : "";
-  const receipt = messageId ? await privateReportReceipt(messageId, send!.memberPhone, template) : undefined;
+  const proof = approval?.receipt;
+  const receipt = messageId && proof && proof.revision === revision && record.sentRevision === revision
+    ? proof : messageId ? await privateReportReceipt(messageId, send!.memberPhone, template) : undefined;
   return resolvePrivateReportDelivery({
     reportReady: true, reportSent, excluded: !!ALIMTALK_MEMBER_EXCLUSION_REASONS[record.memberId], stale,
     approvalStatus: approval?.status || "", candidate, hasSend: !!send,
@@ -2695,15 +2687,16 @@ async function publicChartRequest(
         post: record.postRecord || null,
       }
       : { pre: null, post: null },
-    locked: reportSent,
-    lockedReason: reportSent ? "member_report_sent" : "",
+    locked: reportSent || (!!record?.privateReportTransportCandidateId && approvalStatus !== "processing"),
+    lockedReason: reportSent ? "member_report_sent" : record?.privateReportTransportCandidateId && approvalStatus !== "processing"
+      ? "report_transport_review" : "",
     report: record
       ? {
         recordId: record.recordId,
         status: reportStatus,
         delivery,
         sent: reportSent,
-        canEdit: !reportSent,
+        canEdit: !reportSent && !record.privateReportTransportCandidateId,
         gptStatus: record.gptStatus,
         url: reportUrl,
         canonicalUrl: reportCanonicalUrl,

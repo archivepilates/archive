@@ -104,6 +104,7 @@ export function privateLessonReportMutationLockReason(
   ) {
     return "회원 리포트 알림톡 발송 완료 후에는 수정할 수 없습니다.";
   }
+  if (record?.privateReportTransportCandidateId) return "기존 리포트 발송 결과를 운영자가 확인해야 합니다.";
   return "";
 }
 

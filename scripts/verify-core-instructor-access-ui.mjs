@@ -75,7 +75,7 @@ function makeFixture(mode) {
         { id: "qa-task-pending", memberName: "QA 긴이름으로줄바꿈을검증하는가상회원", date: "2026-10-11", startTime: "09:00", status: "pending",
           recordUrl: "https://in.archivepilates.com/private-chart/?r=qa-record&t=synthetic",
           surveyUrl: "https://core.archivepilates.com/private/?qa=survey", reportUrl: "https://unapproved.example/report" },
-        { id: "qa-task-sent", memberName: "QA 완료 회원", date: "2026-10-10", startTime: "10:00", status: "sent", recordSubmitted: true,
+        { id: "qa-task-sent", memberName: "QA 완료 회원", date: "2026-10-10", startTime: "10:00", status: "report_accepted", recordSubmitted: true,
           recordUrl: "javascript:alert(1)", surveyUrl: "http://in.archivepilates.com/private-chart/",
           reportUrl: "https://core.archivepilates.com/private/?qa=report" },
         { id: "qa-task-unsafe", memberName: "QA 링크 확인 회원", date: "2026-10-09", startTime: "11:00", status: "pending",
@@ -321,6 +321,7 @@ function firebaseModule(kind) {
           gate.completed = true;
         }
         if (fixture.workspaceFailures-- > 0) throw new Error("Synthetic workspace failure");
+        if (state.reportDeliveryVerified) fixture.workspace.privateTasks[1].status = "delivered";
         call.resolved = true;
         return { data: { ...fixture.workspace, privateTasks: payload?.month && payload.month !== "2026-10" ? [] : fixture.workspace.privateTasks } };
       }
@@ -660,6 +661,20 @@ async function workspaceCase(page, base, kind, surface = page) {
     await filters.getByRole("button", { name: "리포트", exact: true }).click();
     assert.equal(await ui.getByRole("listitem").count(), 1);
     assert.equal(await ui.getByRole("link", { name: "리포트 확인", exact: true }).count(), 1);
+    if (kind === "private" && surface === page) {
+      assert.equal(await ui.locator(".cia-task-status").innerText(), "발송 접수 · 전달 미확인");
+      const previous = (await telemetry(page)).callables.length;
+      await ui.getByRole("link", { name: "리포트 확인", exact: true }).evaluate(link => {
+        link.addEventListener("click", event => event.preventDefault(), { once: true });
+        link.click();
+        window.__coreFirebaseQA.reportDeliveryVerified = true;
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await ui.getByText("전달 완료", { exact: true }).waitFor();
+      assert.equal((await telemetry(page)).callables.length, previous + 1);
+      assert.equal(await ui.getByRole("listitem").count(), 1, "Chart return preserves report filter");
+    }
     await filters.getByRole("button", { name: "전체", exact: true }).click();
     assert.equal(await ui.getByRole("listitem").count(), 3);
     await ui.getByLabel("조회 월").fill("2026-08");

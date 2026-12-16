@@ -8,7 +8,7 @@ import path from "node:path";
 
 // NODE_PATH may point at the runtime checkout; no package or lockfile changes are needed.
 const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
 const html = await readFile(new URL("../../archivein/private-chart/index.html", import.meta.url), "utf8");
 const origin = "https://private-chart.test";
 const url = `${origin}/archivein/private-chart/?r=synthetic-request&t=synthetic-token`;
@@ -17,7 +17,7 @@ const outputDirectory = path.join(tmpdir(), `private-chart-status-refresh-${proc
 let browser;
 before(async () => {
   await mkdir(outputDirectory, { recursive: true });
-  browser = await chromium.launch({ headless: true });
+  browser = await (process.env.CHART_BROWSER === "webkit" ? webkit : chromium).launch({ headless: true });
 });
 after(async () => { await browser?.close(); });
 
@@ -86,8 +86,11 @@ async function fixture(page, options = {}) {
     };
     window.__unhandled = [];
     window.addEventListener("unhandledrejection", (event) => window.__unhandled.push(String(event.reason)));
+    // Do not report an unloading WebKit document as visible and start a fetch during navigation.
+    const nativeVisibility = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState").get;
     window.__visible = true;
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => window.__visible ? "visible" : "hidden" });
+    Object.defineProperty(document, "visibilityState", { configurable: true,
+      get: () => window.__visible ? nativeVisibility.call(document) : "hidden" });
   });
   await page.clock.install({ time: new Date("2026-10-20T00:00:00Z") });
   await page.clock.pauseAt(new Date("2026-10-20T00:00:01Z"));
@@ -185,7 +188,7 @@ for (const width of [320, 390, 768, 1440]) {
     model.source.report.sent = true;
     model.source.locked = true;
     await tick(page, model);
-    await disabled(page.getByRole("button", { name: "발송 완료", exact: true }));
+    await disabled(page.getByRole("button", { name: "발송 결과 확인 필요", exact: true }));
     await value(focusedEditor, "아직 저장하지 않은 문장");
     await disabled(page.getByLabel("다음 방향", { exact: true }));
     assert.match(await page.getByTestId("unsaved-report-note").textContent(), /회원에게 발송되지 않았습니다/);
@@ -255,8 +258,8 @@ for (const action of ["approveReport", "editReport", "submit", "convertReport"])
       : action === "convertReport" ? "리포트 생성 다시 시도" : "검토 완료 · 회원에게 발송";
     await page.getByRole("button", { name, exact: true }).click();
     await idle(page);
-    await text(page.getByRole("alert"), "현재 원본 상태: 발송 완료");
-    await disabled(page.getByRole("button", { name: "회원 리포트 발송 완료", exact: true }));
+    await text(page.getByRole("alert"), "현재 원본 상태: 전달 미확인");
+    await disabled(page.getByRole("button", { name: "기록 수정 잠김", exact: true }));
     assert.equal(model.posts.length, 1);
     assert.equal(model.posts[0].action || "submit", action);
     await cleanErrors(page, model);
@@ -278,7 +281,7 @@ test("POST timeout is ambiguous, releases busy, reconciles queued and never retr
   model.source.report.status = "sent";
   model.source.locked = true;
   await tick(page, model);
-  await disabled(page.getByRole("button", { name: "발송 완료", exact: true }));
+  await disabled(page.getByRole("button", { name: "발송 결과 확인 필요", exact: true }));
   assert.equal(model.posts.length, 1);
   await cleanErrors(page, model);
 });
@@ -330,7 +333,7 @@ test("queued polling continues past 321 seconds and observes delayed delivery", 
   model.source.report.status = "sent";
   model.source.locked = true;
   await tick(page, model);
-  await disabled(page.getByRole("button", { name: "발송 완료", exact: true }));
+  await disabled(page.getByRole("button", { name: "발송 결과 확인 필요", exact: true }));
   assert.equal(model.posts.length, 0);
   await cleanErrors(page, model);
 });
@@ -418,7 +421,7 @@ test("JSON HTTP 503 POST remains ambiguous and continues GET reconciliation with
   model.source.report.status = "sent";
   model.source.locked = true;
   await tick(page, model);
-  await disabled(page.getByRole("button", { name: "발송 완료", exact: true }));
+  await disabled(page.getByRole("button", { name: "발송 결과 확인 필요", exact: true }));
   assert.deepEqual(model.posts.map((post) => post.action), ["approveReport"]);
   await cleanErrors(page, model);
 });
@@ -545,6 +548,27 @@ test("a stale queued approval with an actual exclusion shows terminal status bes
   await refresh.click();
   await disabled(page.getByRole("button", { name: "발송 다시 요청" }), false);
   assert.equal(model.posts.length, 0, "GET status checks never re-send");
+});
+
+test("saved approval survives a failed readback, checks at 2s and 5s, never repeats the POST", async ({ page }) => {
+  const model = await fixture(page, { onPost: async (body, current, route) => {
+    if (body.action !== "approveReport") return false;
+    current.getMode = "error";
+    await route.fulfill({ json: { ok: true, reportStatus: "queued", message: "발송 요청을 저장했어요." } });
+    return true;
+  } });
+  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+  await text(page.getByRole("alert"), "합성 조회 오류");
+  await disabled(page.getByRole("button", { name: "발송 대기 중", exact: true }));
+  await idle(page);
+  model.getMode = "";
+  Object.assign(model.source.report, { status: "sent", sent: true, delivery: { status: "submitted" } });
+  await tick(page, model, 2000);
+  await text(page.locator("[data-report-delivery]"), "전달 확인 중");
+  model.source.report.delivery = { status: "delivered", at: "2026-12-09T06:00:00Z" };
+  await tick(page, model, 3000);
+  await text(page.locator("[data-report-delivery]"), "카카오 전달 완료");
+  assert.deepEqual(model.posts.map(post => post.action), ["approveReport"]);
 });
 
 test("provider acceptance remains pending until a separate delivery readback", async ({ page }) => {
