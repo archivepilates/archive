@@ -15,6 +15,7 @@ import {
 import { AppError } from "../../firebase/kangsain-functions/functions/src/utils/errors";
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChartOwnership";
 import { bookingSourcePriority } from "../../firebase/kangsain-functions/functions/src/utils/canonicalBooking";
+import { privateReportListStatus } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateReportDelivery";
 
 const NOW = Date.parse("2026-10-11T03:00:00Z");
 const AUTH_TIME = NOW / 1000;
@@ -577,6 +578,7 @@ function runtime(options: RuntimeOptions = {}) {
   const dependencies: Record<string, any> = {
     "../privateLessonChart/privateLessonChartOwnership": { matchesPrivateChartBooking, matchesPrivateChartRecord },
     "../utils/canonicalBooking": { bookingSourcePriority },
+    "../privateLessonChart/privateReportDelivery": { privateReportListStatus },
     "../firestore/staffRepository": {
       getStaffByUid: async () => current,
       getStaffByEmail: async () => options.fallbackStaff || null,
@@ -1182,7 +1184,7 @@ const sentRecordMarkers: Array<[string, Record<string, any>]> = [
   ["sent revision", { sentRevision: "revision-1" }],
 ];
 for (const [label, marker] of sentRecordMarkers) {
-  test(`workspace ${label} proves delivery and preserves private report history`, async () => {
+  test(`workspace ${label} preserves report history without claiming final delivery`, async () => {
     const result = await workspaceWithRecord(
       {
         gptStatus: "published",
@@ -1194,8 +1196,8 @@ for (const [label, marker] of sentRecordMarkers) {
     );
     assert.equal(
       result.privateTasks[0].status,
-      "delivered",
-      "Delivery evidence outranks review, submission and stale pending status",
+      "report_accepted",
+      "Send evidence outranks review but is not proof of final delivery",
     );
     assert.deepEqual(renderedTaskIds(result), ["request-1"]);
     assert.equal(result.privateTasks[0].recordUrl, CHART_URL);
@@ -1206,6 +1208,19 @@ for (const [label, marker] of sentRecordMarkers) {
     assert.equal(reportUrl.searchParams.get("focus"), "report");
   });
 }
+test("workspace shows only current revision receipts and separates queued, processing and failed", async () => {
+  for (const [status, expected] of [["queued", "report_queued"], ["processing", "report_processing"], ["failed", "report_review_needed"]]) {
+    const result = await workspaceWithRecord({ gptStatus: "approved", publicReportApproval: { status } });
+    assert.equal(result.privateTasks[0].status, expected);
+  }
+  for (const [revision, status, expected] of [["old", "delivered", "report_accepted"],
+    ["v2", "delivered", "delivered"], ["v2", "failed", "report_failed"]]) {
+    const result = await workspaceWithRecord({ gptStatus: "published", sentRevision: "v2",
+      publicReportApproval: { status: "sent", receipt: { revision, status } } });
+    assert.equal(result.privateTasks[0].status, expected);
+    assert.equal(result.privateTasks[0].receipt, undefined);
+  }
+});
 for (const gptStatus of ["draft_created", "approved", "published"]) {
   test(`workspace ${gptStatus} alone is report review, never delivery proof`, async () => {
     const result = await workspaceWithRecord({

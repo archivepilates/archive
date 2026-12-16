@@ -41,7 +41,7 @@ import { alimtalkTemplateReadiness, isAlimtalkTemplateApproved } from "./templat
 import { normalizeInstructorLessonManagementNumber } from "./instructorLessonManagement";
 import { genericInstructorLessonQueueBlock } from "./instructorLessonDeliveryGuard";
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
-import { currentPrivateLessonReportRevision } from "../privateLessonChart/privateLessonReportRevision";
+import { currentPrivateLessonReportRevision, privateLessonReportCandidateId } from "../privateLessonChart/privateLessonReportRevision";
 import {
   TICKET_NOTICE_POLICY, isTicketFactReplacementCode, ticketFactPayloadIssue, ticketFactReplacementVariables, ticketFactTemplateIssue,
 } from "./ticketNoticePolicy";
@@ -488,6 +488,26 @@ export async function processLongAbsenceWithNativeHolding(candidateId: string, r
   return processAlimtalkCandidateOutcome(candidate, readNative);
 }
 
+// Only the enqueue transaction writes the same timestamp to the record and the reviewed candidate.
+export async function processJustApprovedPrivateReport(recordId: string, record: PrivateLessonChartRecordDoc) {
+  const revision = record.approvedRevision;
+  const id = record.publicReportApproval?.candidateId;
+  if (!revision || !id || record.recordId !== recordId || record.requestId !== recordId ||
+      record.publicReportApproval?.status !== "queued" || !record.publicReportApproval.approvedAt ||
+      record.approvedReportSnapshot?.revision !== revision || id !== privateLessonReportCandidateId(recordId, revision) ||
+      !memberDispatchWindow().allowed) return;
+  const row = (await refs.alimtalkCandidate(id).get()).data();
+  if (!row || row.candidateId !== id || row.type !== "private_lesson_report" ||
+      row.templateCode !== ALIMTALK_TEMPLATES.private_lesson_report.code ||
+      row.sourceActionKey !== recordId || row.payload?.recordId !== recordId || row.payload?.requestId !== recordId ||
+      row.payload?.reportRevision !== revision || row.memberId !== record.memberId || row.studioId !== record.studioId ||
+      !normalizePhone(row.memberPhone) || normalizePhone(row.memberPhone) !== normalizePhone(record.memberPhone) ||
+      row.status !== "queued" || row.queuedBy !== "auto" || row.reviewedByUid !== "staff:private-chart" ||
+      !row.reviewedAt?.isEqual(record.updatedAt) || !row.updatedAt?.isEqual(record.updatedAt) ||
+      row.attempts !== 0 || row.sentAt || row.privateReportTransportStartedAt || hasExplicitAlimtalkTestOverride(row)) return;
+  return processAlimtalkCandidateOutcome(row);
+}
+
 async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc | undefined,
   readNative?: NativeHoldingReader): Promise<AlimtalkCandidateProcessResult> {
   if (!candidate) return { processed: false, status: "not_found", lastError: "알림톡 후보가 없습니다" };
@@ -915,7 +935,9 @@ async function deferMemberDispatchCandidate(candidate: AlimtalkCandidateDoc,
     if (ownedProcessing ? !(candidate as DispatchCandidate).queueLeaseId ||
       current.queueLeaseId !== (candidate as DispatchCandidate).queueLeaseId :
       !current.updatedAt?.isEqual(candidate.updatedAt)) return;
-    tx.update(ref, quietHoursPatch(window));
+    // Only a proven pre-POST deferral by this lease may release the transport reservation.
+    tx.update(ref, { ...quietHoursPatch(window), ...(ownedProcessing && current.type === "private_lesson_report"
+      ? { privateReportTransportStartedAt: null } : {}) });
   });
 }
 
@@ -1063,9 +1085,10 @@ async function lockPrivateLessonReportForSend(candidate: AlimtalkCandidateDoc): 
     const currentCandidate = candidateSnap.data();
     const record = recordSnap.data();
     const chartRequest = requestSnap.data();
-    if (currentCandidate?.status !== "processing") return "발송 후보 상태가 변경되었습니다.";
+    if (currentCandidate?.status !== "processing" || !sameReportLease(currentCandidate, candidate)) return "발송 후보 상태가 변경되었습니다.";
     if (!record || !chartRequest) return "프라이빗 수업 기록을 찾을 수 없습니다.";
     if (chartRequest.status === "cancelled" || chartRequest.cancelledAt) return "취소된 수업입니다.";
+    if (!matchesReportApproval(candidate, record, chartRequest)) return "승인된 리포트의 발송 대상이 변경되었습니다.";
     const booking = chartRequest.bookingId ? (await tx.get(refs.booking(chartRequest.bookingId))).data() : undefined;
     if (
       !booking ||
@@ -1101,25 +1124,56 @@ async function lockPrivateLessonReportForSend(candidate: AlimtalkCandidateDoc): 
   });
 }
 
-async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandidateDoc): Promise<string> {
+function sameReportLease(current: DispatchCandidate, claimed: DispatchCandidate): boolean {
+  return !!claimed.queueLeaseId && current.queueLeaseId === claimed.queueLeaseId &&
+    current.type === claimed.type && current.candidateId === claimed.candidateId &&
+    current.memberId === claimed.memberId && current.memberPhone === claimed.memberPhone &&
+    current.studioId === claimed.studioId && current.templateCode === claimed.templateCode &&
+    current.sourceActionKey === claimed.sourceActionKey && stableHash(current.payload) === stableHash(claimed.payload);
+}
+
+function matchesReportApproval(row: AlimtalkCandidateDoc, record: PrivateLessonChartRecordDoc,
+  request: PrivateLessonChartRequestDoc) {
+  const revision = row.payload?.reportRevision;
+  return !!revision && row.templateCode === ALIMTALK_TEMPLATES.private_lesson_report.code &&
+    row.candidateId === privateLessonReportCandidateId(record.recordId, revision) &&
+    row.sourceActionKey === record.recordId && row.payload.recordId === record.recordId &&
+    row.payload.requestId === record.requestId && record.requestId === request.requestId &&
+    record.bookingId === request.bookingId && record.staffId === request.staffId &&
+    !!row.memberId && row.memberId === record.memberId && row.memberId === request.memberId &&
+    row.studioId === record.studioId && row.studioId === request.studioId &&
+    !!normalizePhone(row.memberPhone) && normalizePhone(row.memberPhone) === normalizePhone(record.memberPhone) &&
+    normalizePhone(row.memberPhone) === normalizePhone(request.memberPhone) &&
+    !record.sentRevision && !record.publicReportApproval?.sentAt &&
+    record.publicReportApproval?.candidateId === row.candidateId &&
+    ["queued", "processing"].includes(record.publicReportApproval.status);
+}
+
+async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandidateDoc,
+  tx?: FirebaseFirestore.Transaction): Promise<string> {
   if (candidate.type !== "private_lesson_report") return "";
   const recordId = String(candidate.payload?.recordId || candidate.sourceActionKey || "").trim();
   const requestId = String(candidate.payload?.requestId || recordId).trim();
   const revision = String(candidate.payload?.reportRevision || "").trim();
+  const read = <T>(ref: FirebaseFirestore.DocumentReference<T>) => tx ? tx.get(ref) : ref.get();
+  const ref = refs.alimtalkCandidate(candidate.candidateId);
   const [candidateSnap, recordSnap, requestSnap] = await Promise.all([
-    refs.alimtalkCandidate(candidate.candidateId).get(),
-    refs.privateLessonChartRecord(recordId).get(),
-    refs.privateLessonChartRequest(requestId).get(),
+    read(ref), read(refs.privateLessonChartRecord(recordId)), read(refs.privateLessonChartRequest(requestId)),
   ]);
   const currentCandidate = candidateSnap.data();
   const record = recordSnap.data();
   const chartRequest = requestSnap.data();
-  if (currentCandidate?.status !== "processing") return "발송 직전 후보 상태가 변경되었습니다.";
+  if (currentCandidate?.status !== "processing" || !sameReportLease(currentCandidate, candidate) ||
+      currentCandidate.privateReportTransportStartedAt) return "발송 직전 후보 상태가 변경되었습니다.";
   if (!record || !chartRequest) return "발송 직전 프라이빗 수업 기록을 찾을 수 없습니다.";
+  if (!matchesReportApproval(candidate, record, chartRequest)) return "발송 직전 리포트 대상이 변경되었습니다.";
   if (chartRequest.status === "cancelled" || chartRequest.cancelledAt) return "발송 직전 취소된 수업입니다.";
-  const booking = chartRequest.bookingId ? (await refs.booking(chartRequest.bookingId).get()).data() : undefined;
+  const booking = chartRequest.bookingId ? (await read(refs.booking(chartRequest.bookingId))).data() : undefined;
   if (
     !booking ||
+    booking.memberId !== candidate.memberId || booking.studioId !== candidate.studioId ||
+    (booking as BookingDoc & { archiveBooking?: { isCanonical?: boolean } }).archiveBooking?.isCanonical === false ||
+    booking.supersededByBookingId || (booking.memberPhone && normalizePhone(booking.memberPhone) !== normalizePhone(candidate.memberPhone)) ||
     booking.appStatus !== "reserved" ||
     booking.sessionOrder?.counted === false ||
     ["absent", "late_cancel"].includes(String(booking.attendanceStatus || "")) ||
@@ -1136,6 +1190,11 @@ async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandi
     currentPrivateLessonReportRevision(record) !== revision
   ) {
     return "발송 직전 승인본 리비전이 변경되었습니다.";
+  }
+  if (tx) {
+    if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return "기존 리포트 발송 기록 확인 필요";
+    assertMemberDispatchAllowed();
+    tx.update(ref, { privateReportTransportStartedAt: nowTimestamp() });
   }
   return "";
 }
@@ -1189,20 +1248,14 @@ async function markPrivateLessonReportFailed(candidate: AlimtalkCandidateDoc, me
   if (candidate.type !== "private_lesson_report") return;
   const recordId = String(candidate.payload?.recordId || candidate.sourceActionKey || "").trim();
   if (!recordId) return;
-  const record = (await refs.privateLessonChartRecord(recordId).get()).data();
-  if (!record || record.publicReportApproval?.status === "sent") return;
-  await refs.privateLessonChartRecord(recordId).set(
-    {
-      publicReportApproval: {
-        ...(record.publicReportApproval || {}),
-        status: "failed",
-        candidateId: candidate.candidateId,
-        lastError: message,
-      },
-      updatedAt: nowTimestamp(),
-    },
-    { merge: true },
-  );
+  await db.runTransaction(async tx => {
+    const ref = refs.privateLessonChartRecord(recordId);
+    const record = (await tx.get(ref)).data();
+    if (!record || record.publicReportApproval?.candidateId !== candidate.candidateId ||
+        record.approvedRevision !== candidate.payload?.reportRevision || record.publicReportApproval.status === "sent") return;
+    tx.set(ref, { publicReportApproval: { ...record.publicReportApproval, status: "failed", lastError: message },
+      updatedAt: nowTimestamp() }, { merge: true });
+  });
 }
 
 async function processClaimedHoldingNotice(candidate: AlimtalkCandidateDoc): Promise<AlimtalkCandidateProcessResult> {
@@ -1242,6 +1295,15 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
     const snap = await tx.get(ref);
     const current = snap.data();
     if (!current) return null;
+    if (candidate.type === "private_lesson_report" || current.type === "private_lesson_report") {
+      // Only this version installs an explicit null before transport. Legacy processing is ambiguous.
+      const strandedBeforePost = current.status === "processing" &&
+        current.privateReportTransportStartedAt === null && isStaleProcessing(current);
+      if (candidate.type !== current.type || current.candidateId !== candidate.candidateId ||
+          !current.updatedAt?.isEqual(candidate.updatedAt) || (current.status !== "queued" && !strandedBeforePost) ||
+          current.privateReportTransportStartedAt || current.sentAt || current.attempts ||
+          (await tx.get(refs.alimtalkSend(current.candidateId))).exists) return null;
+    }
     const confirmationRegistration = current.type === "instructor_lesson_confirmation" ? String(current.payload?.registrationId || "") : "";
     if (/^ilr_[a-f0-9]{24}$/.test(confirmationRegistration)
       && (await tx.get(returningConfirmationTransportRef(confirmationRegistration))).exists) {
@@ -1346,6 +1408,7 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
       ...current,
       status: "processing" as const,
       ...(isTicketExpiryNotice(current.type) ? { ticketExpiryQueueGuarded: true } : {}),
+      ...(current.type === "private_lesson_report" ? { privateReportTransportStartedAt: null } : {}),
       attempts: current.attempts || 0,
       maxAttempts: current.maxAttempts || 2,
       queueLeaseId: randomBytes(16).toString("hex"),
@@ -1444,8 +1507,13 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
     }
   }
   if (needsNativeHolding(candidate)) await assertLongAbsenceNativeTransport(candidate, readNative);
+  if (candidate.type === "private_lesson_report") {
+    const issue = await db.runTransaction(tx => finalPrivateLessonReportSendabilityIssue(candidate, tx));
+    if (issue) throw new Error(issue);
+    assertMemberDispatchAllowed();
+  }
   try {
-    const response = await fetch(SOLAPI_SEND_URL, candidate.type === "long_absence"
+    const response = await fetch(SOLAPI_SEND_URL, candidate.type === "long_absence" || candidate.type === "private_lesson_report"
       ? { ...options, signal: AbortSignal.timeout(20_000) } : options);
     const result = (await response.json().catch(() => ({}))) as SolapiSendResponse;
     if (!response.ok) {
@@ -1456,6 +1524,8 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
     }
     if (candidate.type === "long_absence" && (result.messageList?.length !== 1 || !result.messageList[0]?.messageId))
       throw new Error("long_absence_provider_receipt_unverified");
+    if (candidate.type === "private_lesson_report" && (result.messageList?.length !== 1 || !result.messageList[0]?.messageId))
+      throw new Error("private_report_provider_receipt_unverified");
     return {
       messageId: result.messageList?.[0]?.messageId || result.groupInfo?.groupId || "",
       variables,
@@ -1516,7 +1586,7 @@ async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, re
   assertMemberDispatchAllowed();
 }
 
-function solapiAuthHeader(): string {
+export function solapiAuthHeader(): string {
   const apiKey = solapiApiKey.value();
   const apiSecret = solapiApiSecret.value();
   const dateTime = new Date().toISOString();
@@ -1590,19 +1660,10 @@ async function inbodyLinkIdForCandidate(candidate: AlimtalkCandidateDoc): Promis
     targetUrl,
     sourceId: `${candidate.candidateId}_inbody`,
   });
-  await refs.alimtalkCandidate(candidate.candidateId).set(
-    {
-      payload: {
-        ...candidate.payload,
-        inbodyLinkId: link.linkId,
-        inbodyShortUrl: link.shortUrl,
-        inbodyReportUrl: targetUrl,
-        inbodyReportStatus: targetUrl.includes("status=no-data") ? "no_data" : "found",
-      },
-      updatedAt: nowTimestamp(),
-    },
-    { merge: true },
-  );
+  const links = { inbodyLinkId: link.linkId, inbodyShortUrl: link.shortUrl, inbodyReportUrl: targetUrl,
+    inbodyReportStatus: targetUrl.includes("status=no-data") ? "no_data" : "found" };
+  await refs.alimtalkCandidate(candidate.candidateId).set({ payload: links, updatedAt: nowTimestamp() }, { merge: true });
+  Object.assign(candidate.payload, links);
   return link.linkId;
 }
 
@@ -1650,13 +1711,12 @@ async function reportLinkIdForCandidate(candidate: AlimtalkCandidateDoc): Promis
     targetUrl: publicReportUrl,
     sourceId: candidate.candidateId,
   });
-  await refs.alimtalkCandidate(candidate.candidateId).set(
-    {
-      payload: { ...candidate.payload, reportLinkId: link.linkId, reportShortUrl: link.shortUrl },
-      updatedAt: nowTimestamp(),
-    },
-    { merge: true },
-  );
+  const links = { reportLinkId: link.linkId, reportShortUrl: link.shortUrl };
+  await refs.alimtalkCandidate(candidate.candidateId).set({
+    payload: candidate.type === "private_lesson_report" ? links : { ...candidate.payload, ...links },
+    updatedAt: nowTimestamp(),
+  }, { merge: true });
+  if (candidate.type === "private_lesson_report") Object.assign(candidate.payload, links);
   return link.linkId;
 }
 

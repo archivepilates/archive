@@ -2,6 +2,9 @@ import { logger } from "firebase-functions";
 import { REGION } from "../config/constants";
 import { onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import type { PrivateLessonChartRecordDoc } from "../types/models";
+import { onPrivateReportTransition } from "../alimtalk/privateReportDispatch";
 import { approveAlimtalkBatchHandler } from "../alimtalk/approvalGate";
 import {
   approveInstructorLessonAlimtalkBatchHandler,
@@ -22,6 +25,7 @@ import { inspectMemberOperationProgress } from "../operations/memberOperationPro
 import { notionToken } from "../config/secrets";
 import {
   callableOptions,
+  publicSolapiRequestOptions,
   publicLongRequestOptions,
   publicRequestOptions,
   scheduleOptions,
@@ -60,6 +64,17 @@ export const getMemberOperationProgress = onCall({ region: REGION,
     requireManager(staff);
     return await inspectMemberOperationProgress(request.data, staff.studioId);
   } catch (error) { throw toHttpsError(error); }
+});
+
+export const processApprovedPrivateReport = onDocumentUpdated({
+  document: "privateLessonChartRecords/{recordId}", region: REGION,
+  secrets: publicSolapiRequestOptions.secrets, retry: false,
+  timeoutSeconds: 90, memory: "512MiB", maxInstances: 3,
+}, async event => {
+  if (!event.data) return;
+  const result = await onPrivateReportTransition(event.params.recordId,
+    event.data.before.data() as PrivateLessonChartRecordDoc, event.data.after.data() as PrivateLessonChartRecordDoc);
+  if (result) logger.info("Private report dispatch", { status: result.status });
 });
 
 export const scheduledProcessAlimtalkQueue = onSchedule(

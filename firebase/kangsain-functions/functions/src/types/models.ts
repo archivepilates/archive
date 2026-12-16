@@ -557,6 +557,7 @@ export interface AlimtalkCandidateDoc {
   queuedBy?: "operator" | "auto";
   reviewedByUid?: string;
   reviewedAt?: Timestamp | null;
+  privateReportTransportStartedAt?: Timestamp | null;
   sentAt?: Timestamp | null;
   lastError: string | null;
   createdAt: Timestamp;
@@ -858,6 +859,7 @@ export interface PrivateLessonChartRecordDoc {
     approvedBy?: string;
     candidateId?: string | null;
     sentAt?: Timestamp;
+    receipt?: { revision: string; status: "delivered" | "failed"; at: string };
     lastError?: string | null;
   };
   reportRevision?: string;

@@ -9,6 +9,7 @@ import { AppError } from "../utils/errors";
 import { addDays, todayKst } from "../utils/date";
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../privateLessonChart/privateLessonChartOwnership";
 import { bookingSourcePriority } from "../utils/canonicalBooking";
+import { privateReportListStatus } from "../privateLessonChart/privateReportDelivery";
 
 export async function requireCoreSessionStaff(request: CallableRequest): Promise<CoreInstructorStaff> {
   if (!request.auth) throw new AppError("AUTH_REQUIRED", "로그인이 필요합니다");
@@ -97,7 +98,8 @@ export async function getCoreInstructorWorkspaceHandler(request: CallableRequest
     const ownRecord = record && matchesPrivateChartRecord(r, d.id, record) ? record : null;
     const sent = Boolean(ownRecord?.publicReportApproval?.status === "sent" || ownRecord?.publicReportApproval?.sentAt || ownRecord?.publicReportSentAt || ownRecord?.sentRevision);
     const ready = ["draft_created", "approved", "published"].includes(String(ownRecord?.gptStatus || ""));
-    const status = sent ? "delivered" : ready ? "report_review" : ownRecord?.postSubmittedAt || r.postStatus === "submitted" ? "submitted" : ownRecord?.report?.status || r.postStatus || "pending";
+    const status = privateReportListStatus(ownRecord, sent) || (ready ? "report_review" :
+      ownRecord?.postSubmittedAt || r.postStatus === "submitted" ? "submitted" : ownRecord?.report?.status || r.postStatus || "pending");
     const recordUrl = record && !ownRecord ? "" : safeCoreChartUrl(r.postUrl, d.id);
     // Use the already-bound staff capability, not an arbitrary public/short URL.
     const reportUrl = ready || sent ? new URL(recordUrl) : null;

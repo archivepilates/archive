@@ -162,6 +162,11 @@ export function privateNotionSourceChanged(before: any, after: any): boolean {
   if (!before) return true;
   const source = (doc: any) => {
     const { notionSync, notionProjectionLease, updatedAt, ...fields } = doc;
+    // Provider readback is instructor-only metadata, not a change to the Notion chart.
+    if (fields.publicReportApproval?.receipt) {
+      const { receipt, ...approval } = fields.publicReportApproval;
+      fields.publicReportApproval = approval;
+    }
     return fields;
   };
   if (stableHash(source(before)) !== stableHash(source(after))) return true;

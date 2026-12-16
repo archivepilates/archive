@@ -3,6 +3,40 @@ type Candidate = { status?: string; reasonCode?: string | null; lastError?: stri
 export type PrivateReportProviderReceipt = { status: "delivered" | "failed"; at: string };
 export type PrivateReportDelivery = { status: Status; reason?: string; at?: string };
 
+export function privateReportListStatus(record: { publicReportApproval?: {
+  status?: string; receipt?: { status: string; revision: string };
+}; sentRevision?: string } | null, sent: boolean) {
+  const approval = record?.publicReportApproval;
+  if (sent) {
+    const receipt = approval?.receipt;
+    if (record?.sentRevision && receipt?.revision === record.sentRevision && approval?.status === "sent") {
+      if (receipt.status === "delivered") return "delivered";
+      if (receipt.status === "failed") return "report_failed";
+    }
+    return "report_accepted";
+  }
+  if (approval?.status === "queued") return "report_queued";
+  if (approval?.status === "processing") return "report_processing";
+  if (approval?.status === "failed") return "report_review_needed";
+  return null;
+}
+
+export async function lookupPrivateReportReceipt(messageId: string, phone: string, template: string,
+  authorize: () => string): Promise<PrivateReportProviderReceipt | undefined> {
+  if (!messageId || !phone || !template) return undefined;
+  try {
+    const params = new URLSearchParams({ messageId, limit: "5" });
+    const response = await fetch(`https://api.solapi.com/messages/v4/list?${params}`, {
+      headers: { Authorization: authorize() }, signal: AbortSignal.timeout(3500),
+    });
+    if (!response.ok) return undefined;
+    const json = await response.json();
+    return readPrivateReportProviderReceipt(json?.messageList, messageId, phone, template);
+  } catch {
+    return undefined; // Read failure is never permission to send again.
+  }
+}
+
 export function privateReportInternalExclusionSkip(candidate: Candidate | undefined): boolean {
   return candidate?.status === "skipped" && candidate.reasonCode === "auto_sendability_blocked" &&
     /^(출산예정 회원|스텝 계정|현재 근무 스텝 계정) 알림톡 제외$/.test(candidate.lastError || "");

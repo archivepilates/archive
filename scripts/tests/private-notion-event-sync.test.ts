@@ -469,6 +469,11 @@ test("repeated same-content save acknowledges pending without another Notion cal
 test("sync metadata and lease writes do not self-trigger; stale completion wakes once", () => {
   const before = { postRecord: { changes: "A" }, updatedAt: 1, notionSync: { status: "pending" }, notionProjectionLease: { token: "owner" } };
   assert.equal(privateNotionSourceChanged(before, { ...before, updatedAt: 2 }), false);
+  const sent = { ...before, publicReportApproval: { status: "sent" } };
+  assert.equal(privateNotionSourceChanged(sent, { ...sent, publicReportApproval: {
+    ...sent.publicReportApproval, receipt: { revision: "r", status: "delivered" },
+  } }), false);
+  assert.equal(privateNotionSourceChanged(before, sent), true);
   assert.equal(privateNotionSourceChanged(before, { ...before, notionSync: { status: "synced" }, notionProjectionLease: { token: "" } }), false);
   assert.equal(privateNotionSourceChanged(before, { ...before, notionProjectionLease: { token: "" } }), true);
   assert.equal(privateNotionSourceChanged(before, undefined), false);

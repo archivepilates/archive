@@ -37,6 +37,7 @@ class Store {
   snapshot(path) { return { id: path.split("/").at(-1), ref: this.doc(path), exists: this.rows.has(path), data: () => copy(this.rows.get(path)) }; }
   doc(path) { return { path, get: async () => this.snapshot(path), set: async (data, options) => {
     this.writes.push([path, copy(data)]);
+    if (options?.merge && data.payload) data = { ...data, payload: { ...this.rows.get(path)?.payload, ...data.payload } };
     this.seed(path, options?.merge ? { ...this.rows.get(path), ...data } : data);
   } }; }
   collection(path) {
@@ -93,6 +94,8 @@ function harness(at = DAY) {
     vm.runInNewContext(output + "\n" + suffix, {
       exports, module: { exports }, __overrides: overrides, Date: Clock, Error, URL, URLSearchParams, AbortSignal, Buffer,
       fetch: async (url, options) => {
+        if (h.receiptLookup && url.startsWith("https://api.solapi.com/messages/v4/list?") && !options.method)
+          return { ok: true, json: () => h.receiptLookup(url) };
         h.fetches.push({ url, options });
         assert.equal(options?.method, "POST", "provider evidence is mocked independently");
         if (h.transportError) throw h.transportError;
@@ -149,6 +152,9 @@ function harness(at = DAY) {
     "./holdingNoticeQueue": holding,
   }, { dependencies: () => deps });
   const refs = { alimtalkCandidates: () => h.db.collection("alimtalkCandidates"),
+    privateLessonChartRecord: id => h.db.doc(`privateLessonChartRecords/${id}`),
+    privateLessonChartRequest: id => h.db.doc(`privateLessonChartRequests/${id}`),
+    booking: id => h.db.doc(`bookings/${id}`),
     alimtalkCandidate: id => h.db.doc(`alimtalkCandidates/${id}`), alimtalkSend: id => h.db.doc(`alimtalkSends/${id}`) };
   const sourceChecks = Object.fromEntries(["targetEligibilityIssue", "privateSurveySendabilityIssue", "renewalCandidateSendabilityIssue",
     "longAbsenceCandidateSendabilityIssue", "instructorLessonConfirmationSendabilityIssue"].map(name => [name, async () => h.sourceIssue]));
@@ -160,6 +166,9 @@ function harness(at = DAY) {
     "../config/firebase": { db: h.db }, "firebase-admin/firestore": { Timestamp: { now: stamp } },
     "../memberSignup/memberDispatchWindow": window, "./testRecipients": recipients,
     "./templates": { ALIMTALK_TEMPLATES: { recommended_meal_survey: { code: "synthetic-meal" } } },
+  });
+  const reportRevision = load("privateLessonChart/privateLessonReportRevision.ts", {
+    "../utils/date": { nowTimestamp: stamp }, "../utils/hash": hashes,
   });
   const queue = load("alimtalk/processAlimtalkQueue.ts", {
     "../utils/hash": hashes,
@@ -179,7 +188,8 @@ function harness(at = DAY) {
     "../config/secrets": { solapiApiKey: secret, solapiApiSecret: secret, solapiPfid: secret },
     "../firestore/refs": { refs }, "../utils/errors": { errorMessage: e => e.message },
     "../utils/date": { nowTimestamp: stamp, todayKst: () => new Clock(h.clock + 9 * 3600000).toISOString().slice(0, 10) },
-    "../utils/shortLinks": {}, "./templates": { ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-absence" } },
+    "../utils/shortLinks": { ensureShortLink: async () => ({ linkId: "synthetic", shortUrl: "https://chart.test/s" }) },
+    "./templates": { ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-absence" }, private_lesson_report: { code: "synthetic-report" } },
       ALIMTALK_TEMPLATE_CHANNEL_IDS: {}, alimtalkDedupePolicy: () => ({ label: "synthetic", windowDays: 7 }) },
     "./eligibility": { isRetryableTemplateStatusIssue: () => false },
     "./dedupe": { normalizePhone: value => value, alimtalkDedupeKey: c => c.candidateId }, "./targetValidationChecks": sourceChecks,
@@ -189,7 +199,7 @@ function harness(at = DAY) {
     "./templateStatus": { isAlimtalkTemplateApproved: async () => { await h.templateHook?.(); return true; } },
     "./instructorLessonManagement": { normalizeInstructorLessonManagementNumber: value => value },
     "./instructorLessonDeliveryGuard": { genericInstructorLessonQueueBlock: () => null }, "./testRecipients": recipients,
-    "../privateLessonChart/privateLessonReportRevision": {}, "./ticketNoticePolicy": load("alimtalk/ticketNoticePolicy.ts"),
+    "../privateLessonChart/privateLessonReportRevision": reportRevision, "./ticketNoticePolicy": load("alimtalk/ticketNoticePolicy.ts"),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => h.approvalIssue },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},
     "../instructorLessonRegistration/returningInstructorConfirmationTransport": {
@@ -228,8 +238,134 @@ function harness(at = DAY) {
   };
   h.row = id => h.db.rows.get(`alimtalkCandidates/${id}`);
   h.claims = family => [...h.db.rows].filter(([path]) => path.startsWith(`${family === "holding" ? "holdingNoticeClaims" : "membershipWelcomeClaims"}/`));
+  h.seedReport = () => {
+    const { onPrivateReportTransition } = load("alimtalk/privateReportDispatch.ts", {
+      "node:timers/promises": { setTimeout: async () => {} }, "../config/firebase": { db: h.db }, "../firestore/refs": { refs },
+      "../privateLessonChart/privateReportDelivery": load("privateLessonChart/privateReportDelivery.ts"),
+      "../privateLessonChart/privateLessonReportRevision": reportRevision, "./processAlimtalkQueue": queue,
+      "./templates": { ALIMTALK_TEMPLATES: { private_lesson_report: { code: "synthetic-report" } } },
+      "./dedupe": { normalizePhone: value => value },
+    });
+    const recordId = "plc_synthetic", lessonDate = "2026-10-22", lessonStartAt = stamp();
+    const person = { studioId: "5330", memberId: "synthetic-member", memberName: "Synthetic", memberPhone: "01000000001" };
+    const base = { ...person, bookingId: "booking", staffId: "staff", staffName: "Staff" };
+    const request = { ...base, requestId: recordId, lessonDate, lessonStartAt };
+    const record = { ...request, recordId, publicSummary: "summary", publicNextDirection: "next", updatedAt: stamp() };
+    const rev = reportRevision.currentPrivateLessonReportRevision(record);
+    const id = reportRevision.privateLessonReportCandidateId(recordId, rev);
+    const before = { ...record, approvedRevision: rev, approvedReportSnapshot: reportRevision.createPrivateLessonReportSnapshot(record),
+      publicReportApproval: { status: "approved", approvedAt: stamp() } };
+    const after = { ...before, publicReportApproval: { ...before.publicReportApproval, status: "queued", candidateId: id } };
+    const recordPath = refs.privateLessonChartRecord(recordId).path;
+    h.db.seed(recordPath, after);
+    h.db.seed(refs.privateLessonChartRequest(recordId).path, request);
+    h.db.seed(refs.booking(base.bookingId).path, { ...base, appStatus: "reserved", lectureDate: lessonDate, lectureStartAt: lessonStartAt });
+    h.db.seed(refs.alimtalkCandidate(id).path, { ...person, candidateId: id, type: "private_lesson_report", status: "queued",
+      sourceActionKey: recordId, sourceDate: lessonDate, templateCode: "synthetic-report",
+      payload: { recordId, requestId: recordId, reportRevision: rev, reportLinkId: "report" },
+      reviewedByUid: "staff:private-chart", reviewedAt: stamp(), updatedAt: stamp(), queuedBy: "auto", attempts: 0 });
+    return { id, recordPath, rev, trigger: (from = before, to = after) => onPrivateReportTransition(recordId, from, to),
+      before, after, processing: { ...after, publicReportApproval: { ...after.publicReportApproval, status: "processing" } } };
+  };
   return Object.assign(h, { queue, runtime, window, holding, welcome, deps, mealTestWindow, recipients });
 }
+
+test("private report: approval triggers only its revision; replay and scheduled overlap submit exactly once", async () => {
+  const h = harness(), r = h.seedReport(), other = h.seed();
+  await r.trigger(r.after, r.after);
+  assert.equal(h.fetches.length, 0);
+  h.templateHook = async () => {
+    h.templateHook = null;
+    assert.equal((await h.queue.processAlimtalkCandidate(r.id)).status, "not_claimed");
+    await r.trigger();
+  };
+  const result = await r.trigger();
+  assert.equal(result?.status, "sent", result?.lastError);
+  assert.equal(h.row(other).status, "queued");
+  assert.ok(h.row(r.id).privateReportTransportStartedAt);
+  assert.equal(h.row(r.id).payload.inbodyLinkId, "synthetic");
+  await r.trigger();
+  assert.equal(h.fetches.length, 1);
+  const sent = h.db.rows.get(r.recordPath);
+  assert.equal(sent.publicReportApproval.status, "sent");
+  let gets = 0;
+  h.receiptLookup = url => {
+    gets++;
+    assert.equal(new URL(url).searchParams.get("messageId"), "synthetic-message");
+    return { messageList: [{ messageId: "synthetic-message", type: "ATA", status: "COMPLETE", statusCode: "4000",
+      to: gets === 1 ? "01000000002" : "01000000001", kakaoOptions: { templateId: "synthetic-report" } }] };
+  };
+  await r.trigger(r.processing, sent);
+  assert.equal(gets, 2);
+  const proof = h.db.rows.get(r.recordPath)["publicReportApproval.receipt"];
+  assert.equal(proof.status, "delivered");
+  assert.equal(proof.revision, r.rev);
+  await r.trigger(sent, sent);
+  assert.equal(h.fetches.length, 1);
+});
+
+test("private report: quiet hours leave queued, scheduled fallback after opening does not need the browser", async () => {
+  const h = harness(CLOSE), r = h.seedReport();
+  await r.trigger();
+  assert.equal(h.fetches.length, 0);
+  assert.equal(h.row(r.id).status, "queued");
+  h.setClock(OPEN);
+  await h.queue.processAlimtalkQueue({ scheduledReturning: true });
+  await r.trigger();
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.row(r.id).status, "sent");
+  assert.equal(h.fetches.length, 1);
+});
+
+for (const scenario of ["revision", "cancelled", "recipient", "other-type", "exclusion", "duplicate", "attempted",
+  "changed-at-claim", "prior-send", "transport-marker", "late-cancellation", "night-boundary"]) {
+  test(`private report: ${scenario} prevents immediate transport`, async () => {
+    const h = harness(), r = h.seedReport();
+    const row = h.row(r.id);
+    if (scenario === "revision") h.db.patch(r.recordPath, { publicSummary: "changed" });
+    if (scenario === "cancelled") h.db.patch("bookings/booking", { appStatus: "cancelled" });
+    if (scenario === "recipient") h.db.patch(r.recordPath, { memberPhone: "01000000002" });
+    if (scenario === "other-type") row.type = "reservation_open";
+    if (scenario === "exclusion") h.sourceIssue = "excluded";
+    if (scenario === "duplicate") h.duplicate = "duplicate";
+    if (scenario === "attempted") row.attempts = 1;
+    if (scenario === "changed-at-claim") h.db.beforeTransaction = () => { row.type = "reservation_open"; };
+    if (scenario === "prior-send") h.db.seed(`alimtalkSends/${r.id}`, { status: "done" });
+    if (scenario === "transport-marker") row.privateReportTransportStartedAt = new Stamp(h.clock);
+    if (scenario === "late-cancellation") h.templateHook = () => h.db.patch("bookings/booking", { appStatus: "cancelled" });
+    if (scenario === "night-boundary") h.templateHook = () => h.setClock(CLOSE);
+    await r.trigger();
+    assert.equal(h.fetches.length, 0);
+    if (scenario === "night-boundary") assert.equal(h.row(r.id).status, "queued");
+  });
+}
+
+test("private report: scheduled recovery is only possible with durable evidence of no transport", async () => {
+  const h = harness(), r = h.seedReport();
+  await h.queue.claimCandidate(h.row(r.id));
+  assert.equal(h.row(r.id).privateReportTransportStartedAt, null);
+  h.clock += 11 * 60_000;
+  delete h.row(r.id).privateReportTransportStartedAt;
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.fetches.length, 0, "old lease without a marker is ambiguous");
+  h.row(r.id).privateReportTransportStartedAt = new Stamp(h.clock);
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.fetches.length, 0, "a started transport must never be replayed");
+  h.row(r.id).privateReportTransportStartedAt = null;
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.fetches.length, 1);
+});
+
+test("private report: unknown POST outcome never replays, even after the stale lease timeout", async () => {
+  const h = harness(), r = h.seedReport();
+  h.transportError = new Error("timeout");
+  await r.trigger();
+  assert.equal(h.fetches.length, 1);
+  h.clock += 11 * 60_000;
+  await r.trigger();
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.fetches.length, 1);
+});
 
 test("cloud queue, single-candidate and direct sender never transport long absence without native readback", async () => {
   const h = harness(), id = h.seed("absence"), other = h.seed();
