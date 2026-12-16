@@ -45,6 +45,7 @@ class Store {
       doc: id => this.doc(`${path}/${id}`),
       where: (key, op, value) => query([...filters, [key, op, value]]),
       limit: () => query(filters),
+      select: () => query(filters),
       get: async () => ({ docs: [...this.rows].filter(([key, data]) => key.startsWith(`${path}/`) &&
         filters.every(([field, op, value]) => op === "in" ? value.includes(data[field]) : data[field] === value))
         .map(([key]) => this.snapshot(key)) }),
@@ -56,7 +57,7 @@ class Store {
     if (this.failNextTransaction) { this.failNextTransaction = false; throw new Error("synthetic_transaction_failure"); }
     const writes = [];
     const tx = {
-      get: async ref => { assert.equal(writes.length, 0, "reads must precede writes"); return this.snapshot(ref.path); },
+      get: async ref => { assert.equal(writes.length, 0, "reads must precede writes"); return ref.get(); },
       getAll: async (...refs) => { assert.equal(writes.length, 0); return refs.map(ref => this.snapshot(ref.path)); },
       create: (ref, data) => { assert.equal(this.rows.has(ref.path), false); writes.push([ref.path, copy(data)]); },
       update: (ref, data) => { assert.equal(this.rows.has(ref.path), true); writes.push([ref.path, { ...this.rows.get(ref.path), ...copy(data) }]); },
@@ -152,6 +153,8 @@ function harness(at = DAY) {
     "./holdingNoticeQueue": holding,
   }, { dependencies: () => deps });
   const refs = { alimtalkCandidates: () => h.db.collection("alimtalkCandidates"),
+    memberProfiles: () => h.db.collection("memberProfiles"),
+    staffs: () => h.db.collection("staffs"),
     privateLessonChartRecord: id => h.db.doc(`privateLessonChartRecords/${id}`),
     privateLessonChartRequest: id => h.db.doc(`privateLessonChartRequests/${id}`),
     booking: id => h.db.doc(`bookings/${id}`),
@@ -170,7 +173,14 @@ function harness(at = DAY) {
   const reportRevision = load("privateLessonChart/privateLessonReportRevision.ts", {
     "../utils/date": { nowTimestamp: stamp }, "../utils/hash": hashes,
   });
+  const display = load("utils/memberDisplayName.ts");
   const queue = load("alimtalk/processAlimtalkQueue.ts", {
+    "../utils/memberDisplayName": display,
+    "./recipientExclusion": load("alimtalk/recipientExclusion.ts", {
+      "../firestore/refs": { refs }, "../utils/memberDisplayName": display,
+      "./templates": { ALIMTALK_MEMBER_EXCLUSION_REASONS: {} }, "./testRecipients": recipients,
+      "../privateSurvey/groupSurveyBookingPolicy": {},
+    }),
     "../utils/hash": hashes,
     "./memberDispatchRequests": requests,
     "./recommendedMealTestWindow": mealTestWindow,
@@ -238,7 +248,7 @@ function harness(at = DAY) {
   };
   h.row = id => h.db.rows.get(`alimtalkCandidates/${id}`);
   h.claims = family => [...h.db.rows].filter(([path]) => path.startsWith(`${family === "holding" ? "holdingNoticeClaims" : "membershipWelcomeClaims"}/`));
-  h.seedReport = () => {
+  h.seedReport = (summary = "summary") => {
     const { onPrivateReportTransition } = load("alimtalk/privateReportDispatch.ts", {
       "node:timers/promises": { setTimeout: async () => {} }, "../config/firebase": { db: h.db }, "../firestore/refs": { refs },
       "../privateLessonChart/privateReportDelivery": load("privateLessonChart/privateReportDelivery.ts"),
@@ -247,10 +257,12 @@ function harness(at = DAY) {
       "./dedupe": { normalizePhone: value => value },
     });
     const recordId = "plc_synthetic", lessonDate = "2026-10-22", lessonStartAt = stamp();
-    const person = { studioId: "5330", memberId: "synthetic-member", memberName: "Synthetic", memberPhone: "01000000001" };
+    const person = { studioId: "5330", memberId: "901", memberName: "Synthetic", memberPhone: "01000000001" };
+    h.db.seed("memberProfiles/901", { studioId: person.studioId, memberId: person.memberId, name: person.memberName,
+      phone: person.memberPhone, phoneLast4: "0001" });
     const base = { ...person, bookingId: "booking", staffId: "staff", staffName: "Staff" };
     const request = { ...base, requestId: recordId, lessonDate, lessonStartAt };
-    const record = { ...request, recordId, publicSummary: "summary", publicNextDirection: "next", updatedAt: stamp() };
+    const record = { ...request, recordId, publicSummary: summary, publicNextDirection: "next", updatedAt: stamp() };
     const rev = reportRevision.currentPrivateLessonReportRevision(record);
     const id = reportRevision.privateLessonReportCandidateId(recordId, rev);
     const before = { ...record, approvedRevision: rev, approvedReportSnapshot: reportRevision.createPrivateLessonReportSnapshot(record),
@@ -259,7 +271,8 @@ function harness(at = DAY) {
     const recordPath = refs.privateLessonChartRecord(recordId).path;
     h.db.seed(recordPath, after);
     h.db.seed(refs.privateLessonChartRequest(recordId).path, request);
-    h.db.seed(refs.booking(base.bookingId).path, { ...base, appStatus: "reserved", lectureDate: lessonDate, lectureStartAt: lessonStartAt });
+    h.db.seed(refs.booking(base.bookingId).path, { ...base, appStatus: "reserved", lectureDate: lessonDate,
+      attendanceStatus: "attended", lectureStartAt: lessonStartAt });
     h.db.seed(refs.alimtalkCandidate(id).path, { ...person, candidateId: id, type: "private_lesson_report", status: "queued",
       sourceActionKey: recordId, sourceDate: lessonDate, templateCode: "synthetic-report",
       payload: { recordId, requestId: recordId, reportRevision: rev, reportLinkId: "report" },
@@ -267,7 +280,7 @@ function harness(at = DAY) {
     return { id, recordPath, rev, trigger: (from = before, to = after) => onPrivateReportTransition(recordId, from, to),
       before, after, processing: { ...after, publicReportApproval: { ...after.publicReportApproval, status: "processing" } } };
   };
-  return Object.assign(h, { queue, runtime, window, holding, welcome, deps, mealTestWindow, recipients });
+  return Object.assign(h, { queue, runtime, window, holding, welcome, deps, mealTestWindow, recipients, reportRevision });
 }
 
 test("private report: approval triggers only its revision; replay and scheduled overlap submit exactly once", async () => {
@@ -337,6 +350,44 @@ for (const scenario of ["revision", "cancelled", "recipient", "other-type", "exc
     await r.trigger();
     assert.equal(h.fetches.length, 0);
     if (scenario === "night-boundary") assert.equal(h.row(r.id).status, "queued");
+    if (["exclusion", "duplicate"].includes(scenario))
+      assert.equal(h.db.rows.get(r.recordPath).publicReportApproval.status, "failed");
+  });
+}
+
+test("private report: an ambiguous POST blocks edits and another revision of that record", async () => {
+  const h = harness(), a = h.seedReport();
+  h.transportError = new Error("timeout");
+  await a.trigger();
+  const first = h.db.rows.get(a.recordPath);
+  assert.equal(first.privateReportTransportCandidateId, a.id);
+  assert.match(h.reportRevision.privateLessonReportMutationLockReason(first), /결과/);
+  h.transportError = null;
+  const b = h.seedReport("revised");
+  assert.notEqual(b.id, a.id);
+  // Even an old client replacing the approval cannot bypass the previous transport history.
+  await b.trigger();
+  await h.queue.processAlimtalkQueue();
+  assert.equal(h.fetches.length, 1);
+});
+
+for (const change of ["changed-phone", "shared-phone", "merged", "excluded", "staff", "previous-day-unchecked"]) {
+  test(`private report: last-mile ${change} blocks the send`, async () => {
+    const h = harness(), r = h.seedReport();
+    h.templateHook = () => {
+      if (change === "changed-phone") h.db.patch("memberProfiles/901", { phone: "01000000002" });
+      if (change === "shared-phone") h.db.seed("memberProfiles/902", { phone: "010-0000-0001" });
+      if (change === "merged") h.db.patch("memberProfiles/901", { mergedInto: "902" });
+      if (change === "excluded") h.db.patch("memberProfiles/901", { externalActionEligible: false });
+      if (change === "staff") h.db.patch("memberProfiles/901", { memberGrade: "스텝" });
+      if (change === "previous-day-unchecked") {
+        h.db.patch("bookings/booking", { attendanceStatus: "unchecked" });
+        h.setClock(OPEN);
+      }
+    };
+    await r.trigger();
+    assert.equal(h.fetches.length, 0);
+    assert.equal(h.db.rows.get(r.recordPath).publicReportApproval.status, "failed");
   });
 }
 

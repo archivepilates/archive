@@ -28,6 +28,8 @@ import type {
 import { errorMessage } from "../utils/errors";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { stableHash } from "../utils/hash";
+import { matchesSoleStoredProfile, storedPhoneVariants } from "../utils/memberDisplayName";
+import { automaticMemberExclusionReason, loadActiveStaffPhones } from "./recipientExclusion";
 import { ensureShortLink } from "../utils/shortLinks";
 import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
 import { isRetryableTemplateStatusIssue } from "./eligibility";
@@ -199,6 +201,7 @@ export async function processAlimtalkQueue({ scheduledReturning = false } = {}):
           },
           { merge: true },
         );
+        await markPrivateLessonReportFailed(claimed, sendabilityIssue);
         await safeSyncInstructorLessonConfirmationOutcome(claimed, {
           status: "skipped",
           reasonCode: "auto_sendability_blocked",
@@ -279,6 +282,7 @@ export async function processAlimtalkQueue({ scheduledReturning = false } = {}):
           },
           { merge: true },
         );
+        await markPrivateLessonReportFailed(claimed, "중복 발송 차단");
         await safeSyncInstructorLessonConfirmationOutcome(claimed, {
           status: "skipped",
           reasonCode: "duplicate_send_blocked",
@@ -568,6 +572,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
         },
         { merge: true },
       );
+      await markPrivateLessonReportFailed(claimed, sendabilityIssue);
       await safeSyncInstructorLessonConfirmationOutcome(claimed, {
         status: "skipped",
         reasonCode: "auto_sendability_blocked",
@@ -640,6 +645,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
         },
         { merge: true },
       );
+      await markPrivateLessonReportFailed(claimed, "중복 발송 차단");
       await safeSyncInstructorLessonConfirmationOutcome(claimed, {
         status: "skipped",
         reasonCode: "duplicate_send_blocked",
@@ -936,6 +942,17 @@ async function deferMemberDispatchCandidate(candidate: AlimtalkCandidateDoc,
       current.queueLeaseId !== (candidate as DispatchCandidate).queueLeaseId :
       !current.updatedAt?.isEqual(candidate.updatedAt)) return;
     // Only a proven pre-POST deferral by this lease may release the transport reservation.
+    if (ownedProcessing && current.type === "private_lesson_report" && current.payload?.recordId) {
+      const chart = refs.privateLessonChartRecord(current.payload.recordId);
+      const record = (await tx.get(chart)).data();
+      if (!record || record.publicReportApproval?.candidateId !== current.candidateId ||
+          record.sentRevision || record.publicReportApproval?.sentAt ||
+          (record.privateReportTransportCandidateId && record.privateReportTransportCandidateId !== current.candidateId)) return;
+      if (record.publicReportApproval?.status === "processing") {
+        tx.update(chart, { privateReportTransportCandidateId: null,
+          publicReportApproval: { ...record.publicReportApproval, status: "queued" } });
+      }
+    }
     tx.update(ref, { ...quietHoursPatch(window), ...(ownedProcessing && current.type === "private_lesson_report"
       ? { privateReportTransportStartedAt: null } : {}) });
   });
@@ -1144,7 +1161,7 @@ function matchesReportApproval(row: AlimtalkCandidateDoc, record: PrivateLessonC
     row.studioId === record.studioId && row.studioId === request.studioId &&
     !!normalizePhone(row.memberPhone) && normalizePhone(row.memberPhone) === normalizePhone(record.memberPhone) &&
     normalizePhone(row.memberPhone) === normalizePhone(request.memberPhone) &&
-    !record.sentRevision && !record.publicReportApproval?.sentAt &&
+    !record.sentRevision && !record.publicReportApproval?.sentAt && !record.privateReportTransportCandidateId &&
     record.publicReportApproval?.candidateId === row.candidateId &&
     ["queued", "processing"].includes(record.publicReportApproval.status);
 }
@@ -1176,6 +1193,7 @@ async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandi
     booking.supersededByBookingId || (booking.memberPhone && normalizePhone(booking.memberPhone) !== normalizePhone(candidate.memberPhone)) ||
     booking.appStatus !== "reserved" ||
     booking.sessionOrder?.counted === false ||
+    (booking.lectureDate < todayKst() && booking.attendanceStatus !== "attended") ||
     ["absent", "late_cancel"].includes(String(booking.attendanceStatus || "")) ||
     /cancel|deleted|inactive|stale|missing/i.test(String(booking.sourceStatus || ""))
   ) {
@@ -1193,8 +1211,29 @@ async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandi
   }
   if (tx) {
     if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return "기존 리포트 발송 기록 확인 필요";
+    const phone = normalizePhone(candidate.memberPhone);
+    if (!/^010\d{8}$/.test(phone)) return "회원 연락처 확인 필요";
+    const [profiles, lastFour, staff, history] = await Promise.all([
+      tx.get(refs.memberProfiles().where("phone", "in", storedPhoneVariants(phone)).limit(2)),
+      tx.get(refs.memberProfiles().where("phoneLast4", "==", phone.slice(-4)).select("phone")),
+      loadActiveStaffPhones(candidate.studioId),
+      tx.get(refs.alimtalkCandidates().where("sourceActionKey", "==", recordId)),
+    ]);
+    if (!matchesSoleStoredProfile(profiles.docs, { studioId: candidate.studioId, memberId: candidate.memberId,
+        name: candidate.memberName, phone }) || lastFour.docs.some(doc =>
+        doc.id !== candidate.memberId && normalizePhone(doc.data().phone || "") === phone))
+      return "리포트 수신자 원본 또는 연락처 중복 확인 필요";
+    const exclusion = automaticMemberExclusionReason(profiles.docs[0].data(), staff);
+    if (exclusion) return exclusion;
+    if (history.docs.some(doc => {
+      const other = doc.data();
+      return other.type === "private_lesson_report" && doc.id !== candidate.candidateId &&
+        (other.privateReportTransportStartedAt || other.attempts || other.sentAt || ["processing", "sent"].includes(other.status));
+    })) return "이전 리포트 발송 결과 확인 필요";
     assertMemberDispatchAllowed();
     tx.update(ref, { privateReportTransportStartedAt: nowTimestamp() });
+    // An ambiguous POST must also block a *different* revision of the same chart.
+    tx.update(refs.privateLessonChartRecord(recordId), { privateReportTransportCandidateId: candidate.candidateId });
   }
   return "";
 }

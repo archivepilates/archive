@@ -2687,15 +2687,16 @@ async function publicChartRequest(
         post: record.postRecord || null,
       }
       : { pre: null, post: null },
-    locked: reportSent,
-    lockedReason: reportSent ? "member_report_sent" : "",
+    locked: reportSent || (!!record?.privateReportTransportCandidateId && approvalStatus !== "processing"),
+    lockedReason: reportSent ? "member_report_sent" : record?.privateReportTransportCandidateId && approvalStatus !== "processing"
+      ? "report_transport_review" : "",
     report: record
       ? {
         recordId: record.recordId,
         status: reportStatus,
         delivery,
         sent: reportSent,
-        canEdit: !reportSent,
+        canEdit: !reportSent && !record.privateReportTransportCandidateId,
         gptStatus: record.gptStatus,
         url: reportUrl,
         canonicalUrl: reportCanonicalUrl,

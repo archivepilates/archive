@@ -140,13 +140,15 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
         ['processAlimtalkQueue', 'claimCandidate', 'sendSolapiAlimtalk', 'sendSolapiMessage']);
       // Private report trigger, exact lease/revision checks and pre-POST marker. Keep every other hash pinned.
       Object.assign(expected, {
+        processAlimtalkQueue: 'fdf10cc762c064a13e714b85929a4e7a583b649b01d39ac19420405eeb0d54a2',
+        processAlimtalkCandidateOutcome: '70a38696e3be18751eb299285d916a2c7d8ddb33434ea800ac0d9db8aef70ddd',
         claimCandidate: 'ea62796a1b1ca639405dd3b29c2283cd7237ef09c15b38640634839a31436275',
-        deferMemberDispatchCandidate: '8cc794d44e292229f71944e072300d4b7222690a51ce27a252e9b53c0680155f',
-        finalPrivateLessonReportSendabilityIssue: '01d25eb0efddcebd666cd56484568535c61e4036b4e64765dde3372427682f84',
+        deferMemberDispatchCandidate: 'a694ebe101f5f0f00d9017f964ee65c63c68edd541159216ca0c249d7ad1b070',
+        finalPrivateLessonReportSendabilityIssue: 'a2991bd00df7baf5e5b7ac0f5aac6dd441af1e801077aadd7405cde3fd33473b',
         inbodyLinkIdForCandidate: '3febb82e7ddd51415b6fb498b4aedf84b0c52b9ae06c2fc0f7183f578e450f4d',
         lockPrivateLessonReportForSend: '968278e014799180c17d82b813d5df59aaee3d0ccf1f088e2f2c3eda74f4676d',
         markPrivateLessonReportFailed: 'ef7ddcdb865f33f5baba643a1291b75d60372822b4403848cd218dac3273f86d',
-        matchesReportApproval: '413a8d94e3ed93822e27f2dfa952d98552d1464d317a4236eda1c52e4694b5da',
+        matchesReportApproval: 'edfc044f212f14bbe113edebd9676fb1b250638378a5177a55028441ecef9bdc',
         processJustApprovedPrivateReport: '2a30e9b8a27edd05b0dbdaeae882ae757351bb167508e5ce8086e2cf5363bb16',
         reportLinkIdForCandidate: '66427e391f18470f4dfb4fd5ba34888909ac300bb87e41578ea8e206493160f6',
         sameReportLease: 'fb162ef8bc48fe3f61aa7a775c3fc236e0b1d6fdb1ca7bc91923518a6bb5bb3a',

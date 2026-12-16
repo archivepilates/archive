@@ -77,7 +77,7 @@ export function privateNotionCanAwaitSubmission(record: any, request?: any): boo
 
 export function privateNotionDeferredVersion(record: any, request: any): string {
   const source = (doc: any) => {
-    const { notionSync, notionProjectionLease, updatedAt, ...fields } = doc;
+    const { notionSync, notionProjectionLease, updatedAt, privateReportTransportCandidateId, ...fields } = doc;
     return fields;
   };
   // Include identity/source changes that do not alter the rendered Notion page.

@@ -799,6 +799,7 @@ export interface PrivateLessonChartRequestDoc {
 
 export interface PrivateLessonChartRecordDoc {
   recordId: string;
+  privateReportTransportCandidateId?: string | null;
   requestId: string;
   studioId: string;
   bookingId: string;
