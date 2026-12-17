@@ -2679,13 +2679,14 @@ function renderMessages(candidates, sends) {
     const template = alimtalkTemplateTitle(item);
     const member = item.memberName || item.name || item.memberId || item.id;
     const date = formatDate(item.sentAt || item.updatedAt || item.createdAt || item.sourceDate);
-    const longAbsenceState = item.type === "long_absence" ? ({
+    const unresolvedAbsenceReceipt = item.type === "long_absence" && item.longAbsenceReceiptReviewRequired === true;
+    const longAbsenceState = unresolvedAbsenceReceipt ? "접수 확인 필요" : item.type === "long_absence" ? ({
       long_absence_stale_expired: "발송기한 만료",
       long_absence_transport_review_required: "접수 확인 필요",
       long_absence_prior_receipt_unverified: "이전 접수 확인 필요",
       long_absence_provider_accepted_reconciled: "발송사 접수 확인",
     })[item.reasonCode] : "";
-    const reason = humanizeAlimtalkTemplateText((longAbsenceState && item.lastError) || item.reason || item.lastError || item.dedupePolicy || item.candidateId || "");
+    const reason = humanizeAlimtalkTemplateText((unresolvedAbsenceReceipt && "발송사 접수 기록 대조 전에는 다시 발송하지 않아요.") || (longAbsenceState && item.lastError) || item.reason || item.lastError || item.dedupePolicy || item.candidateId || "");
     const templateContext = title !== template ? `${template} · ` : "";
     const validationId = options.validateCandidate ? String(item.candidateId || item.id || "") : "";
     const validationButton = /^[A-Za-z0-9_-]{1,160}$/.test(validationId)

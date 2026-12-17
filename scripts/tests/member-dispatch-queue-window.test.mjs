@@ -626,11 +626,25 @@ test("prior-day maintenance expires untouched rows, isolates ambiguous rows and 
   }
 });
 
+test("exact legacy queue IDs can expire via maintenance but never enter native transport", async () => {
+  const h = harness("2026-10-22T03:00:00Z"), id = h.seed("absence"), memberId = "legacy_100";
+  const legacyToday = `long_absence_${memberId}_2026-10-22`, legacyOld = `long_absence_${memberId}_2026-10-21`;
+  h.db.seed(`alimtalkCandidates/${legacyToday}`, { ...h.row(id), memberId, candidateId: legacyToday });
+  h.db.seed(`alimtalkCandidates/${legacyOld}`, { ...h.row(id), memberId, candidateId: legacyOld, sourceDate: "2026-10-21" });
+  const result = await h.queue.processLongAbsenceWithNativeHolding(legacyToday,
+    () => assert.fail("legacy alias must not reach native lookup"));
+  assert.equal(result.status, "not_claimed");
+  assert.equal(await h.queue.closeStaleLongAbsenceCandidate(legacyToday), null);
+  assert.equal(await h.queue.closeStaleLongAbsenceCandidate(legacyOld), "expired");
+  assert.equal(h.row(legacyOld).status, "queued");
+  assert.equal(h.fetches.length, 0);
+});
+
 test("a newer daily candidate cannot evade unresolved transport in the previous 14 KST days", async () => {
   for (const [date, blocked] of [["2026-10-08", true], ["2026-10-07", false]]) {
     const h = harness("2026-10-22T03:00:00Z"), id = h.seed("absence"), old = `long_absence_100_${date}`;
     h.db.seed(`alimtalkCandidates/${old}`, { ...h.row(id), sourceDate: date, candidateId: old,
-      status: "reviewed", reasonCode: "long_absence_transport_review_required" });
+      status: "skipped", reasonCode: "stale_source_date", longAbsenceReceiptReviewRequired: true });
     const result = await h.queue.processLongAbsenceWithNativeHolding(id,
       async () => ({ status: "clear", observedAt: new Date(h.clock).toISOString() }));
     assert.equal(result.status, blocked ? "deferred" : "sent");

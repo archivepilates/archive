@@ -1,4 +1,6 @@
 export const LONG_ABSENCE_TRANSPORT_REVIEW = "long_absence_transport_review_required";
+export const LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED = "long_absence_prior_receipt_unverified";
+
 export const LONG_ABSENCE_STALE_EXPIRED = "long_absence_stale_expired";
 
 type PendingAbsence = {
@@ -7,6 +9,7 @@ type PendingAbsence = {
   attempts?: number;
   sentAt?: unknown;
   longAbsenceTransportStartedAt?: unknown;
+  longAbsenceReceiptReviewRequired?: boolean;
 };
 
 export function longAbsenceStaleDisposition(row: PendingAbsence, today: string, ledgerExists: boolean) {
@@ -16,7 +19,7 @@ export function longAbsenceStaleDisposition(row: PendingAbsence, today: string, 
 
   // Legacy processing is ambiguous even with attempts=0; that counter was written after POST.
   const safeToExpire = row.status === "queued" && row.attempts === 0 && !row.sentAt
-    && row.longAbsenceTransportStartedAt == null && !ledgerExists;
+    && row.longAbsenceTransportStartedAt == null && row.longAbsenceReceiptReviewRequired !== true && !ledgerExists;
   return safeToExpire
     ? {status: "skipped", reasonCode: LONG_ABSENCE_STALE_EXPIRED,
       lastError: "발송 가능일이 지나 종료했어요. 지난 안내는 다시 보내지 않아요."} as const
@@ -34,7 +37,7 @@ export function longAbsenceQueuePreflight(
   now = Date.now(),
 ) {
   if (row.status !== "queued") return "state_changed";
-  if (row.attempts !== 0 || row.sentAt || row.longAbsenceTransportStartedAt != null) return "attempt_evidence_present";
+  if (row.attempts !== 0 || row.sentAt || row.longAbsenceTransportStartedAt != null || row.longAbsenceReceiptReviewRequired === true) return "attempt_evidence_present";
   if (row.nextEligibleAt != null && !(Date.parse(row.nextEligibleAt) <= now)) return "not_due";
   return "";
 }

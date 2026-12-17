@@ -63,13 +63,13 @@ import {
   instructorLessonConfirmationAllocationSendabilityIssue,
 } from "../instructorLessonRegistration/instructorLessonConfirmation";
 
-import { longAbsenceQueuePreflight, longAbsenceStaleDisposition, longAbsenceTransportReview } from "./longAbsenceLifecycle";
+import { LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED, longAbsenceQueuePreflight, longAbsenceStaleDisposition, longAbsenceTransportReview } from "./longAbsenceLifecycle";
 
 const SOLAPI_SEND_URL = "https://api.solapi.com/messages/v4/send-many/detail";
 const PROCESSING_STALE_MS = 10 * 60 * 1000;
 const RECOMMENDED_MEAL_ALREADY_SENT = "추천식단 이미 발송 완료";
 type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string;
-  ticketExpiryQueueGuarded?: boolean; longAbsenceTransportStartedAt?: unknown };
+  ticketExpiryQueueGuarded?: boolean; longAbsenceTransportStartedAt?: unknown; longAbsenceReceiptReviewRequired?: boolean };
 
 type NativeHoldingReader = (member: Pick<AlimtalkCandidateDoc, "memberId" | "memberName" | "memberPhone" | "studioId">) =>
   Promise<{ status: "clear" | "holding" | "unverified"; observedAt?: string }>;
@@ -487,7 +487,8 @@ export async function processAlimtalkCandidate(candidateId: string): Promise<Ali
 
 // This maintenance path never posts to the provider and cannot requeue an old candidate.
 export async function closeStaleLongAbsenceCandidate(candidateId: string, { preview = true } = {}) {
-  if (!/^long_absence_[1-9]\d{0,15}_\d{4}-\d{2}-\d{2}$/.test(candidateId)) return null;
+  // Safe, exact legacy keys can be closed without ever allowing them into native dispatch.
+  if (!/^long_absence_[A-Za-z0-9_-]{1,120}_\d{4}-\d{2}-\d{2}$/.test(candidateId)) return null;
   return db.runTransaction(async tx => {
     const candidateRef = refs.alimtalkCandidate(candidateId);
     const current = (await tx.get(candidateRef)).data() as DispatchCandidate | undefined;
@@ -505,12 +506,13 @@ export async function closeStaleLongAbsenceCandidate(candidateId: string, { prev
       && /^010\d{8}$/.test(normalizePhone(current.memberPhone))
       && normalizePhone(receipt.memberPhone) === normalizePhone(current.memberPhone) && receipt.createdAt) {
       if (!preview) tx.update(candidateRef, { status: "sent", queueLeaseId: null, lastError: null,
-        reasonCode: "long_absence_provider_accepted_reconciled", dedupeKey: receipt.dedupeKey || alimtalkDedupeKey(current),
+        reasonCode: "long_absence_provider_accepted_reconciled", longAbsenceReceiptReviewRequired: false, dedupeKey: receipt.dedupeKey || alimtalkDedupeKey(current),
         attempts: Math.max(current.attempts || 0, receipt.attempts || 0, 1),
         sentAt: current.sentAt || receipt.createdAt, updatedAt: nowTimestamp() });
       return "reconciled" as const;
     }
-    if (!preview) tx.update(candidateRef, { ...patch, queuedBy: null, queueLeaseId: null, updatedAt: nowTimestamp() });
+    if (!preview) tx.update(candidateRef, { ...patch, queuedBy: null, queueLeaseId: null,
+      longAbsenceReceiptReviewRequired: patch.status === "reviewed", updatedAt: nowTimestamp() });
     return patch.status === "skipped" ? "expired" as const : "review" as const;
   });
 }
@@ -784,7 +786,7 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
           const current = (await tx.get(candidateRef)).data() as DispatchCandidate | undefined;
           if (!sameLongAbsenceLease(current, claimed) || current.longAbsenceTransportStartedAt == null)
             throw new Error("long_absence_acceptance_lease_changed");
-          tx.update(candidateRef, { ...acceptedCandidate, queueLeaseId: null });
+          tx.update(candidateRef, { ...acceptedCandidate, queueLeaseId: null, longAbsenceReceiptReviewRequired: false });
           tx.create(receiptRef, receipt);
         });
       } catch {
@@ -909,9 +911,10 @@ async function settleBlockedLongAbsence(candidate: DispatchCandidate, reason: st
     if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return false;
     tx.update(ref, { status: isLongAbsenceExclusion(reason) ? "skipped" : "reviewed", queuedBy: null,
       queueLeaseId: null, reasonCode: reason, updatedAt: nowTimestamp(),
+      longAbsenceReceiptReviewRequired: reason === longAbsenceTransportReview.reasonCode,
       lastError: reason === longAbsenceTransportReview.reasonCode ? longAbsenceTransportReview.lastError
         : reason === ABSENCE_RECENT_RECEIPT ? "최근 14일 내 장기 미방문 안내의 발송사 접수가 확인되어 발송 제외"
-        : reason === "long_absence_prior_receipt_unverified" ? "이전 장기 미방문 안내의 발송사 접수 결과가 확인될 때까지 보류해요."
+        : reason === LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED ? "이전 장기 미방문 안내의 발송사 접수 결과가 확인될 때까지 보류해요."
         : reason === HOLDING_ACTIVE ? "StudioMate 원본의 수강권 정지기간에 포함되어 발송 제외"
         : reason === ABSENCE_SOURCE_CHANGED ? "장기 미출석 출석·예약·수강 주기 조건이 바뀌어 발송 제외"
         : "StudioMate 원본 정지기간 또는 장기 미출석 근거를 확인할 수 없어 발송 보류" });
@@ -1770,7 +1773,8 @@ async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, re
         const row = snap.data() as DispatchCandidate | undefined;
         return row && row.memberId === current.memberId && row.studioId === current.studioId
           && needsNativeHolding(row) && (row.longAbsenceTransportStartedAt != null || row.status === "processing"
-            || row.status === "sent" || Boolean(row.attempts) || row.reasonCode === longAbsenceTransportReview.reasonCode);
+            || row.status === "sent" || Boolean(row.attempts) || row.longAbsenceReceiptReviewRequired === true
+            || row.reasonCode === longAbsenceTransportReview.reasonCode);
       });
       if (transportEvidence.length) {
         const priorSends = await tx.getAll(...transportEvidence.map(snap => refs.alimtalkSend(snap.id)));
@@ -1781,7 +1785,7 @@ async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, re
             && typeof receipt.solapiMessageId === "string" && Boolean(receipt.solapiMessageId.trim());
         });
         if (confirmed) throw new LongAbsenceHoldingBlock(ABSENCE_RECENT_RECEIPT);
-        throw new LongAbsenceHoldingBlock("long_absence_prior_receipt_unverified");
+        throw new LongAbsenceHoldingBlock(LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED);
       }
       checkFresh();
       assertMemberDispatchAllowed();

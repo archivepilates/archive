@@ -11,6 +11,7 @@ test("only a known untouched prior-day queued candidate expires", () => {
   assert.equal(disposition({...queued, attempts: 1}, today, false)?.reasonCode, REVIEW);
   assert.equal(disposition({...queued, attempts: undefined}, today, false)?.reasonCode, REVIEW);
   assert.equal(disposition({...queued, longAbsenceTransportStartedAt: {}}, today, false)?.reasonCode, REVIEW);
+  assert.equal(disposition({...queued, longAbsenceReceiptReviewRequired: true}, today, false)?.reasonCode, REVIEW);
   assert.equal(disposition({...queued, sentAt: {}}, today, false)?.reasonCode, REVIEW);
   assert.equal(disposition(queued, today, true)?.reasonCode, REVIEW);
 });
@@ -27,5 +28,6 @@ test("same-day dispatch rejects known attempts and invalid or future eligibility
   assert.equal(preflight({...queued, nextEligibleAt: "2026-12-17T03:00:01Z"}, now), "not_due");
   assert.equal(preflight({...queued, nextEligibleAt: "invalid"}, now), "not_due");
   assert.equal(preflight({...queued, longAbsenceTransportStartedAt: {}}, now), "attempt_evidence_present");
+  assert.equal(preflight({...queued, longAbsenceReceiptReviewRequired: true}, now), "attempt_evidence_present");
   assert.equal(preflight({...queued, status: "reviewed"}, now), "state_changed");
 });
