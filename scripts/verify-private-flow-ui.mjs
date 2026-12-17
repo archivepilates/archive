@@ -37,8 +37,15 @@ const server = http.createServer(async (request, response) => {
         const body = await jsonBody(request);
         submissions.push({ kind: `staff-${body.mode || body.action || "action"}`, body });
         if (body.mode === "post") postSubmitted = true;
-        if (body.action === "editReport") reportEdit = { summary: body.summary, nextDirection: body.nextDirection };
-        if (body.action === "approveReport") reportStatus = "queued";
+        if (body.action === "editReport") {
+          assert.equal(body.reviewRevision, "preview");
+          reportEdit = { summary: body.summary, nextDirection: body.nextDirection };
+          return json(response, 200, { ok: true, reviewRevision: "edited", ...reportEdit });
+        }
+        if (body.action === "approveReport") {
+          assert.equal(body.reviewRevision, "edited");
+          reportStatus = "queued";
+        }
         return json(response, 200, { ok: true });
       }
       if (url.searchParams.get("view") === "today") {
@@ -202,6 +209,8 @@ async function verifyStaffPostSubmission() {
   await page.locator('textarea[name="homework"]').fill("자기 전 3분간 흉곽 호흡");
   await page.getByRole("button", { name: "기록 저장 · 리포트 확인" }).click();
   await assertVisibleText(page, "기록을 저장했습니다. 아래 리포트를 확인해 주세요.");
+  await page.locator("#recordDetails > summary").click();
+  await page.locator(".report-edit > summary").click();
   const reviseButton = page.getByRole("button", { name: "기록 수정 · 리포트 다시 확인" });
   await reviseButton.waitFor({ state: "visible" });
   assert.equal(await reviseButton.isEnabled(), true, "saved record must remain editable before member delivery");
@@ -216,7 +225,8 @@ async function verifyStaffPostSubmission() {
   await page.locator("#reportSummaryEdit").fill(
     "오늘은 흉곽 움직임과 호흡 연결을 중심으로 어깨 긴장을 줄이며 코어 연결을 확인했습니다.",
   );
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+  await page.getByRole("button", { name: "발송 전 확인" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
   await assertVisibleText(page, "검토한 리포트를 발송 대기열에 등록했습니다.");
   const queuedButton = page.getByRole("button", { name: "발송 대기 중" });
   await queuedButton.waitFor({ state: "visible" });
@@ -258,6 +268,7 @@ function privateChartPayload() {
       postSubmitted
         ? {
             status: reportStatus,
+            reviewRevision: reportEdit ? "edited" : "preview",
             canEdit: true,
             sent: false,
             url: `${origin}/archivein/test-report`,

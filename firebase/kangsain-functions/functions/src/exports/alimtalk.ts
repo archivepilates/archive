@@ -31,7 +31,17 @@ import {
   scheduleOptions,
 } from "../runtime/functionOptions";
 import { requireManager, requireStaff } from "../security/authGuards";
-import { toHttpsError } from "../utils/errors";
+import { AppError, toHttpsError } from "../utils/errors";
+import { managePrivateReportEditionHandler } from "../alimtalk/privateReportEdition";
+
+export const managePrivateReportEdition = onCall({ ...publicSolapiRequestOptions, timeoutSeconds: 60 }, async request => {
+  try {
+    return await managePrivateReportEditionHandler(request);
+  } catch (error) {
+    throw toHttpsError(error instanceof AppError ? error :
+      new AppError("REPORT_REVIEW", "처리 결과를 확인할 수 없습니다. 다시 보내지 말고 발송 기록을 확인해 주세요."));
+  }
+});
 
 const alimtalkQueueScheduleOptions = {
   ...scheduleOptions,

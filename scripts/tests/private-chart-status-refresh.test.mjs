@@ -21,9 +21,10 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-function test(name, run) {
+function test(name, run, mobile = false) {
   nodeTest(name, { timeout: 30_000 }, async () => {
-    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, serviceWorkers: "block",
+      isMobile: mobile, hasTouch: mobile, timezoneId: "America/Los_Angeles" });
     try {
       const page = await context.newPage();
       await run({ page }, { outputPath: (file) => path.join(outputDirectory, file) });
@@ -65,11 +66,12 @@ async function fixture(page, options = {}) {
     existingAnswers: { post: { focusAreas: ["어깨"], changes: ["호흡 연결 개선"], nextDirection: "저장된 기록" } },
     media: { files: [] },
     report: {
-      status: "draft_created", url: `${origin}/report`, summary: "저장된 핵심",
+      status: "draft_created", url: `${origin}/report`, summary: "저장된 핵심", reviewRevision: "reviewed",
       nextDirection: "저장된 방향", canEdit: true, postSubmitted: true,
     },
   };
   const model = { source, gets: 0, posts: [], requests: [], getMode: "ok", postMode: "ok", errors: [] };
+  Object.assign(source, options.chart);
   Object.assign(source.report, options.report);
   if (options.unsubmitted) {
     source.postStatus = "pending";
@@ -114,14 +116,19 @@ async function fixture(page, options = {}) {
         const handled = await options.onPost(body, model, route);
         if (handled) return;
       }
-      if (body.action === "editReport") Object.assign(source.report, { summary: body.summary, nextDirection: body.nextDirection });
-      if (body.action === "approveReport") source.report.status = "queued";
+      if (body.action === "editReport") Object.assign(source.report, {
+        summary: body.summary, nextDirection: body.nextDirection, reviewRevision: "edited" });
+      if (body.action === "approveReport") {
+        source.report.status = "queued";
+        if (source.report.delivery) source.report.delivery = { status: "queued" };
+      }
       if (body.mode === "post") {
         source.postStatus = "submitted";
         source.report.postSubmitted = true;
       }
       if (model.postMode === "hang") return;
       if (model.postMode === "error") return route.fulfill({ status: 409, json: { ok: false, error: "합성 변경 오류" } });
+      if (body.action === "editReport") return route.fulfill({ json: { ok: true, ...source.report } });
       return route.fulfill({ json: { ok: true, uploadId: "synthetic-upload", bytesUploaded: 3 } });
     }
     if (request.url().startsWith(`${origin}/report`)) {
@@ -130,10 +137,28 @@ async function fixture(page, options = {}) {
     model.errors.push(`Unexpected network: ${request.method()} ${request.url()}`);
     return route.abort();
   });
-  await page.goto(url);
-  await page.getByRole("button", { name: "기록 수정 · 리포트 다시 확인" }).waitFor({ state: "visible" });
+  await page.goto(options.url || url);
+  if (options.denied) {
+    await page.getByRole("alert").waitFor();
+    return model;
+  }
+  await page.locator("#form").waitFor({ state: "visible" });
   await idle(page);
+  if (!options.collapsed) await expandEditors(page);
   return model;
+}
+
+async function expandEditors(page) {
+  await page.locator("#form").waitFor({ state: "visible" });
+  for (const section of ["#recordDetails", ".report-edit"]) {
+    const toggle = page.locator(section + ":not([open]) > summary");
+    if (await toggle.count()) await toggle.click();
+  }
+}
+
+async function confirmSend(page) {
+  await page.getByRole("button", { name: "발송 전 확인", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
 }
 
 async function idle(page) {
@@ -164,7 +189,7 @@ for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const model = await fixture(page);
     await page.getByRole("textbox", { name: "오늘의 핵심", exact: true }).fill("승인할 문장");
-    await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+    await confirmSend(page);
     await disabled(page.getByRole("button", { name: "발송 대기 중", exact: true }));
     await idle(page);
     await page.getByRole("textbox", { name: "오늘의 핵심", exact: true }).fill("아직 저장하지 않은 문장");
@@ -256,7 +281,8 @@ for (const action of ["approveReport", "editReport", "submit", "convertReport"])
     if (action === "editReport") await page.getByRole("textbox", { name: "오늘의 핵심", exact: true }).fill("수정 문장");
     const name = action === "submit" ? "기록 수정 · 리포트 다시 확인"
       : action === "convertReport" ? "리포트 생성 다시 시도" : "검토 완료 · 회원에게 발송";
-    await page.getByRole("button", { name, exact: true }).click();
+    if (name === "검토 완료 · 회원에게 발송") await confirmSend(page);
+    else await page.getByRole("button", { name, exact: true }).click();
     await idle(page);
     await text(page.getByRole("alert"), "현재 원본 상태: 전달 미확인");
     await disabled(page.getByRole("button", { name: "기록 수정 잠김", exact: true }));
@@ -269,7 +295,7 @@ for (const action of ["approveReport", "editReport", "submit", "convertReport"])
 test("POST timeout is ambiguous, releases busy, reconciles queued and never retries POST", async ({ page }) => {
   const model = await fixture(page);
   model.postMode = "hang";
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+  await confirmSend(page);
   await eventually(() => assert.equal(model.posts.length, 1));
   await page.clock.runFor(45_000);
   await idle(page);
@@ -291,7 +317,7 @@ test("follow-up GET timeout releases busy; pageshow later reconciles", async ({ 
     current.getMode = "hang";
     return false;
   } });
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+  await confirmSend(page);
   await eventually(() => assert.equal(model.gets, 2));
   await page.clock.runFor(15_000);
   await idle(page);
@@ -344,11 +370,11 @@ for (const action of ["submit", "editReport"]) {
     const previewRequests = () => model.requests.filter((request) => request.url.startsWith(`${origin}/report`)).length;
     await eventually(() => assert.equal(previewRequests(), 1));
     await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) => {
-      window.__initialPreview = heading.parentElement.querySelector("iframe");
+      window.__initialPreview = heading.closest("#reportPanel").querySelector("iframe");
     });
     if (action === "editReport") {
       await page.getByRole("textbox", { name: "오늘의 핵심", exact: true }).fill("미리보기 갱신 문장");
-      await page.getByRole("button", { name: "검토 완료 · 회원에게 발송", exact: true }).click();
+      await confirmSend(page);
     } else {
       await page.getByRole("button", { name: "기록 수정 · 리포트 다시 확인", exact: true }).click();
     }
@@ -356,7 +382,7 @@ for (const action of ["submit", "editReport"]) {
     await idle(page);
     await eventually(() => assert.equal(previewRequests(), 2));
     assert.equal(await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) => {
-      const preview = heading.parentElement.querySelector("iframe");
+      const preview = heading.closest("#reportPanel").querySelector("iframe");
       window.__refreshedPreview = preview;
       return preview !== window.__initialPreview && preview.dataset.sourceUrl === "https://private-chart.test/report";
     }), true, "content changes must reload the preview even when the source URL is unchanged");
@@ -368,7 +394,7 @@ for (const action of ["submit", "editReport"]) {
     await tick(page, model);
     assert.equal(previewRequests(), 2, "unchanged status polling must not request the preview again");
     assert.equal(await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) =>
-      heading.parentElement.querySelector("iframe") === window.__refreshedPreview), true);
+      heading.closest("#reportPanel").querySelector("iframe") === window.__refreshedPreview), true);
     assert.deepEqual(model.posts.map((post) => post.action || "submit"), action === "submit" ? ["submit"] : ["editReport", "approveReport"]);
     await cleanErrors(page, model);
   });
@@ -388,7 +414,7 @@ test("stale GET rejection cannot overwrite newer queued approval success", async
   });
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
   await eventually(() => assert.ok(staleRoute));
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송", exact: true }).click();
+  await confirmSend(page);
   await text(page.locator("#status"), "검토한 리포트를 발송 대기열에 등록했습니다");
   await staleRoute.fulfill({ status: 503, json: { ok: false, error: "과거 조회 실패" } });
   await idle(page);
@@ -406,7 +432,7 @@ test("JSON HTTP 503 POST remains ambiguous and continues GET reconciliation with
     await route.fulfill({ status: 503, json: { ok: false, error: "합성 서버 처리 오류" } });
     return true;
   } });
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송", exact: true }).click();
+  await confirmSend(page);
   await eventually(() => assert.equal(model.posts.length, 1));
   await idle(page);
   await text(page.getByRole("alert"), "합성 서버 처리 오류");
@@ -442,21 +468,21 @@ test("ambiguous content POST reloads again when delayed same-URL source changes,
   await value(page.getByRole("textbox", { name: "오늘의 핵심", exact: true }), "저장된 핵심");
   assert.equal(await page.evaluate(() => state.previewRefreshNeeded), false, "the immediate old-source GET must consume the one-shot refresh flag");
   await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) => {
-    window.__oldSourcePreview = heading.parentElement.querySelector("iframe");
+    window.__oldSourcePreview = heading.closest("#reportPanel").querySelector("iframe");
   });
   model.source.report.summary = "서버 처리가 끝난 뒤 달라진 핵심";
   await tick(page, model);
   await eventually(() => assert.equal(previewRequests(), 3));
   await value(page.getByRole("textbox", { name: "오늘의 핵심", exact: true }), "서버 처리가 끝난 뒤 달라진 핵심");
   assert.equal(await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) => {
-    const preview = heading.parentElement.querySelector("iframe");
+    const preview = heading.closest("#reportPanel").querySelector("iframe");
     window.__eventualSourcePreview = preview;
     return preview !== window.__oldSourcePreview && preview.dataset.sourceUrl === "https://private-chart.test/report";
   }), true, "eventually changed source must reload even after the immediate refresh flag was consumed");
   await tick(page, model);
   assert.equal(previewRequests(), 3, "unchanged source polling must retain the eventual preview");
   assert.equal(await page.getByRole("heading", { name: "회원용 리포트", exact: true }).evaluate((heading) =>
-    heading.parentElement.querySelector("iframe") === window.__eventualSourcePreview), true);
+    heading.closest("#reportPanel").querySelector("iframe") === window.__eventualSourcePreview), true);
   assert.equal(model.posts.length, 1);
   assert.equal(model.posts[0].mode, "post");
   assert.equal(model.posts[0].answers.nextDirection, "서버에서 늦게 저장되는 기록");
@@ -480,6 +506,7 @@ test("refresh restores text and choices in the same chart without submitting", a
   const keys = await page.evaluate(() => Object.keys(sessionStorage));
   assert.ok(keys.every(key => /^archive-private-draft:v1:[0-9a-f]{64}:(post|report)$/.test(key)));
   await page.goto(url.replace("synthetic-token", "another-token"));
+  await expandEditors(page);
   await value(page.locator('textarea[name="nextDirection"]'), "저장된 기록");
   await value(page.locator("#reportSummaryEdit"), "저장된 핵심");
   assert.equal(model.posts.length, 0);
@@ -498,6 +525,7 @@ test("a newer server record and expired drafts are not overwritten on refresh", 
   });
   model.source.existingAnswers.post.nextDirection = "새로 저장된 원본";
   await page.reload();
+  await expandEditors(page);
   await value(page.locator('textarea[name="nextDirection"]'), "새로 저장된 원본");
   await value(page.locator("#reportSummaryEdit"), "저장된 핵심");
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
@@ -557,7 +585,7 @@ test("saved approval survives a failed readback, checks at 2s and 5s, never repe
     await route.fulfill({ json: { ok: true, reportStatus: "queued", message: "발송 요청을 저장했어요." } });
     return true;
   } });
-  await page.getByRole("button", { name: "검토 완료 · 회원에게 발송" }).click();
+  await confirmSend(page);
   await text(page.getByRole("alert"), "합성 조회 오류");
   await disabled(page.getByRole("button", { name: "발송 대기 중", exact: true }));
   await idle(page);
@@ -578,6 +606,192 @@ test("provider acceptance remains pending until a separate delivery readback", a
   model.source.report.delivery = { status: "delivered", at: "2026-12-09T06:00:00Z" };
   await page.getByRole("button", { name: "발송 상태 확인" }).click();
   await text(page.locator("[data-report-delivery]"), "카카오 전달 완료");
-  await disabled(page.getByRole("button", { name: "전달 완료", exact: true }));
+  assert.equal(await page.locator("[data-approve-report]").isDisabled(), true);
+  assert.equal(await page.locator("[data-approve-report]").isVisible(), false);
+  assert.equal(await page.locator("#editionLink").isVisible(), true);
   assert.equal(model.posts.length, 0);
 });
+
+async function checkLayout(page) {
+  const layout = await page.evaluate(() => {
+    const visible = el => el.getBoundingClientRect().height > 0;
+    const controls = [...document.querySelectorAll("summary,button,.primary")].filter(visible);
+    return {
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      clipped: controls.some(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1),
+      small: controls.some(el => el.getBoundingClientRect().height < 44),
+      orange: controls.filter(el => getComputedStyle(el).backgroundColor === "rgb(239, 75, 35)").length,
+    };
+  });
+  assert.deepEqual(layout, { overflow: false, clipped: false, small: false, orange: 1 });
+}
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`instructor chart · mobile folds, approval dialog, receipts and keyboard at ${width}px`, async ({ page }) => {
+    const height = width === 320 ? 640 : 844;
+    await page.setViewportSize({ width, height });
+    page.setDefaultTimeout(4500);
+    const model = await fixture(page, { collapsed: true,
+      chart: {
+        memberName: "예시 회원", sessionNumber: 8, staffName: "예시 강사", lessonTime: "12월 17일(목) 11:00",
+        existingAnswers: { post: { focusAreas: ["흉곽", "어깨"], equipment: ["리포머"], changes: ["호흡 연결 개선"], nextDirection: "합성 기록" } },
+      },
+      report: { summary: "흉곽과 어깨 움직임을 연결해 호흡이 한결 편안해졌어요.",
+        nextDirection: "다음 수업에서는 날숨에 갈비뼈를 부드럽게 닫는 연습을 이어갈게요.", delivery: { status: "ready" } },
+    });
+    const capture = async stage => {
+      if (process.env.PRIVATE_REPORT_BROWSER_QA === "1" && width === 390) {
+        await page.screenshot({ path: `artifacts/report-editions/chart-${browser.browserType().name()}-${stage}-390.png` });
+      }
+    };
+    const review = page.locator("[data-approve-report]");
+    const link = page.locator("#editionLink");
+    assert.equal(await page.locator(".brand").innerText(), "ARCHIVE");
+    await text(page.locator("#meta"), "예시 회원님 · 8회차");
+    await text(page.locator("[aria-current=step]"), "미리보기");
+    assert.equal(await page.locator("details.fold[open]").count(), 0);
+    assert.equal(await link.isVisible(), false);
+    await checkLayout(page);
+    await capture("review");
+    await page.locator("[data-toggle-preview]").click();
+    assert.equal(await page.locator("#fullPreview").isVisible(), true);
+    await page.locator("[data-toggle-preview]").click();
+    await page.locator("#references > summary").click();
+    await text(page.locator("#summary"), "직전회차");
+    await page.locator("#references > summary").click();
+    await page.locator(".report-edit > summary").click();
+    const editor = page.locator("#reportNextDirectionEdit");
+    const nextDirection = "다음 시간에는 호흡에 맞춰 팔을 움직이는 연습을 이어갈게요.";
+    await editor.fill(nextDirection);
+    await page.setViewportSize({ width, height: 380 });
+    await editor.evaluate(el => el.scrollIntoView({ block: "center" }));
+    assert.deepEqual(await editor.evaluate(el => {
+      const dock = document.getElementById("reportDock");
+      const box = el.getBoundingClientRect();
+      return [document.activeElement === el, getComputedStyle(dock).position, box.bottom <= dock.getBoundingClientRect().top,
+        box.top >= 0 && box.bottom <= innerHeight, getComputedStyle(el).fontSize];
+    }), [true, "static", true, true, "16px"]);
+    await page.setViewportSize({ width, height });
+    await page.locator(".report-edit > summary").click();
+    await text(page.locator("[data-preview-direction]"), nextDirection);
+    await review.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await text(dialog, nextDirection);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "cancelApproval");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.hasAttribute("data-approve-report")), true);
+    assert.equal(model.posts.length, 0);
+    if (width <= 390) await review.tap();
+    else await review.click();
+    await dialog.waitFor();
+    await capture("confirm");
+    await page.locator("#confirmApproval").evaluate(el => { el.click(); el.click(); });
+    await idle(page);
+    assert.deepEqual(model.posts.map(p => p.action), ["editReport", "approveReport"]);
+    assert.equal(model.posts[0].nextDirection, nextDirection);
+    assert.deepEqual(model.posts.map(p => p.reviewRevision), ["reviewed", "edited"]);
+    await text(page.locator("[data-report-delivery]"), "발송 승인이 저장됐어요");
+    await disabled(review);
+    assert.equal(await link.isVisible(), false);
+    model.source.locked = true;
+    Object.assign(model.source.report, { status: "sent", sent: true, canEdit: false, delivery: { status: "submitted" } });
+    await page.locator("[data-refresh-report]").click();
+    await text(page.locator("[data-report-delivery]"), "발송 접수 · 전달 확인 중");
+    assert.equal(await link.isVisible(), false);
+    await disabled(review);
+    model.source.report.delivery = { status: "delivered", at: "2026-12-17T09:35:00.000Z" };
+    await tick(page, model);
+    await text(page.locator("[data-report-delivery]"), "카카오 전달 완료");
+    assert.match(await page.locator("[data-delivery-detail]").innerText(), /오후\s*6:35/);
+    assert.equal(await link.isVisible(), true);
+    assert.equal(await link.getAttribute("href"), "https://core.archivepilates.com/private/");
+    assert.equal(await link.getAttribute("referrerpolicy"), "no-referrer");
+    assert.equal(await page.locator("#reportSummaryEdit").count(), 0);
+    await checkLayout(page);
+    await page.evaluate(() => scrollTo(0, 0));
+    await capture("delivered");
+    assert.equal(model.posts.length, 2);
+    await cleanErrors(page, model);
+  }, width <= 390);
+}
+
+test("invalid chart access never exposes a report, action or correction route", async ({ page }) => {
+  const model = await fixture(page, { denied: true, onGet: async (_model, route) => {
+    await route.fulfill({ status: 403, json: { ok: false, error: "차트 링크를 확인할 수 없습니다." } });
+    return true;
+  }});
+  await text(page.getByRole("alert"), "차트 링크를 확인");
+  assert.equal(await page.locator("button:visible,a:visible,iframe,#form:visible").count(), 0);
+  assert.equal(model.posts.length, 0);
+});
+
+test("a failed delivery received during review cannot authorize another send", async ({ page }) => {
+  const model = await fixture(page, { collapsed: true });
+  await page.locator("[data-approve-report]").click();
+  await page.getByRole("dialog").waitFor();
+  Object.assign(model.source.report, { sent: true, status: "sent", delivery: { status: "failed", reason: "전달 실패" } });
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await idle(page);
+  await text(page.locator("[data-report-delivery]"), "발송 실패");
+  assert.equal(await page.locator("#confirmation").isVisible(), false);
+  await disabled(page.locator("[data-approve-report]"));
+  assert.equal(await page.locator("#editionLink").isVisible(), false);
+  assert.equal(model.posts.length, 0);
+});
+
+for (const status of [400, 403]) {
+  test(`access rejected (${status}) after opening confirmation hides chart and stops all approvals`, async ({ page }) => {
+    const model = await fixture(page, { collapsed: true, onGet: async (current, route) => {
+      if (current.gets === 1) return false;
+      await route.fulfill({ status, json: { ok: false, error: "접근 불가" } });
+      return true;
+    }});
+    await page.locator("[data-approve-report]").click();
+    await page.getByRole("dialog").waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+    await idle(page);
+    await text(page.getByRole("alert"), "차트 접근");
+    assert.equal(await page.locator("#confirmation:visible,#reportDock:visible,#meta:visible,#form:visible,#reportPanel:visible").count(), 0);
+    await page.locator("#confirmApproval").evaluate(button => button.click());
+    assert.equal(model.posts.length, 0);
+  });
+}
+
+test("an unavailable edit readback never falls through to approval", async ({ page }) => {
+  const model = await fixture(page, { onPost: async (body, _model, route) => {
+    assert.equal(body.action, "editReport");
+    await route.fulfill({ json: { ok: true } });
+    return true;
+  }});
+  await page.locator("#reportSummaryEdit").fill("");
+  await page.locator("[data-approve-report]").click();
+  await text(page.getByRole("alert"), "핵심 문장");
+  assert.equal(model.posts.length, 0);
+  await page.locator("#reportSummaryEdit").fill("수정   내용");
+  await confirmSend(page);
+  await idle(page);
+  await text(page.getByRole("alert"), "발송은 승인하지 않았습니다");
+  assert.equal(model.posts[0].summary, "수정 내용");
+  assert.deepEqual(model.posts.map(p => p.action), ["editReport"]);
+  await cleanErrors(page, model);
+});
+
+test("no approval without the preview revision and no edition without a delivery timestamp", async ({ page }) => {
+  const model = await fixture(page, { collapsed: true, report: { reviewRevision: "" } });
+  await disabled(page.locator("[data-approve-report]"));
+  await text(page.locator("#dockNote"), "최신 미리보기");
+  Object.assign(model.source.report, { sent: true, status: "sent", delivery: { status: "delivered" } });
+  await page.locator("[data-refresh-report]").click();
+  await text(page.locator("[data-report-delivery]"), "카카오 전달 완료");
+  assert.equal(await page.locator("#editionLink").isVisible(), false);
+  assert.equal(model.posts.length, 0);
+});
+
+test("a mobile media deep link opens both folds, not an approval", async ({ page }) => {
+  const model = await fixture(page, { url: url + "&focus=media", collapsed: true });
+  await page.clock.runFor(100);
+  assert.equal(await page.locator("#mediaFiles").isVisible(), true);
+  assert.equal(model.posts.length, 0);
+}, true);

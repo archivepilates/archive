@@ -2,57 +2,81 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ARCHIVE PILATES Private Chart</title>
   <style>
     :root {
       color-scheme: light;
-      --bg: #f7f5f2;
-      --surface: #fffdfa;
-      --line: #ded8d0;
-      --text: #201d19;
-      --muted: #6f675f;
+      --bg: #f6f2e9;
+      --surface: #fff;
+      --line: #d8d2c6;
+      --text: #201e19;
+      --muted: #625b50;
+      --orange: #ef4b23;
+      --rust: #95331b;
       --soft: #ece7df;
       --accent: #4f5b4a;
       --accent-weak: #e5eadf;
       --danger: #8b4a3b;
-      --radius: 8px;
-      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+      --radius: 6px;
+      font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+      scroll-padding-block: 16px calc(112px + env(safe-area-inset-bottom));
     }
 
-    * {
+    *, *::before, *::after {
       box-sizing: border-box;
     }
+
+    [hidden], .hidden { display: none !important; }
+    :focus-visible, .field-group:focus { outline: 3px solid #2b62aa; outline-offset: 2px; }
+    html:has(dialog[open]) { overflow: hidden; }
 
     body {
       margin: 0;
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
     }
 
     main {
       width: min(100%, 720px);
       margin: 0 auto;
-      padding: 20px 16px 48px;
+      padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
     }
 
-    header {
-      padding: 18px 0 14px;
+    .mast {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-block: 12px;
+      margin-bottom: 16px;
       border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
     }
 
     .brand {
-      margin: 0 0 8px;
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0;
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 850;
+    }
+
+    .kicker {
+      font: 800 11px/1.35 system-ui, sans-serif;
+      color: var(--rust);
+      margin-bottom: 4px;
     }
 
     h1 {
       margin: 0;
-      font-size: 24px;
+      font-size: 28px;
       line-height: 1.25;
       font-weight: 750;
       letter-spacing: 0;
@@ -71,45 +95,40 @@
 
     .meta {
       display: grid;
-      gap: 8px;
-      margin-top: 16px;
+      gap: 2px;
+      margin: 10px 0 14px;
       color: var(--muted);
       font-size: 14px;
     }
 
+    .meta strong { color: var(--text); font-size: 17px; }
     .workflow-steps {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 6px;
-      margin-top: 16px;
+      gap: 8px;
+      margin-block: 12px;
     }
 
     .workflow-step {
       min-width: 0;
-      padding: 8px 4px;
+      padding-top: 6px;
       color: var(--muted);
       border-top: 2px solid var(--line);
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 750;
-      text-align: center;
       overflow-wrap: anywhere;
       word-break: keep-all;
     }
 
-    .workflow-step.done {
-      color: var(--accent);
-      border-color: var(--accent);
-    }
-
     .workflow-step.active {
       color: var(--text);
-      border-color: var(--text);
+      border-color: var(--orange);
     }
 
     .summary {
       display: grid;
       gap: 8px;
-      margin: 18px 0;
+      margin-bottom: 16px;
       padding: 14px;
       background: var(--surface);
       border: 1px solid var(--line);
@@ -185,11 +204,6 @@
       font-weight: 800;
     }
 
-    .field-group:focus {
-      outline: 2px solid var(--accent);
-      outline-offset: 6px;
-    }
-
     .grid {
       display: grid;
       gap: 8px;
@@ -203,15 +217,28 @@
       background: var(--surface);
     }
 
-    .optional-details > summary {
+    summary {
       min-height: 48px;
       display: flex;
       align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       cursor: pointer;
       color: var(--text);
       font-size: 14px;
       font-weight: 750;
     }
+
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; font: 500 20px/1 system-ui; color: var(--muted); }
+    details[open] > summary::after { content: "−"; }
+    .fold { border-top: 1px solid var(--line); }
+    .fold[open] { padding-bottom: 12px; }
+    #references { margin-bottom: 8px; }
+    #references .summary { margin: 0; }
+    #recordDetails[open] > summary { color: var(--rust); }
+    #recordDetails[open] { background: white; padding-inline: 12px; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; }
+    #recordDetails .field-group:first-child { margin-top: 0; }
 
     .optional-details[open] {
       padding-bottom: 14px;
@@ -346,12 +373,11 @@
       background: var(--surface);
       color: var(--text);
       font: inherit;
-      font-size: 15px;
+      font-size: 16px;
     }
 
     .status {
-      margin-top: 16px;
-      min-height: 22px;
+      margin-bottom: 12px;
       color: var(--muted);
       font-size: 14px;
     }
@@ -360,21 +386,47 @@
       color: var(--danger);
     }
 
+    .status:empty { display: none; }
+
     .report-panel {
       display: grid;
-      gap: 12px;
-      margin-top: 14px;
-      padding: 16px;
+      grid-template-columns: minmax(0, 1fr);
+      margin-bottom: 4px;
+    }
+
+    .sheet {
+      padding: 14px;
       border: 1px solid var(--line);
       border-radius: var(--radius);
       background: var(--surface);
+      margin-bottom: 10px;
     }
 
-    .report-panel h2 {
-      margin-bottom: 0;
+    .sheet-heading, .preview-tools {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px 12px;
     }
 
-    .report-panel p {
+    .sheet-heading h2 { margin: 0; font-size: 17px; }
+    .sheet-heading span, .tag { color: var(--muted); font-size: 13px; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag { padding: 2px 8px; background: var(--bg); border-radius: 4px; margin-top: 8px; }
+    .excerpt { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+    .excerpt b { display: block; font-size: 14px; margin-bottom: 2px; }
+    .excerpt p { font-size: 15px; white-space: pre-wrap; }
+    .preview-tools { border-top: 1px solid var(--line); }
+    .preview-tools button {
+      color: var(--rust);
+      font-size: 14px;
+      width: auto;
+      background: transparent;
+      padding: 4px 0;
+      min-height: 44px;
+    }
+    .report-panel > p {
       color: var(--muted);
       font-size: 14px;
       word-break: keep-all;
@@ -383,6 +435,7 @@
 
     .report-frame {
       width: 100%;
+      min-width: 0;
       min-height: 520px;
       border: 1px solid var(--line);
       border-radius: var(--radius);
@@ -390,19 +443,15 @@
     }
 
     .report-edit {
-      display: grid;
-      gap: 12px;
-      padding: 14px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      background: color-mix(in srgb, var(--surface) 72%, var(--bg));
+      min-width: 0;
     }
 
     .report-edit label {
       display: grid;
       gap: 7px;
+      margin-bottom: 12px;
       color: var(--muted);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 750;
     }
 
@@ -494,22 +543,20 @@
       accent-color: var(--accent);
     }
 
-    .button-row {
-      display: grid;
-      gap: 8px;
-    }
-
     .report-delivery {
       display: grid;
-      gap: 4px;
-      padding: 12px;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      background: var(--surface);
+      gap: 2px;
+      padding: 10px 12px;
+      border-left: 4px solid #a15822;
+      border-radius: 4px;
+      background: #fbf0df;
+      font-size: 14px;
       overflow-wrap: anywhere;
     }
-    .report-delivery[hidden] { display: none; }
-    .report-delivery [data-delivery-detail] { margin: 0; }
+    .report-delivery[data-state="delivered"] { background: #edf1e6; border-color: #57704e; }
+    .report-delivery[data-state="failed"], .report-delivery[data-state="blocked"],
+    .report-delivery[data-state="unknown"] { background: #fff1ea; border-color: var(--danger); }
+    .report-delivery [data-delivery-detail] { font-size: 13px; color: #433e33; }
 
     .secondary {
       background: var(--surface);
@@ -529,21 +576,21 @@
     }
 
     .actions {
-      margin: 24px 0 0;
-      padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
-      border-top: 1px solid var(--line);
+      margin-top: 16px;
     }
 
     #draftStatus {
-      min-height: 3em;
-      margin: 8px 0 0;
+      font-size: 13px;
+      margin: 8px 0;
     }
+    #recordDetails:not([open]) + #draftStatus:not(.notice) { display: none; }
 
-    button {
+    button, .primary {
       width: 100%;
       min-height: 48px;
       border: 0;
-      border-radius: var(--radius);
+      border-radius: 4px;
+      padding: 8px 12px;
       background: var(--text);
       color: white;
       font: inherit;
@@ -552,18 +599,50 @@
       cursor: pointer;
     }
 
-    button:disabled {
-      cursor: wait;
-      opacity: 0.55;
+    .primary, #submitButton {
+      background: var(--orange);
+      color: var(--text);
+      font-weight: 800;
+      font-size: 16px;
     }
 
-    .hidden {
-      display: none;
+    .primary { display: grid; place-items: center; text-decoration: none; }
+    #reportPanel:not(.hidden) + form #submitButton { background: var(--text); color: white; }
+    button:disabled, #submitButton:disabled { cursor: default; background: var(--soft); color: var(--muted); }
+
+    .dock {
+      margin-top: auto;
+      padding: 10px 0 calc(12px + env(safe-area-inset-bottom));
+      background: var(--bg);
+      border-top: 1px solid var(--line);
+      z-index: 1;
     }
+    .dock p { margin: 0 0 6px; color: var(--muted); font-size: 13px; text-align: center; }
+    @media (min-height: 540px) {
+      body:not(:has(textarea:focus, input:focus, details[open]:focus-within)) .dock {
+        position: sticky;
+        bottom: 0;
+      }
+    }
+    dialog {
+      width: min(calc(100% - 32px), 400px);
+      max-height: 85vh;
+      max-height: 85dvh;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      color: var(--text);
+    }
+    dialog::backdrop { background: rgb(32 30 25 / 58%); }
+    dialog h2 { font-size: 21px; }
+    dialog p { font-size: 14px; }
+    #confirmRecipient { white-space: pre-line; }
+    #confirmWarning { margin-top: 12px; }
+    dialog .buttons { margin-top: 16px; display: grid; gap: 8px; grid-template-columns: 1fr 2fr; }
 
     @media (min-width: 640px) {
       main {
-        padding: 28px 22px 56px;
+        padding-inline: 22px;
       }
 
       .summary dl {
@@ -575,27 +654,53 @@
 <body>
   <main>
     <header>
-      <p class="brand">ARCHIVE PILATES</p>
+      <div class="mast"><strong class="brand">ARCHIVE</strong><span>강사 모드</span></div>
+      <p class="kicker" id="sessionLabel" hidden></p>
       <h1 id="title">프라이빗 오늘 기록</h1>
       <div class="meta" id="meta">차트 정보를 불러오는 중입니다.</div>
+      <div class="report-delivery" data-report-delivery role="status" aria-live="polite" aria-atomic="true" hidden>
+        <strong data-delivery-label></strong>
+        <p data-delivery-detail></p>
+      </div>
       <div class="workflow-steps" id="workflowSteps" aria-label="프라이빗 기록 진행 단계"></div>
     </header>
 
-    <div class="summary" id="summary" aria-live="polite"></div>
-
     <p class="status" id="status" role="status" aria-live="polite"></p>
     <div id="dailyPanel" class="daily-list hidden"></div>
-
+    <div id="reportPanel" class="report-panel hidden"></div>
     <form id="form" class="hidden">
-      <div id="sections"></div>
-      <div id="mediaPanel" class="hidden"></div>
-      <div class="actions">
-        <button type="submit" id="submitButton">제출</button>
-        <p class="status" id="draftStatus" role="status">텍스트와 선택 항목은 이 탭에 임시저장돼요.</p>
-      </div>
+      <details class="fold" id="recordDetails">
+        <summary>수업 기록과 첨부</summary>
+        <div id="sections"></div>
+        <div id="mediaPanel" class="hidden"></div>
+        <div class="actions">
+          <button type="submit" id="submitButton">제출</button>
+        </div>
+      </details>
+      <p class="status" id="draftStatus" role="status">텍스트와 선택 항목은 이 탭에 임시저장돼요.</p>
     </form>
-    <div id="reportPanel" class="report-panel hidden" aria-live="polite"></div>
+    <details id="references" class="fold" hidden>
+      <summary>사전설문 · 직전 회차 참고</summary>
+      <div class="summary" id="summary"></div>
+    </details>
+    <footer class="dock" id="reportDock" hidden>
+      <p id="dockNote"></p>
+      <button class="primary" type="button" data-approve-report aria-haspopup="dialog">발송 전 확인</button>
+      <a class="primary" id="editionLink" href="https://core.archivepilates.com/private/" target="_blank"
+         rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>담당 강사 로그인 · 수정본 만들기</a>
+    </footer>
   </main>
+  <dialog id="confirmation" aria-labelledby="confirmTitle" aria-describedby="confirmRecipient">
+    <h2 id="confirmTitle">회원에게 보낼까요?</h2>
+    <p id="confirmRecipient"></p>
+    <div class="excerpt"><b>오늘의 핵심</b><p id="confirmSummary"></p></div>
+    <div class="excerpt"><b>다음 수업 방향</b><p id="confirmDirection"></p></div>
+    <p class="status error" id="confirmWarning"></p>
+    <div class="buttons">
+      <button class="secondary" type="button" id="cancelApproval" autofocus>돌아가기</button>
+      <button class="primary" type="button" id="confirmApproval">검토 완료 · 회원에게 발송</button>
+    </div>
+  </dialog>
 
   <script>
     const params = new URLSearchParams(window.location.search);
@@ -619,6 +724,7 @@
       submittingReport: false,
       statusRefreshNeeded: false,
       previewRefreshNeeded: false,
+      accessBlocked: false,
     };
     const STATUS_REFRESH_MS = 10_000;
     const EARLY_REFRESH_MS = [2000, 3000, 5000];
@@ -662,12 +768,27 @@
     const reportPanel = document.getElementById("reportPanel");
     const statusEl = document.getElementById("status");
     const submitButton = document.getElementById("submitButton");
+    const recordDetails = document.getElementById("recordDetails");
+    const reportDock = document.getElementById("reportDock");
+    const approveButton = reportDock.querySelector("[data-approve-report]");
+    const editionLink = document.getElementById("editionLink");
+    const confirmation = document.getElementById("confirmation");
+    const confirmApproval = document.getElementById("confirmApproval");
+    const deliveryNotice = document.querySelector("[data-report-delivery]");
 
     const draftStatus = document.getElementById("draftStatus");
     const DRAFT_TTL = 12 * 60 * 60 * 1000;
     let draftKey = "";
     let postDraftBase = "";
     let restoredReportDraft = false;
+    approveButton.addEventListener("click", reviewApproval);
+    document.getElementById("cancelApproval").addEventListener("click", () => confirmation.close());
+    confirmApproval.addEventListener("click", () => {
+      if (!confirmation.open || confirmApproval.disabled || approveButton.disabled) return;
+      confirmApproval.disabled = true;
+      confirmation.close();
+      void approveReport();
+    });
     boot();
     document.addEventListener("visibilitychange", resumeStatusRefresh);
     window.addEventListener("pageshow", resumeStatusRefresh);
@@ -718,13 +839,10 @@
 
     function render(data) {
       state.data = data;
-      title.textContent = "프라이빗 오늘 기록";
       submitButton.textContent = "기록 저장 · 리포트 확인";
-      meta.innerHTML = [
-        `<span>${escapeHtml(data.memberName || "-")}님 · ${Number(data.sessionNumber || 1)}회차</span>`,
-        `<span>${escapeHtml(data.lessonTime || data.lessonDate || "-")} · 담당 ${escapeHtml(data.staffName || "미정")}</span>`,
-      ].join("");
       renderWorkflowSteps(data);
+      document.getElementById("references").hidden = false;
+      recordDetails.open = !hasSubmittedRecord(data) || state.focus === "media";
       summary.innerHTML = [
         intakeHtml(data.intakeSummary),
         previousReportHtml(data.previousReport),
@@ -754,6 +872,7 @@
 
     // Browser-tab only: no files, member identifiers, raw link tokens, or automatic network writes.
     function draftNotice(message) {
+      draftStatus.classList.toggle("notice", Boolean(message));
       const next = message || "텍스트와 선택 항목은 이 탭에 임시저장돼요.";
       if (draftStatus.textContent !== next) draftStatus.textContent = next;
     }
@@ -848,6 +967,7 @@
       }
       syncOtherAnswers();
       syncOptionalDetails({ existingAnswers: { post: readAnswers(new FormData(form)) } });
+      recordDetails.open = true;
       draftNotice("작성 중이던 기록을 복원했어요. 첨부하지 않은 파일은 다시 선택해 주세요.");
     }
 
@@ -892,9 +1012,9 @@
       const lockedNote = document.getElementById("lockedNote");
       if (lockedNote) lockedNote.remove();
       form.querySelectorAll("input, textarea").forEach((input) => {
-        input.disabled = Boolean(data.locked);
+        input.disabled = isReportLocked();
       });
-      if (data.locked) {
+      if (isReportLocked()) {
         removeDraft();
         draftStatus.hidden = true;
         submitButton.disabled = true;
@@ -907,6 +1027,7 @@
           : "발송을 요청한 리포트는 수정할 수 없습니다.") + " 화면에 남은 미저장 수정은 발송본에 포함되지 않습니다.";
         sections.after(note);
       } else {
+        draftStatus.hidden = false;
         submitButton.textContent = data.postStatus === "submitted"
           ? "기록 수정 · 리포트 다시 확인"
           : "기록 저장 · 리포트 확인";
@@ -923,49 +1044,42 @@
         return;
       }
       const report = data.report || {};
-      const status = String(report.status || "");
-      const sent = Boolean(report.sent) || status === "sent";
-      const deliveryStatus = report.delivery?.status;
-      const approved = deliveryStatus ? deliveryStatus === "queued" : ["approved", "queued"].includes(status);
-      const processing = deliveryStatus ? deliveryStatus === "processing" : status === "processing";
+      const sent = isReportLocked();
       const ready = Boolean(report.url);
-      const submitted = data.postStatus === "submitted" || Boolean(report.postSubmitted);
+      const submitted = hasSubmittedRecord(data);
       if (!submitted) {
         reportPanel.classList.add("hidden");
         reportPanel.innerHTML = "";
         return;
       }
       const canEditReport = ready && !sent && report.canEdit !== false;
+      const previousEditor = reportPanel.querySelector(".report-edit");
+      const keepEditor = editor || (canEditReport && previousEditor &&
+        previousEditor.querySelector("#reportSummaryEdit").value === report.summary &&
+        previousEditor.querySelector("#reportNextDirectionEdit").value === report.nextDirection ? previousEditor : null);
       const previewUrl = ready ? cacheBustedUrl(report.canonicalUrl || report.url) : "";
-      const message = ready
-        ? sent
-          ? "회원 리포트가 발송 요청된 상태입니다. 아래에서 실제 전달 결과를 확인해 주세요."
-          : processing
-            ? "발송 처리 중이에요. 화면을 닫아도 처리가 계속돼요."
-          : approved
-            ? "발송 요청을 저장했어요. 화면을 닫아도 처리가 계속돼요. 처리 시작 전 수정하면 다시 승인해 주세요."
-            : "오늘 기록이 반영된 최종 리포트입니다. 문장을 확인한 뒤 한 번에 발송해 주세요."
-        : submitted
-          ? "리포트를 자동으로 준비하고 있습니다. 지연될 때만 다시 생성을 눌러 주세요."
-          : "수업 후 기록 제출 후 회원용 리포트가 생성됩니다.";
+      const expanded = preview && !preview.hidden;
+      const tags = [data.existingAnswers?.post?.focusAreas, data.existingAnswers?.post?.equipment]
+        .filter(Array.isArray).flat().filter(value => typeof value === "string" && value && !isOtherChoice(value));
       reportPanel.classList.remove("hidden");
       const nextPanel = document.createElement("div");
       nextPanel.innerHTML = `
-        <h2>회원용 리포트</h2>
-        <p>${escapeHtml(message)}</p>
-        ${sent && editor ? '<p class="unsaved-report-note" data-testid="unsaved-report-note">미저장 리포트 초안입니다. 아래 수정 내용은 회원에게 발송되지 않았습니다.</p>' : ""}
-        ${canEditReport || editor ? reportEditHtml(report) : ""}
-        ${ready ? `<iframe class="report-frame" title="회원용 리포트 미리보기" src="${escapeAttr(previewUrl)}"></iframe>` : ""}
-        <div class="report-delivery" data-report-delivery role="status" aria-live="polite" aria-atomic="true" ${!ready ? "hidden" : ""}>
-          <strong data-delivery-label></strong>
-          <p data-delivery-detail></p>
+        <div class="sheet">
+          <div class="sheet-heading"><h2>회원용 리포트</h2><span data-version></span></div>
+          ${ready ? `<div class="tags">${tags.map(tag => `<span class="tag">${escapeHtml(tag)}</span>`).join("")}</div>
+            <div class="excerpt"><b>오늘의 핵심</b><p data-preview-summary></p></div>
+            <div class="excerpt"><b>다음 수업 방향</b><p data-preview-direction></p></div>`
+            : "<p>회원용 리포트를 준비하고 있어요.</p>"}
         </div>
-        <div class="button-row">
-          ${!ready ? `<button type="button" data-convert-report ${sent || processing ? "disabled" : ""}>리포트 생성 다시 시도</button>` : ""}
-          ${ready ? `<button class="secondary" type="button" data-open-report>리포트 새 창으로 보기</button>` : ""}
-          <button class="secondary" type="button" data-refresh-report>${ready ? "발송 상태 확인" : "리포트 상태 새로고침"}</button>
-          ${ready ? `<button type="button" data-approve-report>${sent ? "전달 확인" : processing ? "발송 처리 중" : approved ? "발송 대기 중" : "검토 완료 · 회원에게 발송"}</button>` : ""}
-        </div>`;
+        ${sent && editor ? '<p class="unsaved-report-note" data-testid="unsaved-report-note">미저장 리포트 초안입니다. 아래 수정 내용은 회원에게 발송되지 않았습니다.</p>' : ""}
+        ${canEditReport || editor ? reportEditHtml(report, previousEditor?.open) : ""}
+        <div class="preview-tools">
+          ${!ready ? '<button type="button" data-convert-report>리포트 생성 다시 시도</button>' :
+            `<button type="button" data-toggle-preview aria-expanded="${Boolean(expanded)}" aria-controls="fullPreview">저장본 미리보기</button>
+            <button type="button" data-open-report>새 창으로 보기</button>`}
+          <button type="button" data-refresh-report>${ready ? "발송 상태 확인" : "리포트 상태 새로고침"}</button>
+        </div>
+        ${ready ? `<iframe id="fullPreview" class="report-frame" title="회원용 리포트 미리보기" ${expanded ? "" : "hidden"} src="${escapeAttr(previewUrl)}"></iframe>` : ""}`;
       const nextFrame = nextPanel.querySelector("iframe");
       if (nextFrame) {
         nextFrame.dataset.sourceUrl = report.canonicalUrl || report.url;
@@ -976,8 +1090,7 @@
       // Reconcile only changed blocks; never detach an active editor or preview on polling.
       const retained = new Set();
       for (const [index, child] of Array.from(nextPanel.children).entries()) {
-        const current = child.classList.contains("report-edit") ? editor
-          : child.hasAttribute("data-report-delivery") ? reportPanel.querySelector("[data-report-delivery]")
+        const current = child.classList.contains("report-edit") ? keepEditor
           : child.tagName === "IFRAME" && !state.previewRefreshNeeded && preview?.dataset.sourceUrl === child.dataset.sourceUrl
             && preview?.reportSource === child.reportSource ? preview
           : null;
@@ -992,6 +1105,7 @@
         retained.add(next);
       }
       Array.from(reportPanel.children).forEach((child) => { if (!retained.has(child)) child.remove(); });
+      if (sent && editor) editor.querySelector("summary").textContent = "미저장 문장 확인";
       state.previewRefreshNeeded = false;
       const convertButton = reportPanel.querySelector("[data-convert-report]");
       if (convertButton && !sent) convertButton.addEventListener("click", convertReport);
@@ -1002,14 +1116,19 @@
         state.refreshAttempts = 0;
         void refreshReportSafely({ fresh: true });
       });
-      const approveButton = reportPanel.querySelector("[data-approve-report]");
-      if (approveButton) approveButton.addEventListener("click", approveReport);
+      const previewButton = reportPanel.querySelector("[data-toggle-preview]");
+      if (previewButton) previewButton.addEventListener("click", () => {
+        const frame = reportPanel.querySelector("iframe");
+        frame.hidden = !frame.hidden;
+        previewButton.setAttribute("aria-expanded", String(!frame.hidden));
+      });
       if (!sent && !restoredReportDraft && reportPanel.querySelector("#reportSummaryEdit")) {
         restoredReportDraft = true;
         const draft = readDraft("report", reportDraftBase(data));
         if (draft && typeof draft.summary === "string" && typeof draft.nextDirection === "string") {
           reportPanel.querySelector("#reportSummaryEdit").value = draft.summary.slice(0, 900);
           reportPanel.querySelector("#reportNextDirectionEdit").value = draft.nextDirection.slice(0, 1200);
+          reportPanel.querySelector(".report-edit").open = true;
           draftNotice("작성 중이던 리포트 문장을 복원했어요.");
         }
       }
@@ -1028,15 +1147,20 @@
       syncInteractionState();
     }
 
-    function reportEditHtml(report) {
-      return `<div class="report-edit">
+    function reportEditHtml(report, open) {
+      return `<details class="report-edit fold" ${open ? "open" : ""}>
+        <summary>${isReportLocked() ? "미저장 문장 확인" : "발송 전 문장 수정"}</summary>
         <label>오늘의 핵심
           <textarea id="reportSummaryEdit" maxlength="900" placeholder="회원에게 보이는 리포트 첫 문장입니다.">${escapeHtml(report.summary || "")}</textarea>
         </label>
         <label>다음 수업 방향
           <textarea id="reportNextDirectionEdit" class="report-next-direction" maxlength="1200" placeholder="회원에게 보이는 다음 수업 방향입니다.">${escapeHtml(report.nextDirection || "")}</textarea>
         </label>
-      </div>`;
+      </details>`;
+    }
+
+    function normalizedSentence(value) {
+      return String(value || "").replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     }
 
     function reportTextChanged(preserveWhitespace = false) {
@@ -1044,15 +1168,14 @@
       const summaryInput = reportPanel.querySelector("#reportSummaryEdit");
       const nextInput = reportPanel.querySelector("#reportNextDirectionEdit");
       if (!summaryInput && !nextInput) return false;
-      const normalize = (value) => preserveWhitespace ? String(value || "") : String(value || "").trim();
+      const normalize = preserveWhitespace ? value => String(value || "") : normalizedSentence;
       return normalize(summaryInput?.value) !== normalize(report.summary) ||
         normalize(nextInput?.value) !== normalize(report.nextDirection);
     }
 
     function updateReportDeliveryNotice(report) {
-      const notice = reportPanel.querySelector("[data-report-delivery]");
-      if (!notice) return;
-      notice.hidden = !report.url;
+      const notice = deliveryNotice;
+      notice.hidden = !state.data;
       const delivery = report.delivery || {};
       const effective = state.submittingReport ? "requesting" : state.uncertainWrite ? "unknown" :
         delivery.status || (report.sent || report.status === "sent" ? "legacy_sent" : report.status);
@@ -1062,10 +1185,14 @@
         failed: "발송 실패", submitted: "카카오 발송 접수 · 전달 확인 중",
         delivered: "카카오 전달 완료", unknown: "발송 결과 확인 필요", legacy_sent: "전달 미확인",
       };
-      const label = labels[effective] || "발송 전";
+      const label = labels[effective] || (isReportLocked() ? "전달 미확인" : report.url
+        ? "발송 전 · 검토 필요" : hasSubmittedRecord(state.data) ? "리포트 준비 중" : "수업 기록 작성 중");
+      notice.dataset.state = effective || "recording";
       let detail = effective === "requesting" ? "요청 결과를 확인하고 있어요." :
         state.uncertainWrite ? "다시 보내지 말고 발송 상태를 확인해 주세요. 입력 내용은 남아 있어요." :
-        delivery.reason || "";
+        delivery.reason || (effective === "queued" || effective === "approved"
+          ? "발송 승인이 저장됐어요. 아직 카카오 접수 전이에요."
+          : label === "발송 전 · 검토 필요" ? "아직 회원에게 발송하지 않았어요." : "");
       if (delivery.at && ["delivered", "submitted", "failed"].includes(effective)) {
         const time = new Date(delivery.at);
         if (Number.isFinite(time.getTime())) detail = [
@@ -1080,9 +1207,10 @@
     }
 
     function syncInteractionState() {
+      if (state.accessBlocked) return;
       const report = state.data?.report || {};
       const status = String(report.status || "");
-      const sent = Boolean(state.data?.locked || report.sent || status === "sent");
+      const sent = isReportLocked();
       const delivery = report.delivery?.status;
       const processing = delivery ? delivery === "processing" : status === "processing";
       const awaitingSend = delivery ? delivery === "queued" : ["approved", "queued"].includes(status);
@@ -1097,10 +1225,31 @@
       });
       const convertButton = reportPanel.querySelector("[data-convert-report]");
       if (convertButton) convertButton.disabled = sent || processing || busy;
-      const approveButton = reportPanel.querySelector("[data-approve-report]");
-      if (!approveButton) return;
+      const ready = Boolean(report.url && !reportPanel.classList.contains("hidden"));
+      reportDock.hidden = !ready;
+      if (!ready) return;
       const changed = reportTextChanged();
-      approveButton.disabled = sent || cannotSend || processing || busy || (awaitingSend && !changed);
+      const delivered = report.sent === true && delivery === "delivered" &&
+        typeof report.delivery.at === "string" && Number.isFinite(Date.parse(report.delivery.at));
+      // A chart link never grants edition access. The signed-in workspace rechecks ownership.
+      editionLink.hidden = !delivered;
+      approveButton.hidden = Boolean(delivered);
+      const values = !sent && changed ? captureReportDraft() : captureReportDraft(state.data);
+      if (!sent && changed) {
+        values.summary = normalizedSentence(values.summary);
+        values.nextDirection = normalizedSentence(values.nextDirection);
+      }
+      reportPanel.querySelector("[data-preview-summary]").textContent = values.summary || "내용 없음";
+      reportPanel.querySelector("[data-preview-direction]").textContent = values.nextDirection || "내용 없음";
+      reportPanel.querySelector("[data-version]").textContent = sent ? "기록 · 읽기 전용"
+        : changed ? "미저장 문장 미리보기" : "미리보기";
+      const missingRevision = !sent && !report.reviewRevision;
+      document.getElementById("dockNote").textContent = delivered ? "원본과 기존 링크는 그대로 유지돼요."
+        : cannotSend || sent ? "발송 상태를 확인해 주세요."
+        : missingRevision ? "최신 미리보기를 확인할 수 없어요. 발송 상태를 확인해 주세요."
+        : processing || awaitingSend && !changed ? "화면을 닫아도 처리가 계속돼요."
+        : changed ? "수정한 문장은 발송 승인 시 저장돼요." : "회원에게 보낼 내용을 확인해 주세요.";
+      approveButton.disabled = sent || cannotSend || missingRevision || processing || busy || (awaitingSend && !changed);
       approveButton.textContent = delivery === "delivered" ? "전달 완료"
         : delivery === "submitted" ? "전달 확인 중"
         : cannotSend && !sent ? (delivery === "blocked" ? "발송할 수 없음" : "발송 결과 확인 필요")
@@ -1113,7 +1262,28 @@
             ? "첨부 완료 대기"
             : awaitingSend
               ? changed ? "수정 저장 · 다시 승인" : "발송 대기 중"
-              : "검토 완료 · 회원에게 발송";
+              : "발송 전 확인";
+    }
+
+    function reviewApproval() {
+      if (approveButton.disabled || confirmation.open || state.loading || isReportLocked()) return;
+      let values;
+      try {
+        values = currentReportEditPayload({ requireFields: true });
+      } catch (error) {
+        const editor = reportPanel.querySelector(".report-edit");
+        editor.open = true;
+        Array.from(editor.querySelectorAll("textarea")).find(field => !field.value.trim())?.focus();
+        setStatus(error.message, true);
+        return;
+      }
+      document.getElementById("confirmRecipient").textContent = Array.from(meta.children, el => el.textContent).join("\n");
+      document.getElementById("confirmSummary").textContent = reportTextChanged() ? values.summary : state.data.report.summary;
+      document.getElementById("confirmDirection").textContent = reportTextChanged() ? values.nextDirection : state.data.report.nextDirection;
+      document.getElementById("confirmWarning").textContent = draftFingerprint(capturePostDraft()) !== postDraftBase
+        ? "저장하지 않은 수업 기록은 포함되지 않습니다." : "";
+      confirmApproval.disabled = false;
+      confirmation.showModal();
     }
 
     function renderMediaPanel(data) {
@@ -1149,7 +1319,7 @@
       if (state.mediaFocusHandled || state.mode !== "post" || state.focus !== "media") return;
       state.mediaFocusHandled = true;
       requestAnimationFrame(() => {
-        mediaPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+        mediaPanel.scrollIntoView({ block: "start" });
         const selector = mediaPanel.querySelector("#mediaFiles");
         if (selector) selector.focus({ preventScroll: true });
         setStatus("사진/영상 선택 버튼을 눌러 휴대폰 앨범에서 파일을 선택해 주세요.", false);
@@ -1160,12 +1330,11 @@
       if (state.reportFocusHandled || state.focus !== "report" || reportPanel.classList.contains("hidden")) return;
       state.reportFocusHandled = true;
       requestAnimationFrame(() => {
-        reportPanel.scrollIntoView({ behavior: "smooth", block: "start" });
         const heading = reportPanel.querySelector("h2");
-        if (heading) {
-          heading.tabIndex = -1;
-          heading.focus({ preventScroll: true });
-        }
+        if (!heading) return;
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        if (heading.getBoundingClientRect().bottom > window.innerHeight) heading.scrollIntoView({ block: "center" });
       });
     }
 
@@ -1326,16 +1495,28 @@
       return `<div class="previous-report"><h2>직전회차 리포트 참고</h2><dl>${rows.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v || "-")}</dd></div>`).join("")}</dl>${report.url ? `<p><a href="${escapeAttr(report.url)}" target="_blank" rel="noopener">직전 리포트 열기</a></p>` : ""}</div>`;
     }
 
+    function hasSubmittedRecord(data) {
+      return data?.postStatus === "submitted" || Boolean(data?.report?.postSubmitted);
+    }
+
     function renderWorkflowSteps(data) {
       const report = data.report || {};
-      const reportStatus = String(report.status || report.approval?.status || "");
-      const sent = Boolean(report.sent) || reportStatus === "sent";
-      const reportReady = Boolean(report.url);
-      const postSubmitted = data.postStatus === "submitted" || Boolean(report.postSubmitted);
-      const activeIndex = sent ? 2 : reportReady || postSubmitted ? 1 : 0;
-      const labels = ["오늘 기록", "확인 후 발송", report.delivery?.status === "delivered" ? "전달 완료" : "전달 확인"];
+      const stage = report.delivery?.status || report.status;
+      const activeIndex = isReportLocked() || ["queued", "approved", "processing", "submitted", "delivered", "failed", "unknown", "blocked"].includes(stage)
+        ? 2 : hasSubmittedRecord(data) ? 1 : 0;
+      title.textContent = activeIndex ? "프라이빗 리포트" : "프라이빗 오늘 기록";
+      const session = Number(data.sessionNumber);
+      const knownSession = Number.isInteger(session) && session > 0;
+      const kicker = document.getElementById("sessionLabel");
+      kicker.hidden = false;
+      kicker.textContent = knownSession ? "PRIVATE SESSION / " + String(session).padStart(2, "0") : "PRIVATE SESSION";
+      meta.innerHTML = [
+        `<strong>${escapeHtml(data.memberName || "회원")}님 · ${knownSession ? session + "회차" : "회차 미확인"}</strong>`,
+        `<span>${escapeHtml(data.lessonTime || data.lessonDate || "-")} · 담당 ${escapeHtml(data.staffName || "미정")}</span>`,
+      ].join("");
+      const labels = ["01 오늘 기록", "02 미리보기", "03 전달 확인"];
       workflowSteps.innerHTML = labels
-        .map((label, index) => `<span class="workflow-step ${index < activeIndex ? "done" : index === activeIndex ? "active" : ""}">${escapeHtml(label)}</span>`)
+        .map((label, index) => `<span class="workflow-step${index === activeIndex ? " active" : ""}"${index === activeIndex ? ' aria-current="step"' : ""}>${escapeHtml(label)}</span>`)
         .join("");
     }
 
@@ -1452,8 +1633,13 @@
         removeDraft();
         savePostDraft();
         setStatus("기록을 저장했습니다. 아래 리포트를 확인해 주세요.", false);
-        await refreshReportSafely({ fresh: true });
-        reportPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+        const updated = await refreshReportSafely({ fresh: true });
+        if (updated && hasSubmittedRecord(updated)) {
+          recordDetails.open = false;
+          title.tabIndex = -1;
+          title.focus({ preventScroll: true });
+          window.scrollTo(0, 0);
+        }
       } catch (error) {
         await reconcileMutationError(error);
         focusInvalidField(error.fieldKey);
@@ -1465,7 +1651,9 @@
     }
 
     function isReportLocked() {
-      return Boolean(state.data?.locked || state.data?.report?.sent || state.data?.report?.status === "sent");
+      const report = state.data?.report;
+      return Boolean(state.accessBlocked || state.data?.locked || report?.sent || report?.status === "sent" ||
+        ["submitted", "delivered"].includes(report?.delivery?.status));
     }
 
     function beginMutation() {
@@ -1477,6 +1665,7 @@
     }
 
     function needsStatusRefresh() {
+      if (state.accessBlocked) return false;
       const delivery = state.data?.report?.delivery?.status;
       return delivery === "submitted" || !isReportLocked() &&
         (state.uncertainWrite || state.statusRefreshNeeded ||
@@ -1502,7 +1691,7 @@
 
     function resumeStatusRefresh() {
       clearTimeout(state.refreshTimer);
-      if (document.visibilityState !== "visible" || state.view === "today" || !state.data) return;
+      if (state.accessBlocked || document.visibilityState !== "visible" || state.view === "today" || !state.data) return;
       if (isReportLocked() && state.data?.report?.delivery?.status !== "submitted") return;
       state.refreshAttempts = 0;
       if (!state.loading) void refreshReportSafely();
@@ -1511,6 +1700,7 @@
 
     async function refreshReport({ fresh = false } = {}) {
       if (fresh && state.refreshPromise) await state.refreshPromise.catch(() => {});
+      if (state.accessBlocked) return null;
       if (state.refreshPromise) return state.refreshPromise;
       const version = state.refreshVersion;
       const pending = (async () => {
@@ -1520,6 +1710,10 @@
         const preserveEdits = reportTextChanged(true);
         if (!state.data) render(data);
         else {
+          if (confirmation.open && JSON.stringify(state.data) !== JSON.stringify(data)) {
+            confirmation.close();
+            setStatus("발송 상태가 갱신됐어요. 내용을 다시 확인해 주세요.", false);
+          }
           state.data = data;
           if (["queued", "processing", "submitted", "delivered", "blocked", "failed", "retry_available"].includes(data.report?.delivery?.status) ||
               (!data.report?.delivery && ["approved", "queued", "processing", "sent"].includes(data.report?.status))) state.uncertainWrite = false;
@@ -1540,8 +1734,7 @@
           removeDraft();
           state.uncertainWrite = false;
           const delivery = data.report?.delivery?.status;
-          if (delivery === "delivered") setStatus("회원 리포트가 카카오톡으로 전달됐어요.", false);
-          else if (delivery === "submitted") setStatus("발송이 접수됐어요. 화면을 닫아도 됩니다.", false);
+          if (delivery === "delivered" || delivery === "submitted") setStatus("", false);
           else setStatus(sourceStatusText(), true);
         }
         return data;
@@ -1565,6 +1758,15 @@
         return await refreshReport(options);
       } catch (error) {
         if (version !== state.refreshVersion || (error.refreshVersion != null && error.refreshVersion !== state.refreshVersion)) return null;
+        if (confirmation.open) confirmation.close();
+        if (error.chartAccessRejected) {
+          state.accessBlocked = true;
+          clearTimeout(state.refreshTimer);
+          approveButton.disabled = true;
+          for (const el of [meta, workflowSteps, deliveryNotice, reportPanel, form, reportDock, document.getElementById("references"), document.getElementById("sessionLabel")]) el.hidden = true;
+          setStatus("차트 접근을 확인할 수 없습니다. 최신 링크와 담당 수업을 확인해 주세요.", true);
+          return null;
+        }
         setStatus(`${error.message || String(error)} 마지막 확인 상태: ${sourceStatusText()} 입력 내용은 유지됩니다.`, true);
         return null;
       }
@@ -1597,6 +1799,7 @@
     }
 
     async function postJson(payload) {
+      if (state.accessBlocked) throw new Error("차트 접근을 확인할 수 없습니다.");
       const data = await requestJson(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1614,8 +1817,15 @@
       let definitive = false;
       try {
         const res = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
+        // The chart API returns 400 for a revoked link or a changed lesson.
+        if (!mutation && [400, 401, 403, 404].includes(res.status)) {
+          const error = new Error("차트 링크를 확인할 수 없습니다.");
+          error.chartAccessRejected = true;
+          throw error;
+        }
         const data = await res.json();
         definitive = res.ok && data.ok !== false;
+        if (mutation && res.status === 409 && data.code === "chart_review_changed") definitive = true;
         if (!res.ok || data.ok === false) throw new Error(data.error || "요청 처리에 실패했습니다.");
         return data;
       } catch (error) {
@@ -1686,24 +1896,32 @@
       state.submittingReport = true;
       beginMutation();
       setStatus("발송 승인 처리 중입니다.", false);
-      const button = reportPanel.querySelector("[data-approve-report]");
-      if (button) button.disabled = true;
+      approveButton.disabled = true;
       try {
         const { summary, nextDirection } = currentReportEditPayload({ requireFields: true });
+        let reviewRevision = state.data.report.reviewRevision;
+        if (!reviewRevision) throw new Error("미리보기 버전을 확인할 수 없어요. 발송 상태를 다시 확인해 주세요.");
         if (reportTextChanged()) {
-          await postJson({
+          const edited = await postJson({
             requestId: state.requestId,
             token: state.token,
             action: "editReport",
+            reviewRevision,
             summary,
             nextDirection,
           });
+          if (!edited.reviewRevision || edited.summary !== summary || edited.nextDirection !== nextDirection) {
+            await refreshReportSafely({ fresh: true });
+            setStatus("저장 결과를 다시 확인해 주세요. 발송은 승인하지 않았습니다.", true);
+            return;
+          }
+          reviewRevision = edited.reviewRevision;
           removeDraft("report");
         }
-        const data = await postJson({ requestId: state.requestId, token: state.token, action: "approveReport" });
+        const data = await postJson({ requestId: state.requestId, token: state.token, action: "approveReport", reviewRevision });
         if (data.reportStatus === "queued") {
           // A failed follow-up GET must not re-enable the button on the stale pre-approval view.
-          Object.assign(state.data.report, { summary, nextDirection });
+          Object.assign(state.data.report, { summary, nextDirection, reviewRevision });
           state.data.report.status = "queued";
           state.data.report.delivery = { status: "queued" };
           state.submittingReport = false;
@@ -1725,8 +1943,8 @@
       const summaryInput = reportPanel.querySelector("#reportSummaryEdit");
       const nextDirectionInput = reportPanel.querySelector("#reportNextDirectionEdit");
       if (!summaryInput && !nextDirectionInput) return {};
-      const summary = String(summaryInput?.value || "").trim();
-      const nextDirection = String(nextDirectionInput?.value || "").trim();
+      const summary = normalizedSentence(summaryInput?.value);
+      const nextDirection = normalizedSentence(nextDirectionInput?.value);
       if (options.requireFields || summary || nextDirection) {
         if (!summary) throw new Error("오늘의 핵심 문장을 입력해 주세요.");
         if (!nextDirection) throw new Error("다음 수업 방향 문장을 입력해 주세요.");
@@ -1767,7 +1985,10 @@
       if (!fieldKey) return;
       const target = form.querySelector(`[data-field-key="${CSS.escape(String(fieldKey))}"]`);
       if (!target) return;
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      for (let node = target.parentElement; node && node !== form; node = node.parentElement) {
+        if (node.tagName === "DETAILS") node.open = true;
+      }
+      target.scrollIntoView({ block: "center" });
       const focusTarget = target.matches("fieldset") ? target : target.querySelector("textarea, input") || target;
       focusTarget.focus({ preventScroll: true });
     }

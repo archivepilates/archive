@@ -18,7 +18,8 @@ import type {
 import { addDays, dateRange, formatDateKst, nowTimestamp, todayKst } from "../utils/date";
 import { errorMessage } from "../utils/errors";
 import { stableHash } from "../utils/hash";
-import { ensureShortLink } from "../utils/shortLinks";
+import { ensureShortLink, shortUrlForId } from "../utils/shortLinks";
+import { editionForView, type Edition } from "./privateReportEditionModel";
 import { bookingSourcePriority, isExcelBookingId } from "../utils/canonicalBooking";
 import { isPrivateChartLesson, matchesPrivateChartBooking, matchesPrivateChartRecord } from "./privateLessonChartOwnership";
 import {
@@ -123,7 +124,7 @@ export async function privateLessonChartApiHandler(request: any, response: any):
         return;
       }
       if (String(body.action || "") === "approveReport") {
-        const result = await approvePrivateLessonReportFromChart(chartRequest);
+        const result = await approvePrivateLessonReportFromChart(chartRequest, body.reviewRevision);
         response.status(200).json({ ok: true, ...result });
         return;
       }
@@ -131,6 +132,7 @@ export async function privateLessonChartApiHandler(request: any, response: any):
         const result = await editPrivateLessonReportFromChart(chartRequest, {
           summary: body.summary,
           nextDirection: body.nextDirection,
+          reviewRevision: body.reviewRevision,
         });
         response.status(200).json({ ok: true, ...result });
         return;
@@ -179,6 +181,10 @@ export async function privateLessonChartApiHandler(request: any, response: any):
     response.status(405).json({ ok: false, error: "method not allowed" });
   } catch (err) {
     const message = errorMessage(err);
+    if (err instanceof ChartReviewChanged) {
+      response.status(409).json({ ok: false, code: "chart_review_changed", error: message });
+      return;
+    }
     logger.warn("privateLessonChartApi failed", { message });
     response.status(400).json({ ok: false, error: message });
   }
@@ -210,6 +216,30 @@ export async function privateLessonReportViewHandler(request: any, response: any
 
   const requestSnap = await refs.privateLessonChartRequest(record.requestId).get();
   const requestDoc = requestSnap.data();
+  // Edition links have a separate capability. Never fall back to the chart token.
+  if (request.query?.edition !== undefined) {
+    response.set("Referrer-Policy", "no-referrer");
+    const version = Number(request.query.edition);
+    if (requestDoc && recordId === record.recordId && !requestId && recordSnap?.id === recordId &&
+        matchesPrivateChartRecord(requestDoc, requestSnap.id, record) &&
+        Number.isSafeInteger(version) && version >= 2 && String(version) === request.query.edition) {
+      const ref = refs.privateLessonChartRecord(recordId).collection("reportEditions").doc(String(version));
+      const edition = (await ref.get()).data() as Edition | undefined;
+      const view = editionForView(edition, record, version, token, requestedRevision);
+      if (view && edition?.linkId) {
+        const frozen = {
+          recordId, memberName: view.memberName, staffName: view.staffName, lessonDate: view.lessonDate,
+          lessonStartAt: view.lessonStartAt, sessionNumber: view.sessionNumber, publicSummary: view.summary,
+          publicNextDirection: view.nextDirection, postRecord: { homework: view.homework },
+          media: { files: view.includedMedia }, publicReportUrl: shortUrlForId(edition.linkId),
+        };
+        response.status(200).send(renderPrivateLessonReportPage(frozen, requestDoc, version));
+        return;
+      }
+    }
+    response.status(403).send(renderPrivateLessonReportMessagePage("리포트 조회 권한이 없습니다."));
+    return;
+  }
   const storedToken = String(requestDoc?.accessTokenHash || "");
   const isAuthorized = token === storedToken || sha256(token) === storedToken;
   if (!requestDoc || !isAuthorized || recordSnap?.id !== record.recordId ||
@@ -660,8 +690,19 @@ export async function generatePendingPrivateLessonChartReports(): Promise<{
   return { checked, generated, skipped, failed };
 }
 
+class ChartReviewChanged extends Error {}
+
+// Existing chart clients have no revision field. For a versioned review, check the
+// same content fingerprint inside both transactions, including any included media.
+function checkChartReview(record: PrivateLessonChartRecordDoc, expected: unknown) {
+  if (expected !== undefined && expected !== currentPrivateLessonReportRevision(record)) {
+    throw new ChartReviewChanged("리포트 내용이 바뀌었어요. 최신 내용을 다시 확인해 주세요.");
+  }
+}
+
 async function approvePrivateLessonReportFromChart(
   chartRequest: PrivateLessonChartRequestDoc,
+  reviewRevision: unknown,
 ): Promise<{
   recordId: string;
   reportStatus: string;
@@ -671,6 +712,7 @@ async function approvePrivateLessonReportFromChart(
 }> {
   const initialRecord = (await refs.privateLessonChartRecord(chartRequest.requestId).get()).data();
   if (!initialRecord) throw new Error("회차 기록을 찾을 수 없습니다.");
+  checkChartReview(initialRecord, reviewRevision);
   if (ALIMTALK_MEMBER_EXCLUSION_REASONS[initialRecord.memberId]) {
     return { recordId: initialRecord.recordId, reportStatus: "blocked",
       message: "미발송 · 수신 제외 설정으로 알림톡을 보내지 않았어요." };
@@ -701,6 +743,7 @@ async function approvePrivateLessonReportFromChart(
     if (!current.memberPhone) throw new Error("회원 연락처가 없어 발송 후보를 만들 수 없습니다.");
     const lockReason = privateLessonReportMutationLockReason(current);
     if (lockReason) throw new Error(lockReason);
+    checkChartReview(current, reviewRevision);
     const revision = currentPrivateLessonReportRevision(current);
     const candidateId = privateLessonReportCandidateId(current.recordId, revision);
     const [existingSnap, sendSnap] = await Promise.all([
@@ -828,9 +871,10 @@ async function convertPrivateLessonReportFromChart(
 
 async function editPrivateLessonReportFromChart(
   chartRequest: PrivateLessonChartRequestDoc,
-  input: { summary: unknown; nextDirection: unknown },
+  input: { summary: unknown; nextDirection: unknown; reviewRevision: unknown },
 ): Promise<{
   recordId: string;
+  reviewRevision: string;
   reportStatus: string;
   reportUrl: string;
   summary: string;
@@ -856,7 +900,7 @@ async function editPrivateLessonReportFromChart(
   if (!summary) throw new Error("오늘의 핵심 문장을 입력해 주세요.");
   if (!nextDirection) throw new Error("다음 수업 방향 문장을 입력해 주세요.");
 
-  const nextRecord = await saveManualPrivateLessonReportEdit(record, chartRequest, summary, nextDirection);
+  const nextRecord = await saveManualPrivateLessonReportEdit(record, chartRequest, summary, nextDirection, input.reviewRevision);
   await refs.privateLessonChartRecord(record.recordId).set(
     { notionSync: pendingNotionProjection(nextRecord), updatedAt: nowTimestamp() },
     { merge: true },
@@ -864,6 +908,7 @@ async function editPrivateLessonReportFromChart(
 
   return {
     recordId: record.recordId,
+    reviewRevision: currentPrivateLessonReportRevision(nextRecord),
     reportStatus: "ready",
     reportUrl: record.publicReportUrl || record.publicReportCanonicalUrl || "",
     summary,
@@ -877,6 +922,7 @@ async function saveManualPrivateLessonReportEdit(
   chartRequest: PrivateLessonChartRequestDoc,
   summary: string,
   nextDirection: string,
+  reviewRevision?: unknown,
 ): Promise<PrivateLessonChartRecordDoc> {
   const lastError = "리포트 발송 전 회원용 리포트 문장이 수정되어 기존 발송 후보를 보류했습니다.";
   const nextRecord = await db.runTransaction(async (tx) => {
@@ -886,6 +932,7 @@ async function saveManualPrivateLessonReportEdit(
     if (!current) throw new Error("회차 기록을 찾을 수 없습니다.");
     const lockReason = privateLessonReportMutationLockReason(current);
     if (lockReason) throw new Error(lockReason);
+    checkChartReview(current, reviewRevision);
     const candidateId = String(current.publicReportApproval?.candidateId || "");
     const candidateRef = candidateId ? refs.alimtalkCandidate(candidateId) : null;
     const candidate = candidateRef ? (await tx.get(candidateRef)).data() : undefined;
@@ -2653,6 +2700,7 @@ async function publicChartRequest(
   const reportSent = isPrivateLessonReportSent(record);
   const reportUrl = reportReady ? record?.publicReportUrl || "" : "";
   const reportCanonicalUrl = reportReady ? record?.publicReportCanonicalUrl || "" : "";
+  const snapshot = record && reportSent ? privateLessonReportSnapshotForView(record) : null;
   const reportStatus = approvalStatus && approvalStatus !== "pending" && reportReady
     ? approvalStatus
     : reportReady
@@ -2700,8 +2748,9 @@ async function publicChartRequest(
         gptStatus: record.gptStatus,
         url: reportUrl,
         canonicalUrl: reportCanonicalUrl,
-        summary: record.gptDraftSummary || record.publicSummary || "",
-        nextDirection: record.gptDraftNextDirection || record.publicNextDirection || "",
+        reviewRevision: reportReady && !reportSent ? currentPrivateLessonReportRevision(record) : "",
+        summary: snapshot?.summary ?? (record.publicSummary || record.gptDraftSummary || ""),
+        nextDirection: snapshot?.nextDirection ?? (record.publicNextDirection || record.gptDraftNextDirection || ""),
         approval: record.publicReportApproval || null,
         postSubmitted: Boolean(record.postSubmittedAt),
       }
@@ -3563,14 +3612,15 @@ function renderPrivateLessonReportMessagePage(message: string): string {
 }
 
 export function renderPrivateLessonReportPage(
-  record: PrivateLessonChartRecordDoc,
+  record: Partial<PrivateLessonChartRecordDoc> & Pick<PrivateLessonChartRecordDoc, "recordId" | "lessonDate" | "lessonStartAt">,
   chartRequest: PrivateLessonChartRequestDoc,
+  edition?: number,
 ): string {
   const memberName = escapeHtml(record.memberName || "");
   const staffName = escapeHtml(record.staffName || "미정");
   const sessionText = `${Number(record.sessionNumber || 1)}회차`;
   const lessonTime = lessonTimeText(record);
-  const title = `${memberName || "회원"}님 수업 리포트`;
+  const title = `${memberName || "회원"}님 수업 리포트${edition ? " · 수정본 v" + edition : ""}`;
   const reportSummaryText = cleanEditableReportText(record.gptDraftSummary || record.publicSummary, 900) ||
     "오늘 수업 기록을 바탕으로 몸의 변화와 다음 방향을 정리했습니다.";
   const goals = textArray(record.postRecord?.goals || record.prePlan?.goals || []);
@@ -3699,7 +3749,7 @@ function renderPrivateLessonReportMediaSection(files: PrivateLessonChartMediaFil
     `</div>${folderUrl ? `<p class="footer"><a href="${escapeAttr(folderUrl)}" target="_blank" rel="noopener">Drive 폴더 보기</a></p>` : ""}</section>`;
 }
 
-function mediaFilesForReport(record: PrivateLessonChartRecordDoc): PrivateLessonChartMediaFile[] {
+function mediaFilesForReport(record: Pick<PrivateLessonChartRecordDoc, "media">): PrivateLessonChartMediaFile[] {
   return (record.media?.files || [])
     .filter((file) => file && file.status === "uploaded" && file.includeInReport !== false && file.driveFileId)
     .slice(0, 12);

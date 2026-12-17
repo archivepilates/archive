@@ -10,6 +10,7 @@ import { addDays, todayKst } from "../utils/date";
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../privateLessonChart/privateLessonChartOwnership";
 import { bookingSourcePriority } from "../utils/canonicalBooking";
 import { privateReportListStatus } from "../privateLessonChart/privateReportDelivery";
+import { originalDeliveryTime } from "../privateLessonChart/privateReportEditionModel";
 
 export async function requireCoreSessionStaff(request: CallableRequest): Promise<CoreInstructorStaff> {
   if (!request.auth) throw new AppError("AUTH_REQUIRED", "로그인이 필요합니다");
@@ -104,7 +105,12 @@ export async function getCoreInstructorWorkspaceHandler(request: CallableRequest
     // Use the already-bound staff capability, not an arbitrary public/short URL.
     const reportUrl = ready || sent ? new URL(recordUrl) : null;
     reportUrl?.searchParams.set("focus", "report");
+    const deliveredAt = originalDeliveryTime(ownRecord);
+    const booking = ownedBookings.get(r.bookingId);
+    const canCreateEdition = !!deliveredAt && ownRecord?.sentReportSnapshot?.revision === ownRecord?.sentRevision &&
+      !ownRecord?.cancelledAt && !r.cancelledAt && booking?.appStatus === "reserved" && booking.attendanceStatus === "attended";
     return { id: d.id, memberName: r.memberName || "회원", date: r.lessonDate, startTime: time(r.lessonStartAt),
+      deliveredAt, canCreateEdition,
       status, recordSubmitted: Boolean(ownRecord?.postSubmittedAt), recordUrl, surveyUrl: "", reportUrl: reportUrl?.href || "" };
   });
   return { date, staffName: staff.name, lessons, privateTasks, period: { from, to } };
