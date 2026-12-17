@@ -176,6 +176,7 @@ function harness(at = DAY) {
   });
   const display = load("utils/memberDisplayName.ts");
   const queue = load("alimtalk/processAlimtalkQueue.ts", {
+    "./longAbsenceLifecycle": load("alimtalk/longAbsenceLifecycle.ts"),
     "../privateLessonChart/privateReportRecipient": load("privateLessonChart/privateReportRecipient.ts", {
       "../config/firebase": { db: h.db }, "../firestore/refs": { refs }, "../utils/memberDisplayName": display,
       "../alimtalk/dedupe": { normalizePhone: v => v.replace(/\D/g, "") },
@@ -588,11 +589,50 @@ test("Mac native proof and lease are rechecked before one transport; uncertain o
     if (outcome === "timeout") h.transportError = Error("synthetic timeout");
     if (outcome === "unclear_receipt") h.providerResult = {};
     const reader = async () => ({ status: "clear", observedAt: new Date(h.clock).toISOString() });
-    assert.equal((await h.queue.processLongAbsenceWithNativeHolding(id, reader)).status, outcome === "accepted" ? "sent" : "failed");
+    assert.equal((await h.queue.processLongAbsenceWithNativeHolding(id, reader)).status, outcome === "accepted" ? "sent" : "deferred");
     assert.ok(h.row(id).longAbsenceTransportStartedAt);
+    if (outcome === "accepted") {
+      assert.equal(h.row(id).status, "sent");
+      assert.equal(h.db.rows.get(`alimtalkSends/${id}`)?.solapiMessageId, "synthetic-message");
+    } else {
+      assert.equal(h.row(id).status, "reviewed");
+      assert.equal(h.row(id).reasonCode, "long_absence_transport_review_required");
+      assert.ok(!h.db.rows.has(`alimtalkSends/${id}`));
+    }
     h.db.patch(`alimtalkCandidates/${id}`, { status: "queued" });
     assert.equal((await h.queue.processLongAbsenceWithNativeHolding(id, reader)).status, "not_claimed");
     assert.equal(h.fetches.length, 1);
+  }
+});
+
+test("prior-day maintenance expires untouched rows, isolates ambiguous rows and repairs exact receipts without sending", async () => {
+  for (const scenario of ["untouched", "in_flight", "legacy_failed_ledger", "receipt", "wrong_member"]) {
+    const h = harness("2026-10-22T03:00:00Z"), id = h.seed("absence"),
+      old = "long_absence_100_2026-10-21";
+    h.db.seed(`alimtalkCandidates/${old}`, { ...h.row(id), sourceDate: "2026-10-21", candidateId: old,
+      status: scenario === "in_flight" ? "processing" : "queued" });
+    if (["legacy_failed_ledger", "receipt", "wrong_member"].includes(scenario))
+      h.db.seed(`alimtalkSends/${old}`, { ...h.row(old), status: scenario === "legacy_failed_ledger" ? "failed" : "done",
+        memberId: scenario === "wrong_member" ? "999" : "100", attempts: 1, solapiMessageId: "exact-receipt" });
+    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(id), null);
+    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old), scenario === "untouched" ? "expired"
+      : scenario === "receipt" ? "reconciled" : "review");
+    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old), null);
+    assert.equal(h.row(old).status, scenario === "untouched" ? "skipped" : scenario === "receipt" ? "sent" : "reviewed");
+    assert.equal(h.fetches.length, 0);
+  }
+});
+
+test("a newer daily candidate cannot evade unresolved transport in the previous 14 KST days", async () => {
+  for (const [date, blocked] of [["2026-10-08", true], ["2026-10-07", false]]) {
+    const h = harness("2026-10-22T03:00:00Z"), id = h.seed("absence"), old = `long_absence_100_${date}`;
+    h.db.seed(`alimtalkCandidates/${old}`, { ...h.row(id), sourceDate: date, candidateId: old,
+      status: "reviewed", reasonCode: "long_absence_transport_review_required" });
+    const result = await h.queue.processLongAbsenceWithNativeHolding(id,
+      async () => ({ status: "clear", observedAt: new Date(h.clock).toISOString() }));
+    assert.equal(result.status, blocked ? "deferred" : "sent");
+    assert.equal(h.fetches.length, blocked ? 0 : 1);
+    if (blocked) assert.equal(h.row(id).reasonCode, "long_absence_prior_receipt_unverified");
   }
 });
 

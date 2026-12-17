@@ -35,22 +35,28 @@ export function candidateCreatedAfterLongAbsenceCutover(candidate, cutover) {
   } catch { return false; }
 }
 
-export async function selectLongAbsenceAfterCutover(query, { cutover, limit = 4, signal }) {
+export async function selectLongAbsenceAfterCutover(query, { cutover, limit = 4, signal, eligibilityIssue }) {
   const picked = [];
   let cursor, excludedBeforeCutover = 0;
+  const preflight = {};
   while (!signal?.aborted) {
     const page = await (cursor ? query.startAfter(cursor) : query).limit(25).get();
     for (const row of page.docs) {
-      if (!candidateCreatedAfterLongAbsenceCutover(row.data(), cutover)) {
+      const data = row.data();
+      if (!candidateCreatedAfterLongAbsenceCutover(data, cutover)) {
         excludedBeforeCutover += 1;
-      } else if (picked.length === limit) {
-        return { picked, excludedBeforeCutover, backlog: true };
-      } else {
-        picked.push(row);
+        continue;
       }
+      const issue = eligibilityIssue?.(data, row.id);
+      if (issue) {
+        preflight[issue] = (preflight[issue] || 0) + 1;
+        continue;
+      }
+      if (picked.length === limit) return { picked, excludedBeforeCutover, preflight, backlog: true };
+      picked.push(row);
     }
     if (page.docs.length < 25) break;
     cursor = page.docs.at(-1);
   }
-  return { picked, excludedBeforeCutover, backlog: Boolean(signal?.aborted) };
+  return { picked, excludedBeforeCutover, preflight, backlog: Boolean(signal?.aborted) };
 }

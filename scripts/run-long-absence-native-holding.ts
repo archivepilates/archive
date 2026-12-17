@@ -3,7 +3,8 @@ import { lstat, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { db } from "../firebase/kangsain-functions/functions/src/config/firebase";
-import { processLongAbsenceWithNativeHolding } from "../firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue";
+import { closeStaleLongAbsenceCandidate, processLongAbsenceWithNativeHolding } from "../firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue";
+import { longAbsenceQueuePreflight } from "../firebase/kangsain-functions/functions/src/alimtalk/longAbsenceLifecycle";
 import { ALIMTALK_TEMPLATES } from "../firebase/kangsain-functions/functions/src/alimtalk/templates";
 import { memberDispatchWindow } from "../firebase/kangsain-functions/functions/src/memberSignup/memberDispatchWindow";
 import { todayKst } from "../firebase/kangsain-functions/functions/src/utils/date";
@@ -15,6 +16,7 @@ import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover,
 const ACCOUNT = "archive-codex-operator@archive-pilates.iam.gserviceaccount.com";
 const PROJECT = "archive-pilates";
 const BATCH_LIMIT = 4;
+const MAINTENANCE_LIMIT = 25;
 const candidateKey = /^long_absence_[1-9]\d{0,15}_\d{4}-\d{2}-\d{2}$/;
 
 async function assertOperator() {
@@ -80,17 +82,34 @@ async function main() {
       console.log(JSON.stringify({ ok: result.status !== "unverified", mode: "inspect", ...result, dispatches: 0 }));
       return;
     }
+    // Existing studio/status/type/date index. Maintenance has its own budget and never selects a row to send.
+    const today = todayKst();
+    const stale = await candidates.where("studioId", "==", "5330").where("type", "==", "long_absence")
+      .where("status", "in", ["queued", "processing"]).where("sourceDate", "<", today)
+      .orderBy("sourceDate", "desc").limit(MAINTENANCE_LIMIT).get();
+    const maintenance: Record<string, number> = {};
+    for (const row of stale.docs) {
+      if (lifetime.signal.aborted || longAbsenceHoldingCutover() !== cutover) break;
+      const outcome = await closeStaleLongAbsenceCandidate(row.id);
+      if (outcome) maintenance[outcome] = (maintenance[outcome] || 0) + 1;
+    }
     if (!memberDispatchWindow().allowed) {
-      console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window" }));
+      console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window", maintenance }));
       return;
     }
-    const pending = candidates.where("sourceDate", "==", todayKst()).where("type", "==", "long_absence")
+    const pending = candidates.where("sourceDate", "==", today).where("type", "==", "long_absence")
       .where("status", "==", "queued");
-    const { picked, excludedBeforeCutover, backlog } = await selectLongAbsenceAfterCutover(pending, {
+    const { picked, excludedBeforeCutover, preflight, backlog } = await selectLongAbsenceAfterCutover(pending, {
       cutover, limit: BATCH_LIMIT, signal: lifetime.signal,
+      eligibilityIssue(row, id) {
+        if (!row || row.studioId !== "5330" || row.templateCode !== ALIMTALK_TEMPLATES.long_absence.code
+          || row.candidateId !== id || id !== `long_absence_${row.memberId}_${today}` || !candidateKey.test(id))
+          return "invalid_target";
+        return longAbsenceQueuePreflight(row);
+      },
     });
     if (!picked.length || lifetime.signal.aborted) {
-      console.log(JSON.stringify({ ok: true, processed: 0, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
+      console.log(JSON.stringify({ ok: true, processed: 0, maintenance, preflight, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
         deadlineReached: lifetime.signal.aborted }));
       return;
     }
@@ -103,12 +122,20 @@ async function main() {
     }));
     const prior = secrets.map(([name]) => [name, process.env[name]] as const);
     const totals: Record<string, number> = {};
+    const notClaimedReasons: Record<string, number> = {};
     try {
       for (const [name, value] of secrets) process.env[name] = value;
       for (const row of picked) {
         if (lifetime.signal.aborted || !memberDispatchWindow().allowed || longAbsenceHoldingCutover() !== cutover) break;
         if (!candidateCreatedAfterLongAbsenceCutover((await row.ref.get()).data(), cutover)) continue;
         const result = await processLongAbsenceWithNativeHolding(row.id, readNative);
+        if (result.status === "not_claimed") {
+          const latest = (await row.ref.get()).data();
+          const code = String(latest?.reasonCode || "");
+          const reason = /^approval_[a-z_]+$/.test(code) ? code :
+            !latest ? "missing" : longAbsenceQueuePreflight(latest) || "claim_state_or_existing_receipt";
+          notClaimedReasons[reason] = (notClaimedReasons[reason] || 0) + 1;
+        }
         totals[result.status] = (totals[result.status] || 0) + 1;
       }
     } finally {
@@ -117,7 +144,7 @@ async function main() {
         else process.env[name] = value;
       }
     }
-    console.log(JSON.stringify({ ok: !totals.failed, totals, nativeChecks, backlog, excludedBeforeCutover,
+    console.log(JSON.stringify({ ok: !totals.failed, maintenance, preflight, notClaimedReasons, totals, nativeChecks, backlog, excludedBeforeCutover,
       deadlineReached: lifetime.signal.aborted }));
   } finally {
     clearTimeout(timer);

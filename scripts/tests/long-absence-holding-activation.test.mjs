@@ -65,3 +65,13 @@ test("scan past whole pre-cutover pages without modifying rows or exceeding four
   assert.equal(result.excludedBeforeCutover, 50);
   assert.equal(result.backlog, true);
 });
+
+test("ineligible front rows do not starve eligible same-day candidates", async () => {
+  const rows = Array.from({length: 9}, (_, id) => ({id, data: () => ({ id, createdAt: { toMillis: () => now } })}));
+  const query = { limit: () => ({ get: async () => ({ docs: rows }) }) };
+  const result = await selectLongAbsenceAfterCutover(query, { cutover: now,
+    eligibilityIssue: data => data.id < 5 ? "not_due" : "" });
+  assert.deepEqual(result.picked.map(row => row.id), [5, 6, 7, 8]);
+  assert.deepEqual(result.preflight, { not_due: 5 });
+  assert.equal(result.backlog, false);
+});
