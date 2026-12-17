@@ -21,6 +21,7 @@ import { solapiApiKey, solapiApiSecret, solapiPfid } from "../config/secrets";
 import { refs } from "../firestore/refs";
 import type {
   AlimtalkCandidateDoc,
+  AlimtalkSendDoc,
   BookingDoc,
   PrivateLessonChartRecordDoc,
   PrivateLessonChartRequestDoc,
@@ -28,7 +29,7 @@ import type {
 import { errorMessage } from "../utils/errors";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { stableHash } from "../utils/hash";
-import { privateReportRecipientIssue } from "../privateLessonChart/privateReportRecipient";
+import { privateReportIdentityReview, privateReportRecipientIssue } from "../privateLessonChart/privateReportRecipient";
 import { ensureShortLink } from "../utils/shortLinks";
 import { ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, alimtalkDedupePolicy } from "./templates";
 import { isRetryableTemplateStatusIssue } from "./eligibility";
@@ -527,7 +528,14 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     return { processed: false, status: "deferred", lastError: deferred.reason, nextEligibleAt: deferred.nextAllowedAt };
   }
   if (!claimed) return { processed: false, status: "not_claimed", lastError: "알림톡 후보를 처리할 수 없습니다" };
+  return processClaimedCandidateOutcome(claimed, readNative);
+}
+
+async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
+  readNative?: NativeHoldingReader): Promise<AlimtalkCandidateProcessResult> {
   if (isHoldingNoticeCandidate(claimed)) return processClaimedHoldingNotice(claimed);
+  const recoveringReport = claimed.type === "private_lesson_report" && claimed.attempts === 1;
+  let acceptedReportId: string | undefined;
 
   try {
     await safeSyncInstructorLessonConfirmationOutcome(claimed, { status: "processing" });
@@ -553,7 +561,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
         await deferTicketFactTemplateReview(claimed, sendabilityIssue);
         return { processed: true, status: "deferred", lastError: sendabilityIssue };
       }
-      if (isRetryableTemplateStatusIssue(sendabilityIssue)) {
+      if (!recoveringReport && isRetryableTemplateStatusIssue(sendabilityIssue)) {
         await deferCandidateForTemplateStatus(claimed, sendabilityIssue);
         await safeSyncInstructorLessonConfirmationOutcome(claimed, {
           status: "queued",
@@ -701,6 +709,7 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
       return { processed: true, status: "skipped", lastError: mealReportIssue };
     }
     const result = await sendSolapiAlimtalk(claimed, readNative);
+    if (recoveringReport) acceptedReportId = result.messageId;
     const attempts = (claimed.attempts || 0) + 1;
     await refs.alimtalkCandidate(claimed.candidateId).set(
       {
@@ -748,6 +757,15 @@ async function processAlimtalkCandidateOutcome(candidate: AlimtalkCandidateDoc |
     });
     return { processed: true, status: "sent", solapiMessageId: result.messageId };
   } catch (err) {
+    // A provider acceptance must never be overwritten by the generic failure handler.
+    if (acceptedReportId) return { processed: true, status: "sent", solapiMessageId: acceptedReportId,
+      lastError: "private_report_accepted_reconcile_only" };
+    if (recoveringReport && isMemberDispatchDeferred(err)) {
+      await markPrivateLessonReportFailed(claimed, err.message);
+      await refs.alimtalkCandidate(claimed.candidateId).set({ status: "skipped",
+        reasonCode: "private_report_recovery_window_review", lastError: err.message, updatedAt: nowTimestamp() }, { merge: true });
+      return { processed: true, status: "skipped", lastError: err.message };
+    }
     if (err instanceof LongAbsenceHoldingBlock) {
       const recorded = await settleBlockedLongAbsence(claimed, err.message).catch(() => false);
       return { processed: true, status: recorded && isLongAbsenceExclusion(err.message) ? "skipped" : "deferred",
@@ -1149,7 +1167,7 @@ function sameReportLease(current: DispatchCandidate, claimed: DispatchCandidate)
 }
 
 function matchesReportApproval(row: AlimtalkCandidateDoc, record: PrivateLessonChartRecordDoc,
-  request: PrivateLessonChartRequestDoc) {
+  request: PrivateLessonChartRequestDoc, recovering = false) {
   const revision = row.payload?.reportRevision;
   return !!revision && row.templateCode === ALIMTALK_TEMPLATES.private_lesson_report.code &&
     row.candidateId === privateLessonReportCandidateId(record.recordId, revision) &&
@@ -1162,7 +1180,84 @@ function matchesReportApproval(row: AlimtalkCandidateDoc, record: PrivateLessonC
     normalizePhone(row.memberPhone) === normalizePhone(request.memberPhone) &&
     !record.sentRevision && !record.publicReportApproval?.sentAt && !record.privateReportTransportCandidateId &&
     record.publicReportApproval?.candidateId === row.candidateId &&
-    ["queued", "processing"].includes(record.publicReportApproval.status);
+    (recovering ? record.publicReportApproval.status === "failed" : ["queued", "processing"].includes(record.publicReportApproval.status));
+}
+
+type ReportLedger = AlimtalkSendDoc & {
+  privateReportRecovery?: { lease: string; revision: string; failedAt: AlimtalkSendDoc["updatedAt"];
+    checkedAt: AlimtalkSendDoc["updatedAt"] };
+};
+
+function freshHistoryCheck(at?: AlimtalkSendDoc["updatedAt"]) {
+  const age = Date.now() - (at?.toMillis?.() ?? NaN);
+  return age >= 0 && age <= 60_000;
+}
+
+function sameUnsentFailure(row: DispatchCandidate, send: ReportLedger) {
+  const failureFields = new Set(["studioId", "lastError", "sendId", "memberName", "templateCode", "createdAt",
+    "maxAttempts", "memberPhone", "dedupePolicy", "dedupeKey", "candidateId", "nextRunAt", "attempts",
+    "createdByUid", "dedupeWindowDays", "memberId", "status", "updatedAt", "privateReportRecovery"]);
+  return row.attempts === 1 && row.maxAttempts === 2 && row.privateReportTransportStartedAt === null &&
+    !row.sentAt && row.lastError === privateReportIdentityReview && send.status === "failed" &&
+    send.lastError === row.lastError && send.attempts === 1 && send.maxAttempts === 2 &&
+    send.sendId === row.candidateId && send.candidateId === row.candidateId && send.studioId === row.studioId &&
+    send.memberId === row.memberId && send.memberName === row.memberName && send.memberPhone === row.memberPhone &&
+    send.createdByUid === row.reviewedByUid && send.templateCode === row.templateCode &&
+    send.dedupeKey === alimtalkDedupeKey(row) && send.updatedAt && send.createdAt &&
+    Object.keys(send).every(key => failureFields.has(key));
+}
+
+// Operator-only, never exported as a callable or invoked by the queue. No new candidate or attempt reset.
+export async function recoverUnsentPrivateReport(
+  target: { recordId: string; revision: string; bookingId: string; memberId: string; lessonDate: string; failedAtMs: number },
+  noProviderHistory: (row: Readonly<AlimtalkCandidateDoc>) => Promise<boolean>,
+): Promise<AlimtalkCandidateProcessResult> {
+  const blocked = { processed: false, status: "not_claimed" as const };
+  const { recordId, revision } = target;
+  const id = privateLessonReportCandidateId(recordId, revision);
+  const candidateRef = refs.alimtalkCandidate(id);
+  const candidate = (await candidateRef.get()).data() as DispatchCandidate | undefined;
+  if (!candidate || candidate.type !== "private_lesson_report" || candidate.status !== "failed" ||
+      candidate.candidateId !== id || candidate.sourceDate !== target.lessonDate || candidate.sourceDate > todayKst() ||
+      candidate.memberId !== target.memberId || candidate.updatedAt?.toMillis() !== target.failedAtMs ||
+      !candidate.queueLeaseId || candidate.privateReportTransportStartedAt !== null || candidate.sentAt ||
+      candidate.queuedBy !== "auto" || candidate.reviewedByUid !== "staff:private-chart" || !candidate.reviewedAt ||
+      candidate.lastError !== privateReportIdentityReview || candidate.payload?.reportRevision !== revision ||
+      candidate.templateCode !== ALIMTALK_TEMPLATES.private_lesson_report.code || hasExplicitAlimtalkTestOverride(candidate) ||
+      !memberDispatchWindow().allowed || await noProviderHistory(candidate) !== true) return blocked;
+  const checkedAt = nowTimestamp();
+  const claimed = await db.runTransaction(async tx => {
+    const chart = refs.privateLessonChartRecord(recordId), ledger = refs.alimtalkSend(id);
+    const row = (await tx.get(candidateRef)).data() as DispatchCandidate | undefined;
+    const send = (await tx.get(ledger)).data() as ReportLedger | undefined;
+    const record = (await tx.get(chart)).data();
+    const request = (await tx.get(refs.privateLessonChartRequest(recordId))).data();
+    const approval = record?.publicReportApproval;
+    if (!row || !send || !record || !request || !approval || !sameReportLease(row, candidate) ||
+        row.status !== "failed" || !row.updatedAt?.isEqual(candidate.updatedAt) || row.sourceDate !== target.lessonDate ||
+        row.queuedBy !== candidate.queuedBy || row.reviewedByUid !== candidate.reviewedByUid ||
+        !candidate.reviewedAt || !row.reviewedAt?.isEqual(candidate.reviewedAt) || !approval.approvedAt || approval.receipt ||
+        approval.lastError !== privateReportIdentityReview || record.bookingId !== target.bookingId ||
+        request.lessonDate !== target.lessonDate || record.lessonDate !== target.lessonDate ||
+        request.status === "cancelled" || request.cancelledAt || record.sentReportSnapshot ||
+        !matchesReportApproval(row, record, request, true) || record.approvedRevision !== revision ||
+        record.approvedReportSnapshot?.revision !== revision || currentPrivateLessonReportRevision(record) !== revision ||
+        !sameUnsentFailure(row, send) || "privateReportRecovery" in send || hasExplicitAlimtalkTestOverride(row) ||
+        row.nextEligibleAt || await alimtalkApprovalClaimIssue(tx, row) || await privateReportRecipientIssue(tx, row)) return null;
+    const history = await tx.get(refs.alimtalkCandidates().where("sourceActionKey", "==", recordId));
+    if (history.docs.some(doc => doc.id !== id && doc.data().type === "private_lesson_report") ||
+        !(await candidateDispatchWindow(row, ref => tx.get(ref))).allowed ||
+        !freshHistoryCheck(checkedAt)) return null;
+    const lease = randomBytes(16).toString("hex"), updatedAt = nowTimestamp();
+    const next = { ...row, status: "processing" as const, queueLeaseId: lease, updatedAt };
+    tx.update(db.doc(ledger.path), { privateReportRecovery: { lease, revision, checkedAt,
+      priorLease: row.queueLeaseId, status: send.status, attempts: send.attempts, lastError: send.lastError,
+      createdAt: send.createdAt, failedAt: send.updatedAt, candidateFailedAt: row.updatedAt } });
+    tx.update(candidateRef, { status: next.status, queueLeaseId: lease, updatedAt });
+    tx.update(chart, { publicReportApproval: { ...approval, status: "processing" }, updatedAt });
+    return next;
+  });
+  return claimed ? processClaimedCandidateOutcome(claimed) : blocked;
 }
 
 async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandidateDoc,
@@ -1209,12 +1304,20 @@ async function finalPrivateLessonReportSendabilityIssue(candidate: AlimtalkCandi
     return "발송 직전 승인본 리비전이 변경되었습니다.";
   }
   if (tx) {
-    if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return "기존 리포트 발송 기록 확인 필요";
+    const send = (await tx.get(refs.alimtalkSend(candidate.candidateId))).data() as ReportLedger | undefined;
+    if (send || candidate.attempts || currentCandidate.attempts) {
+      const proof = send?.privateReportRecovery;
+      if (!send || !proof || !sameUnsentFailure(currentCandidate, send) || !sameUnsentFailure(candidate, send) ||
+          proof.lease !== (candidate as DispatchCandidate).queueLeaseId || proof.revision !== revision ||
+          !send.updatedAt.isEqual(proof.failedAt) || !freshHistoryCheck(proof.checkedAt) || record.publicReportApproval.receipt)
+        return "기존 리포트 발송 기록 확인 필요";
+    }
     const [recipientIssue, history] = await Promise.all([
       privateReportRecipientIssue(tx, candidate),
       tx.get(refs.alimtalkCandidates().where("sourceActionKey", "==", recordId)),
     ]);
     if (recipientIssue) return recipientIssue;
+    if (send && !freshHistoryCheck(send.privateReportRecovery?.checkedAt)) return "기존 리포트 발송 기록 재확인 필요";
     if (history.docs.some(doc => {
       const other = doc.data();
       return other.type === "private_lesson_report" && doc.id !== candidate.candidateId &&

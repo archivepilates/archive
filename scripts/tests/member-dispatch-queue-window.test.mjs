@@ -395,6 +395,50 @@ for (const change of ["changed-phone", "shared-phone", "merged", "excluded", "st
   });
 }
 
+function addReportAlias(h, id = "excel_legacy") {
+  const phone = "01000000001", resolvedAt = new Stamp(h.clock - 10_000);
+  const mergedMemberIds = [...(h.db.rows.get("memberProfiles/901").mergedMemberIds || []), id];
+  h.db.patch("memberProfiles/901", { mergedMemberIds, memberMerge: {
+    strategy: "phone_canonical", role: "keeper", phone, mergedMemberIds,
+  } });
+  const path = "memberProfiles/" + id, proof = "studiomateMemberIdLookupJobs/studiomate_member_id_lookup_" + id;
+  h.db.seed(path, { studioId: "5330", memberId: id, phone, phoneLast4: "0001", name: "Synthetic",
+    status: "merged", externalActionEligible: false, canonicalMemberId: "901", mergedInto: "901",
+    memberMerge: { strategy: "phone_canonical", role: "merged", phone, canonicalMemberId: "901" },
+    studiomateMemberId: "901", studiomateMemberIdResolvedAt: resolvedAt });
+  h.db.seed(proof, { status: "done", memberId: id, studioId: "5330", studiomateMemberId: "901",
+    memberName: "Synthetic", memberPhone: phone, resolvedAt });
+  return { path, proof };
+}
+
+for (const mode of ["verified", "two-verified", "unresolved", "one-way", "wrong-source", "wrong-studio",
+  "different-name", "wrong-phone", "wrong-time", "active", "staff", "third-member", "odd-phone", "legacy-phone", "alias-target"]) {
+  test(`private report: only corroborated inactive merged imports collapse: ${mode}`, async () => {
+    const h = harness(), r = h.seedReport(), { path, proof } = addReportAlias(h);
+    if (mode === "two-verified") addReportAlias(h, "excel_other");
+    if (mode === "unresolved") h.db.rows.delete(proof);
+    if (mode === "one-way") h.db.patch("memberProfiles/901", { mergedMemberIds: [] });
+    if (mode === "wrong-source") h.db.patch(proof, { studiomateMemberId: "903" });
+    if (mode === "wrong-studio") h.db.patch(path, { studioId: "5999" });
+    if (mode === "different-name") {
+      h.db.patch(path, { name: "Other" });
+      h.db.patch(proof, { memberName: "Other" });
+    }
+    if (mode === "wrong-phone") h.db.patch(proof, { memberPhone: "01000000002" });
+    if (mode === "wrong-time") h.db.patch(proof, { resolvedAt: new Stamp(h.clock) });
+    if (mode === "active") h.db.patch(path, { externalActionEligible: true });
+    if (mode === "staff") h.db.patch(path, { memberGrade: "스텝" });
+    if (mode === "third-member" || mode === "odd-phone") h.db.seed("memberProfiles/903", {
+      memberId: "903", name: "Synthetic", phone: mode === "odd-phone" ? "010.0000.0001" : "01000000001", phoneLast4: "0001",
+    });
+    if (mode === "alias-target") h.row(r.id).memberId = "excel_legacy";
+    if (mode === "legacy-phone") h.db.seed("memberProfiles/903", { studioId: "5330", phone: "010.0000.0001" });
+    await r.trigger();
+    await r.trigger();
+    assert.equal(h.fetches.length, ["verified", "two-verified"].includes(mode) ? 1 : 0);
+  });
+}
+
 for (const mode of ["verified", "no-proof", "superseded", "conflict", "changed", "native-exclusion"]) {
   test(`private report: linked import ${mode} must retain one exact source and lookup`, async () => {
     const memberId = "excel_synthetic", h = harness(), r = h.seedReport("summary", memberId);
@@ -409,6 +453,62 @@ for (const mode of ["verified", "no-proof", "superseded", "conflict", "changed",
     if (mode === "conflict") h.db.seed("memberProfiles/other", { studiomateMemberId: native });
     await r.trigger();
     assert.equal(h.fetches.length, mode === "verified" ? 1 : 0);
+  });
+}
+
+for (const mode of ["clear", "not-cleared", "other-day", "source-change", "receipt", "missing-marker", "started",
+  "prior-revision", "excluded", "quiet", "changed-while-checking", "changed-after-claim", "expired", "closing",
+  "ambiguous-post", "accepted-chart-write-failed", "unknown-ledger-field"]) {
+  test(`private report: an operator may reclaim only one proven pre-transport failure: ${mode}`, async () => {
+    const h = harness(), r = h.seedReport(), other = h.seed();
+    const { proof } = addReportAlias(h);
+    h.db.patch(proof, { status: "pending" });
+    await r.trigger();
+    const path = "alimtalkSends/" + r.id, row = h.row(r.id);
+    assert.equal(row.status, "failed");
+    assert.equal(row.privateReportTransportStartedAt, null);
+    assert.equal(h.fetches.length, 0);
+    const target = { recordId: r.after.recordId, revision: r.rev, memberId: row.memberId,
+      bookingId: r.after.bookingId, lessonDate: row.sourceDate, failedAtMs: row.updatedAt.toMillis() };
+    h.db.patch(proof, { status: "done" });
+    assert.equal((await h.queue.processAlimtalkCandidate(r.id)).status, "not_claimed");
+    if (mode === "other-day") target.lessonDate = "2026-10-23";
+    if (mode === "source-change") h.db.patch(r.recordPath, { publicSummary: "revised" });
+    if (mode === "receipt") h.db.patch(path, { solapiMessageId: "prior" });
+    if (mode === "unknown-ledger-field") h.db.patch(path, { providerAcceptance: "unknown" });
+    if (mode === "missing-marker") delete row.privateReportTransportStartedAt;
+    if (mode === "started") row.privateReportTransportStartedAt = new Stamp(h.clock);
+    if (mode === "prior-revision") h.db.seed("alimtalkCandidates/old", { ...row, candidateId: "old" });
+    if (mode === "excluded") h.db.patch("memberProfiles/901", { externalActionEligible: false });
+    if (mode === "quiet") h.setClock(CLOSE);
+    if (mode === "changed-after-claim") h.templateHook = () => h.db.patch(path, { solapiMessageId: "late" });
+    if (mode === "ambiguous-post") h.transportError = new Error("timeout");
+    if (mode === "expired") h.templateHook = () => { h.clock += 61_000; };
+    if (mode === "closing") h.templateHook = () => h.setClock(CLOSE);
+    if (mode === "accepted-chart-write-failed") h.templateHook = () => {
+      h.db.afterTransaction = () => { h.db.failNextTransaction = true; };
+    };
+    const result = await h.queue.recoverUnsentPrivateReport(target, async () => {
+      if (mode === "changed-while-checking") row.status = "sent";
+      return mode !== "not-cleared";
+    });
+    if (mode === "clear") {
+      assert.equal(result.status, "sent", result.lastError);
+      assert.equal(h.row(r.id).attempts, 2);
+      assert.equal(h.db.rows.get(r.recordPath).sentRevision, r.rev);
+      assert.equal(h.db.rows.get(path).privateReportRecovery.lastError, row.lastError);
+      assert.equal(h.db.rows.get(path).status, "done");
+    }
+    if (mode === "accepted-chart-write-failed") {
+      assert.equal(result.lastError, "private_report_accepted_reconcile_only");
+      assert.equal(h.db.rows.get(path).solapiMessageId, "synthetic-message");
+      assert.equal(h.db.rows.get(path).status, "done");
+    }
+    if (mode === "not-cleared") assert.equal(result.status, "not_claimed");
+    if (mode === "closing") assert.notEqual(h.row(r.id).status, "queued");
+    assert.equal((await h.queue.recoverUnsentPrivateReport(target, async () => mode !== "not-cleared")).status, "not_claimed");
+    assert.equal(h.fetches.length, ["clear", "ambiguous-post", "accepted-chart-write-failed"].includes(mode) ? 1 : 0);
+    assert.equal(h.row(other).status, "queued");
   });
 }
 
