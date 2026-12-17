@@ -485,10 +485,30 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
   }
   let profileRef = db.doc(`memberProfiles/${input.memberId}`);
   let profile = await profileRef.get();
+  let issuedIdentityFallback = false;
   if (!profile.exists) {
     const linked = await db.collection("memberProfiles").where("studiomateMemberId", "==", input.memberId).limit(2).get();
-    if (linked.size !== 1) throw new AppError("INVALID_ARGUMENT", "원본 회원 ID 연결을 확인하세요.");
-    profile = linked.docs[0]; profileRef = profile.ref;
+    if (linked.size > 1) throw new AppError("INVALID_ARGUMENT", "원본 회원 ID가 여러 프로필에 연결되어 있습니다.");
+    if (linked.size === 1) {
+      profile = linked.docs[0]; profileRef = profile.ref;
+    } else {
+      const sourceId = rows[0].registrationId;
+      if (!/^ilr_[a-f0-9]{24}$/.test(String(sourceId || ""))) {
+        throw new AppError("INVALID_ARGUMENT", "원본 회원 ID 연결을 확인하세요.");
+      }
+      const source = (await db.doc(`${REGISTRATIONS}/${sourceId}`).get()).data() || {};
+      const sourcePhone = normalizePhone(source.memberPhone);
+      if (source.studioId !== staff.studioId || source.lessonDate !== input.lessonDate
+        || source.memberName !== rows[0].memberName || !/^010\d{8}$/.test(sourcePhone)) {
+        throw new AppError("INVALID_ARGUMENT", "접수 원본의 회원·회차 연결을 확인하세요.");
+      }
+      const matches = await db.collection("memberProfiles").where("phone", "==", sourcePhone).limit(2).get();
+      if (matches.size !== 1 || !matches.docs[0].id.startsWith("excel_")) {
+        throw new AppError("INVALID_ARGUMENT", "회원 전화번호로 원본 프로필 한 건을 확인할 수 없습니다.");
+      }
+      profile = matches.docs[0]; profileRef = profile.ref;
+      issuedIdentityFallback = true;
+    }
   }
   const person = profile.data() || {};
   const phone = normalizePhone(person.phone);
@@ -523,6 +543,26 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
     if (registration.exists && (r.studioId !== staff.studioId || normalizePhone(r.memberPhone) !== phone
       || r.lessonDate !== input.lessonDate || cancellationBlocksRegistration(r))) {
       throw new AppError("INVALID_ARGUMENT", "접수 원본이나 취소 상태가 변경됐습니다.");
+    }
+    if (issuedIdentityFallback) {
+      const issue = job.data() || {};
+      const d = db.collection("memberProfiles");
+      const [phoneMatches, conflictingLinks, nativeProfile] = await Promise.all([
+        tx.get(d.where("phone", "==", phone).limit(2)),
+        tx.get(d.where("studiomateMemberId", "==", input.memberId).limit(2)),
+        tx.get(db.doc(`memberProfiles/${input.memberId}`)),
+      ]);
+      const ticketId = String(r.evidence?.ticketId || "");
+      if (nativeProfile.exists || conflictingLinks.size !== 0 || phoneMatches.size !== 1
+        || phoneMatches.docs[0].ref.path !== profileRef.path || current.studiomateMemberId
+        || r.memberName !== name || !completedInstructorLessonIssuance(issue, r)
+        || issue.registrationId !== registrationId || issue.studioId !== staff.studioId
+        || issue.lessonDate !== input.lessonDate || issue.memberName !== name
+        || String(issue.studiomateMemberId) !== input.memberId || !/^[1-9]\d*$/.test(ticketId)
+        || String(issue.ticketId) !== ticketId) {
+        throw new AppError("INVALID_ARGUMENT", "고유 회원 및 발급된 수강권의 원본 연결을 확인하세요.");
+      }
+      // This proof is scoped to this cancellation; do not change the global member linkage.
     }
     const candidateId = cleanText(r.evidence?.confirmationCandidateId, 160);
     const candidate = candidateId ? await tx.get(db.doc(`alimtalkCandidates/${candidateId}`)) : null;
