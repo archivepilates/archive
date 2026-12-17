@@ -63,11 +63,13 @@ import {
   instructorLessonConfirmationAllocationSendabilityIssue,
 } from "../instructorLessonRegistration/instructorLessonConfirmation";
 
+import { LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED, longAbsenceQueuePreflight, longAbsenceStaleDisposition, longAbsenceTransportReview } from "./longAbsenceLifecycle";
+
 const SOLAPI_SEND_URL = "https://api.solapi.com/messages/v4/send-many/detail";
 const PROCESSING_STALE_MS = 10 * 60 * 1000;
 const RECOMMENDED_MEAL_ALREADY_SENT = "추천식단 이미 발송 완료";
 type DispatchCandidate = AlimtalkCandidateDoc & { nextEligibleAt?: string | null; queueLeaseId?: string;
-  ticketExpiryQueueGuarded?: boolean; longAbsenceTransportStartedAt?: unknown };
+  ticketExpiryQueueGuarded?: boolean; longAbsenceTransportStartedAt?: unknown; longAbsenceReceiptReviewRequired?: boolean };
 
 type NativeHoldingReader = (member: Pick<AlimtalkCandidateDoc, "memberId" | "memberName" | "memberPhone" | "studioId">) =>
   Promise<{ status: "clear" | "holding" | "unverified"; observedAt?: string }>;
@@ -76,6 +78,7 @@ const NATIVE_HOLDING_MAX_AGE_MS = 30_000;
 const HOLDING_READER_REQUIRED = "long_absence_native_holding_reader_required";
 const HOLDING_ACTIVE = "long_absence_native_holding_active";
 const HOLDING_UNVERIFIED = "long_absence_native_holding_unverified";
+const ABSENCE_RECENT_RECEIPT = "long_absence_recent_receipt_confirmed";
 const ABSENCE_SOURCE_CHANGED = "long_absence_source_recheck_blocked";
 
 function needsNativeHolding(candidate: unknown): boolean {
@@ -482,6 +485,38 @@ export async function processAlimtalkCandidate(candidateId: string): Promise<Ali
   }
 }
 
+// This maintenance path never posts to the provider and cannot requeue an old candidate.
+export async function closeStaleLongAbsenceCandidate(candidateId: string, { preview = true } = {}) {
+  // Safe, exact legacy keys can be closed without ever allowing them into native dispatch.
+  if (!/^long_absence_[A-Za-z0-9_-]{1,120}_\d{4}-\d{2}-\d{2}$/.test(candidateId)) return null;
+  return db.runTransaction(async tx => {
+    const candidateRef = refs.alimtalkCandidate(candidateId);
+    const current = (await tx.get(candidateRef)).data() as DispatchCandidate | undefined;
+    if (!current || current.type !== "long_absence" || current.templateCode !== ALIMTALK_TEMPLATES.long_absence.code
+      || current.studioId !== "5330" || current.candidateId !== candidateId
+      || candidateId !== `long_absence_${current.memberId}_${current.sourceDate}`) return null;
+    const send = await tx.get(refs.alimtalkSend(candidateId));
+    const patch = longAbsenceStaleDisposition(current, todayKst(), send.exists);
+    if (!patch) return null;
+    const receipt = send.data();
+    // An exact existing acceptance may repair a split write; do not infer acceptance by phone/date.
+    if (receipt?.status === "done" && typeof receipt.solapiMessageId === "string" && receipt.solapiMessageId.trim()
+      && receipt.candidateId === candidateId && receipt.studioId === current.studioId
+      && receipt.memberId === current.memberId && receipt.templateCode === current.templateCode
+      && /^010\d{8}$/.test(normalizePhone(current.memberPhone))
+      && normalizePhone(receipt.memberPhone) === normalizePhone(current.memberPhone) && receipt.createdAt) {
+      if (!preview) tx.update(candidateRef, { status: "sent", queueLeaseId: null, lastError: null,
+        reasonCode: "long_absence_provider_accepted_reconciled", longAbsenceReceiptReviewRequired: false, dedupeKey: receipt.dedupeKey || alimtalkDedupeKey(current),
+        attempts: Math.max(current.attempts || 0, receipt.attempts || 0, 1),
+        sentAt: current.sentAt || receipt.createdAt, updatedAt: nowTimestamp() });
+      return "reconciled" as const;
+    }
+    if (!preview) tx.update(candidateRef, { ...patch, queuedBy: null, queueLeaseId: null,
+      longAbsenceReceiptReviewRequired: patch.status === "reviewed", updatedAt: nowTimestamp() });
+    return patch.status === "skipped" ? "expired" as const : "review" as const;
+  });
+}
+
 // Internal Mac runtime only. No callable accepts native evidence or a reader from its request.
 export async function processLongAbsenceWithNativeHolding(candidateId: string, readNative: NativeHoldingReader): Promise<AlimtalkCandidateProcessResult> {
   if (!/^long_absence_[1-9]\d{0,15}_\d{4}-\d{2}-\d{2}$/.test(candidateId) || typeof readNative !== "function")
@@ -711,20 +746,16 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
     const result = await sendSolapiAlimtalk(claimed, readNative);
     if (recoveringReport) acceptedReportId = result.messageId;
     const attempts = (claimed.attempts || 0) + 1;
-    await refs.alimtalkCandidate(claimed.candidateId).set(
-      {
-        status: "sent",
+    const acceptedCandidate = {
+        status: "sent" as const,
         dedupeKey,
         attempts,
         maxAttempts: claimed.maxAttempts || 2,
         sentAt: nowTimestamp(),
         lastError: null,
         updatedAt: nowTimestamp(),
-      },
-      { merge: true },
-    );
-    await refs.alimtalkSend(claimed.candidateId).set(
-      {
+    };
+    const receipt = {
         sendId: claimed.candidateId,
         studioId: claimed.studioId,
         candidateId: claimed.candidateId,
@@ -735,7 +766,7 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
         dedupeKey,
         dedupePolicy: dedupePolicy.label,
         dedupeWindowDays: dedupePolicy.windowDays,
-        status: "done",
+        status: "done" as const,
         attempts,
         maxAttempts: claimed.maxAttempts || 2,
         nextRunAt: nowTimestamp(),
@@ -745,9 +776,29 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
         createdByUid: claimed.reviewedByUid || "system",
         createdAt: nowTimestamp(),
         updatedAt: nowTimestamp(),
-      },
-      { merge: true },
-    );
+    };
+    if (claimed.type === "long_absence") {
+      // Keep provider acceptance and its exact message ID together, or neither is committed.
+      try {
+        await db.runTransaction(async tx => {
+          const candidateRef = refs.alimtalkCandidate(claimed.candidateId);
+          const receiptRef = refs.alimtalkSend(claimed.candidateId);
+          const current = (await tx.get(candidateRef)).data() as DispatchCandidate | undefined;
+          if (!sameLongAbsenceLease(current, claimed) || current.longAbsenceTransportStartedAt == null)
+            throw new Error("long_absence_acceptance_lease_changed");
+          tx.update(candidateRef, { ...acceptedCandidate, queueLeaseId: null, longAbsenceReceiptReviewRequired: false });
+          tx.create(receiptRef, receipt);
+        });
+      } catch {
+        // If persistence failed ambiguously the durable transport marker still forbids replay.
+        await settleBlockedLongAbsence(claimed, longAbsenceTransportReview.reasonCode).catch(() => false);
+        return { processed: true, status: "deferred", solapiMessageId: result.messageId,
+          lastError: longAbsenceTransportReview.reasonCode };
+      }
+    } else {
+      await refs.alimtalkCandidate(claimed.candidateId).set(acceptedCandidate, { merge: true });
+      await refs.alimtalkSend(claimed.candidateId).set(receipt, { merge: true });
+    }
     await markPrivateLessonReportSent(claimed);
     await markRecommendedMealReportSent(claimed);
     await safeSyncInstructorLessonConfirmationOutcome(claimed, {
@@ -795,6 +846,11 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
       const recorded = await deferMembershipWelcomePreflight({ db, timestamp: nowTimestamp }, claimed, err);
       if (!recorded) logger.error("Membership welcome preflight state conflict; no attempt recorded", { candidateId: claimed.candidateId });
       return { processed: true, status: recorded ? "deferred" : "failed", lastError: recorded ? err.message : "membership_welcome_preflight_state_conflict" };
+    }
+    if (claimed.type === "long_absence") {
+      // Network/receipt errors after a claim require review, not a second provider POST.
+      await settleBlockedLongAbsence(claimed, longAbsenceTransportReview.reasonCode).catch(() => false);
+      return { processed: true, status: "deferred", lastError: longAbsenceTransportReview.reasonCode };
     }
     const message = errorMessage(err);
     await markPrivateLessonReportFailed(claimed, message);
@@ -855,7 +911,11 @@ async function settleBlockedLongAbsence(candidate: DispatchCandidate, reason: st
     if ((await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return false;
     tx.update(ref, { status: isLongAbsenceExclusion(reason) ? "skipped" : "reviewed", queuedBy: null,
       queueLeaseId: null, reasonCode: reason, updatedAt: nowTimestamp(),
-      lastError: reason === HOLDING_ACTIVE ? "StudioMate 원본의 수강권 정지기간에 포함되어 발송 제외"
+      longAbsenceReceiptReviewRequired: reason === longAbsenceTransportReview.reasonCode,
+      lastError: reason === longAbsenceTransportReview.reasonCode ? longAbsenceTransportReview.lastError
+        : reason === ABSENCE_RECENT_RECEIPT ? "최근 14일 내 장기 미방문 안내의 발송사 접수가 확인되어 발송 제외"
+        : reason === LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED ? "이전 장기 미방문 안내의 발송사 접수 결과가 확인될 때까지 보류해요."
+        : reason === HOLDING_ACTIVE ? "StudioMate 원본의 수강권 정지기간에 포함되어 발송 제외"
         : reason === ABSENCE_SOURCE_CHANGED ? "장기 미출석 출석·예약·수강 주기 조건이 바뀌어 발송 제외"
         : "StudioMate 원본 정지기간 또는 장기 미출석 근거를 확인할 수 없어 발송 보류" });
     return true;
@@ -863,7 +923,7 @@ async function settleBlockedLongAbsence(candidate: DispatchCandidate, reason: st
 }
 
 function isLongAbsenceExclusion(reason: string): boolean {
-  return reason === HOLDING_ACTIVE || reason === ABSENCE_SOURCE_CHANGED;
+  return reason === HOLDING_ACTIVE || reason === ABSENCE_SOURCE_CHANGED || reason === ABSENCE_RECENT_RECEIPT;
 }
 
 function sameLongAbsenceLease(current: DispatchCandidate | undefined, candidate: DispatchCandidate): current is DispatchCandidate {
@@ -1447,8 +1507,7 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
     }
     if (readNative && !validLongAbsenceNativeTarget(current)) return null;
     if (needsNativeHolding(current)) {
-      if (!readNative || !validLongAbsenceNativeTarget(current) || current.status !== "queued"
-        || current.attempts !== 0 || (current as DispatchCandidate).longAbsenceTransportStartedAt != null
+      if (!readNative || !validLongAbsenceNativeTarget(current) || longAbsenceQueuePreflight(current as DispatchCandidate)
         || (await tx.get(refs.alimtalkSend(current.candidateId))).exists) return null;
     }
     const window = await candidateDispatchWindow(current, ref => tx.get(ref));
@@ -1702,6 +1761,32 @@ async function assertLongAbsenceNativeTransport(candidate: DispatchCandidate, re
       const send = await tx.get(refs.alimtalkSend(candidate.candidateId));
       if (!sameLongAbsenceLease(current, candidate) || send.exists || current.longAbsenceTransportStartedAt != null
         || await alimtalkApprovalClaimIssue(tx, current)) throw new LongAbsenceHoldingBlock(HOLDING_UNVERIFIED);
+      // A crashed or ambiguous prior-day POST may have reached Solapi without a receipt.
+      // The same member may have a brand new daily row; do not let it bypass the 14-day window.
+      const day = Date.parse(`${current.sourceDate}T00:00:00+09:00`);
+      const priorRefs = Array.from({ length: 14 }, (_, index) => {
+        const date = new Date(day - (index + 1) * 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10);
+        return refs.alimtalkCandidate(`long_absence_${current.memberId}_${date}`);
+      });
+      const prior = await tx.getAll(...priorRefs);
+      const transportEvidence = prior.filter((snap) => {
+        const row = snap.data() as DispatchCandidate | undefined;
+        return row && row.memberId === current.memberId && row.studioId === current.studioId
+          && needsNativeHolding(row) && (row.longAbsenceTransportStartedAt != null || row.status === "processing"
+            || row.status === "sent" || Boolean(row.attempts) || row.longAbsenceReceiptReviewRequired === true
+            || row.reasonCode === longAbsenceTransportReview.reasonCode);
+      });
+      if (transportEvidence.length) {
+        const priorSends = await tx.getAll(...transportEvidence.map(snap => refs.alimtalkSend(snap.id)));
+        const confirmed = priorSends.some(snap => {
+          const receipt = snap.data();
+          return receipt?.status === "done" && receipt.candidateId === snap.id && receipt.studioId === current.studioId
+            && receipt.memberId === current.memberId && receipt.templateCode === current.templateCode
+            && typeof receipt.solapiMessageId === "string" && Boolean(receipt.solapiMessageId.trim());
+        });
+        if (confirmed) throw new LongAbsenceHoldingBlock(ABSENCE_RECENT_RECEIPT);
+        throw new LongAbsenceHoldingBlock(LONG_ABSENCE_PRIOR_RECEIPT_UNVERIFIED);
+      }
       checkFresh();
       assertMemberDispatchAllowed();
       tx.update(ref, {
