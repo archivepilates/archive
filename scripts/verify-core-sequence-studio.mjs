@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir, tmpdir } from "node:os";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 
 // Actual adapter and UI, fake Auth/Firestore SDK. This is NOT real Firestore QA.
 const coreRoot = fileURLToPath(new URL("../core/", import.meta.url));
@@ -206,7 +206,7 @@ function sdkRuntime(call) {
 
 const adapterSource = await fs.readFile(path.join(coreRoot, "assets/sequence-store.js"), "utf8");
 const adapterHash = createHash("sha256").update(adapterSource).digest("hex");
-const uiHashes = new Map(await Promise.all(["sequence/studio.html", "sequence/studio-ui.css", "sequence/position-groups.js", "assets/ui-icons.js"].map(async (file) =>
+const uiHashes = new Map(await Promise.all(["sequence/studio.html", "sequence/studio-ui.css", "sequence/archive-editor.css", "sequence/position-groups.js", "assets/ui-icons.js"].map(async (file) =>
   [file, createHash("sha256").update(await fs.readFile(path.join(coreRoot, file))).digest("hex")])));
 const { createSequenceStore } = await import(`data:text/javascript;base64,${Buffer.from(adapterSource).toString("base64")}`);
 const runtimeFor = (uid) => {
@@ -613,6 +613,20 @@ async function visibleFocus(control) {
 async function simplifiedChrome(frame) {
   await frame.evaluate(() => document.fonts.ready);
   await frame.getByRole("heading", { name: "시퀀스 노트", exact: true }).waitFor();
+  const theme = await frame.evaluate(() => ({
+    wordmark: document.querySelector(".sequence-wordmark")?.textContent,
+    canvas: getComputedStyle(document.body).backgroundColor,
+    action: getComputedStyle(document.querySelector("#generate")).backgroundColor,
+    dock: getComputedStyle(document.querySelector(".bottombar")).position,
+    screenOnly: document.querySelector('link[href*="archive-editor.css"]')?.media,
+  }));
+  if (!liveBase) assert.deepEqual(theme, {
+    wordmark: "ARCHIVE",
+    canvas: "rgb(246, 242, 233)",
+    action: "rgb(239, 75, 35)",
+    dock: "static",
+    screenOnly: "screen",
+  }, "ARCHIVE authoring chrome is enabled while print is excluded");
   const metrics = await frame.evaluate(() => {
     const header = document.querySelector("header.top").getBoundingClientRect();
     const tabs = document.querySelector('[role="tablist"]').getBoundingClientRect();
@@ -1480,7 +1494,8 @@ try {
   });
   if (server) await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = liveBase || `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ headless: true });
+  const engine = process.env.ARCHIVE_SEQUENCE_TEST_BROWSER === "webkit" ? webkit : chromium;
+  browser = await engine.launch({ headless: true });
   await check("isolated auth gate and direct studio redirect", () => withContext(null, 390, async (context, errors) => {
     const page = await context.newPage();
     await page.goto(`${base}/sequence/`);

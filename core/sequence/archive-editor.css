@@ -1,0 +1,102 @@
+/* Report-inspired authoring chrome; the rendered document and print are excluded. */
+@media screen {
+  html[data-sequence-archive] {
+    --sequence-ivory: #f6f2e9;
+    --sequence-white: #fff;
+    --sequence-ink: #201e19;
+    --sequence-muted: #60584c;
+    --sequence-line: #d8d2c6;
+    --sequence-selected: #fae5d8;
+    --sequence-orange: #ef4b23;
+    --sequence-rust: #95331b;
+    --sequence-focus: #2b62aa;
+  }
+  html[data-sequence-archive] body {
+    --bg: var(--sequence-ivory);
+    --paper: var(--sequence-white);
+    --ink: var(--sequence-ink);
+    --muted: var(--sequence-muted);
+    --line: var(--sequence-line);
+    --light: #f9f6ef;
+    --sand: var(--sequence-selected);
+    --accent: var(--sequence-rust);
+    --deep: var(--sequence-rust);
+    --focus: var(--sequence-focus);
+    font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  html[data-sequence-archive][data-core-desk-theme] .top:has(> .top-right > .status) {
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .top, .tabs, #cloudRecovery {
+    max-width: 1120px;
+    margin-inline: auto;
+  }
+  .top {
+    border-bottom: 1px solid var(--line);
+    align-items: end;
+  }
+  .sequence-mast { min-width: 0; }
+  .sequence-wordmark {
+    display: block;
+    font-size: 13px;
+    line-height: 1.45;
+    letter-spacing: .085em;
+    font-weight: 850;
+    margin-bottom: 4px;
+  }
+  .top h1 { font-size: clamp(22px, 3.2vw, 28px); line-height: 1.2; word-break: keep-all; }
+  .top .status:not([data-state]), .top .status[data-state="idle"] {
+    color: var(--muted); border-color: var(--line); background: var(--paper);
+  }
+  .top .status { border-radius: 4px; }
+  .tabs { border-color: var(--line); }
+  .tabs button { color: var(--muted); font-weight: 750; }
+  .tabs button[aria-selected="true"] {
+    color: var(--deep);
+    border-bottom-color: var(--sequence-orange);
+  }
+  :is(.top, .tabs, .bottombar, .view, dialog, #cloudRecovery) :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  :is(.top, .bottombar, .view, dialog, #cloudRecovery) .btn,
+  .chip { border-radius: 4px; }
+  :is(.bottombar, .view, dialog) .btn.main {
+    color: var(--ink);
+    background: var(--sequence-orange);
+    border-color: transparent;
+  }
+  :is(.bottombar, .view, dialog) .btn.main:hover:not(:disabled) {
+    color: var(--ink);
+    background: #f56843;
+    border-color: transparent;
+  }
+  #survey, #library, .position-group { border-radius: 6px; }
+  .qhead { margin-bottom: 12px; }
+  .qno {
+    color: var(--deep);
+    background: var(--sand);
+    font-weight: 750;
+    font-size: 13px;
+  }
+  .q h2, .position-name h3, .record h3 {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .position-art { background: var(--light); border-radius: 4px; }
+  .position-index { color: var(--deep); }
+  .position-group .move-body { border-radius: 4px; }
+  .stage-links .btn { min-height: 44px; }
+  .bottombar {
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
+  .bottombar .btn { min-height: 44px; }
+  @media (max-width: 520px) {
+    .top { align-items: center; gap: 8px; }
+    .top-right { width: 100%; margin-left: 0; justify-content: flex-end; gap: 6px; }
+    .top .status { flex: 1; min-width: 0; max-width: none; order: 0; font-size: 12px; }
+  }
+}

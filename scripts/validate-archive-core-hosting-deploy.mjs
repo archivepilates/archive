@@ -22,12 +22,17 @@ const required = [
   {
     file: "core/sequence/index.html",
     label: "sequence studio CORE entry",
-    markers: ['data-section="sequence"', 'data-sequence-studio', 'data-src="./studio.html?v=20261126-cards"', "data-auth-only-dashboard", "./sequence.css", "../assets/app.js"],
+    markers: ['data-section="sequence"', 'data-sequence-studio', 'data-src="./studio.html?v=20261217-archive"', "data-auth-only-dashboard", "./sequence.css", "../assets/app.js"],
   },
   {
     file: "core/sequence/studio.html",
     label: "Firestore sequence studio",
-    markers: ["archiveSequenceStore", "cloudRecovery", "importLegacy", "function makePDF", "font-assets", "내 시퀀스에 저장"],
+    markers: ["archiveSequenceStore", "cloudRecovery", "importLegacy", "function makePDF", "font-assets", "내 시퀀스에 저장", "data-sequence-archive", 'href="./archive-editor.css?v=20261217-archive" media="screen"'],
+  },
+  {
+    file: "core/sequence/archive-editor.css",
+    label: "ARCHIVE instructor sequence screen theme",
+    markers: ["@media screen", "--sequence-ivory: #f6f2e9", "--sequence-orange: #ef4b23"],
   },
   {
     file: "core/assets/sequence-store.js",
