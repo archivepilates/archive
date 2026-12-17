@@ -25,10 +25,12 @@ function fixture(t, { dryRun = false, status = 200, checkboxStuck = false, optio
   const frame = { url: () => baseUrl + "/users?x=" + privateText };
   page.mainFrame = () => frame;
   page.url = () => frame.url();
-  page.goto = async (url) => {
+  page.goto = async (url, options) => {
     assert.equal(url, baseUrl + "/users");
+    assert.equal(options.waitUntil, "commit");
     return { status: () => status };
   };
+  page.waitForFunction = async (_, arg, { timeout }) => assert.ok(timeout > 0 && timeout <= 75_000);
   const item = (name = nativeName, failure = async () => null) => ({
     suggestedFilename: () => name,
     failure,
@@ -69,7 +71,7 @@ function fixture(t, { dryRun = false, status = 200, checkboxStuck = false, optio
     config: { baseUrl, downloadDir: "staging", archiveRoot: "archive" },
     result: { dryRun }, closeNoticeDialog: async () => {}, assertLoggedIn: async () => {},
     hasExcelButton: async () => true,
-    locatorByText: () => ({ click: async () => { calls.push("open"); } }),
+    locatorByText: () => ({ waitFor: async () => {}, click: async () => { calls.push("open"); } }),
     sanitizeFileName: (name) => name, timestamp: () => "now", startedAt: 0, dateFolder: () => "day",
     waitForStableFile: async () => { calls.push("stable"); stable?.(); },
     sha256File: async () => "a".repeat(64), mkdir: async () => {},
@@ -225,6 +227,39 @@ test("unknown filename cannot use the late window", async (t) => {
   } });
   await rejects(run, "unexpected_file");
   assert.ok(!calls.includes("save"));
+});
+
+test("late native export on a busy page can finish without a second click", async t => {
+  const { run, calls } = fixture(t, { async onClick(page, item) {
+    page.evaluate = async () => true;
+    t.mock.timers.tick(175_000);
+    await Promise.resolve();
+    t.mock.timers.tick(45_000);
+    page.emit("download", item());
+  } });
+  assert.equal((await run()).ok, true);
+  assert.equal(calls.filter(x => x === "confirm").length, 1);
+});
+
+test("busy page cannot hold the profile beyond the single bounded extension", async t => {
+  const { run, calls } = fixture(t, { async onClick(page) {
+    page.evaluate = async () => true;
+    t.mock.timers.tick(175_000);
+    await Promise.resolve();
+    t.mock.timers.tick(5_000);
+    t.mock.timers.tick(60_000);
+  } });
+  await rejects(run, "timeout");
+  assert.ok(!calls.includes("save"));
+});
+
+test("wrong origin or incomplete shell blocks before opening the dialog", async t => {
+  const { run, calls, page } = fixture(t);
+  page.waitForFunction = fail;
+  await rejects(run, "app_boot_timeout");
+  page.url = () => "https://other.invalid/users";
+  await rejects(run, "page_failed");
+  assert.deepEqual(calls, []);
 });
 
 test("no event by 180s fails once; a later event cannot start saving", async (t) => {

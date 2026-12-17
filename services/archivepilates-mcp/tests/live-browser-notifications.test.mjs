@@ -11,7 +11,7 @@ const valid = { title: ' Notice ', body: ' Example ' };
 
 // Run the reader's page callbacks against a synthetic DOM, without a browser or profile.
 function fixture(t, { rows = [valid], shell = true, password = false, path = '/users', panel = true,
-  filtered = false, loading = false, fail = {}, budgetMs = 30_000, spend = {}, late = false, cleared = false } = {}) {
+  filtered = false, loading = false, fail = {}, budgetMs = 30_000, spend = {}, late = false, cleared = false, http = 200 } = {}) {
   const events = [], waits = [];
   let textReads = 0;
   const items = rows.map(row => ({
@@ -51,7 +51,7 @@ function fixture(t, { rows = [valid], shell = true, password = false, path = '/u
       assert.equal(url, STUDIO_ORIGIN + '/users');
       assert.equal(options.waitUntil, 'commit');
       step('navigation', options);
-      return { status: () => 200 };
+      return { status: () => http };
     },
     waitForLoadState: async (state, options) => {
       assert.equal(state, 'domcontentloaded');
@@ -108,8 +108,8 @@ for (const [label, options, reason, code = 'LIVE_UNAVAILABLE'] of [
   ['unexpected error before commit', { fail: { navigation: new Error(secret) } }, 'navigation_failed'],
   ['network failure', { fail: { navigation: new Error(`page.goto: net::ERR_CONNECTION_RESET at ${secret}`) } }, 'network_error'],
   ['document never committed', { fail: { navigation: timeout() } }, 'navigation_timeout'],
-  ['load error', { fail: { load: new Error(secret) } }, 'load_failed'],
-  ['200 but DOMContentLoaded stalled', { fail: { load: timeout() } }, 'load_timeout'],
+  ['HTTP outage with apparent shell', { http: 503 }, 'navigation_failed'],
+  ['200 but DOMContentLoaded stalled without a shell', { shell: false, fail: { load: timeout() } }, 'load_timeout'],
   ['shell check error', { fail: { app_boot: new Error(secret) } }, 'app_boot_failed'],
   ['200 and DOMContentLoaded but no app shell', { shell: false }, 'app_boot_timeout'],
   ['missing panel', { panel: false }, 'list_missing'],
@@ -145,10 +145,10 @@ test('a heading appearing after timeout cannot rescue the read or expose text', 
 test('slow successful startup shares one budget and keeps the bounded notification result', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
   const f = fixture(t, { rows: Array(32).fill(valid), spend: {
-    lock: 1000, navigation: 2000, load: 6000, app_boot: 14_000, list_render: 3000,
+    lock: 1000, navigation: 2000, app_boot: 20_000, list_render: 3000,
   } });
   const result = await f.reader.getNotifications();
-  assert.deepEqual(f.waits, [['navigation', 23_000], ['load', 21_000], ['app_boot', 15_000], ['list_render', 6500]]);
+  assert.deepEqual(f.waits, [['navigation', 23_000], ['app_boot', 21_000], ['list_render', 6500]]);
   assert.equal(result.elapsedMs, 26_000);
   assert.equal(result.rows.length, 30);
   assert.deepEqual(result.rows[0], { title: 'Notice', body: 'Example' });
@@ -160,18 +160,37 @@ test('slow successful startup shares one budget and keeps the bounded notificati
 
 test('the 20s observer budget bounds startup even with a delayed shell', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
-  const f = fixture(t, { budgetMs: 20_000, spend: { navigation: 3000, load: 4000, app_boot: 14_000 } });
+  const f = fixture(t, { budgetMs: 20_000, spend: { navigation: 3000, app_boot: 14_000 } });
   await rejects(f, 'LIVE_UNAVAILABLE', 'app_boot_timeout');
-  assert.deepEqual(f.waits, [['navigation', 16_000], ['load', 13_000], ['app_boot', 9000]]);
+  assert.deepEqual(f.waits, [['navigation', 16_000], ['app_boot', 13_000], ['load', 100]]);
   assert.ok(!f.events.includes('list_render'));
 });
 
 test('a 15s document commit can succeed without resetting the 30s budget or navigating twice', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
-  const f = fixture(t, { spend: { navigation: 15_000, load: 3000, app_boot: 5000, list_render: 6000 } });
+  const f = fixture(t, { spend: { navigation: 15_000, app_boot: 8000, list_render: 6000 } });
   const result = await f.reader.getNotifications();
   assert.equal(result.elapsedMs, 29_000);
-  assert.deepEqual(f.waits, [['navigation', 24_000], ['load', 9000], ['app_boot', 6000], ['list_render', 6500]]);
+  assert.deepEqual(f.waits, [['navigation', 24_000], ['app_boot', 9000], ['list_render', 6500]]);
+});
+
+test('slow document event does not block a verified live panel after 24s', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const f = fixture(t, { budgetMs: 60_000, fail: { load: timeout() },
+    spend: { navigation: 9400, app_boot: 29_000, list_render: 11_000 } });
+  const result = await f.reader.getNotifications();
+  assert.equal(result.elapsedMs, 49_400);
+  assert.equal(result.rows.length, 1);
+  assert.equal(f.events.includes('load'), false);
+  assert.equal(f.events.filter(e => e === 'navigation').length, 1);
+});
+
+test('no shell after the observer startup allowance: no list or extra navigation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const f = fixture(t, { budgetMs: 60_000, fail: { load: timeout() }, spend: { navigation: 9000, app_boot: 40_000 } });
+  await rejects(f, 'LIVE_UNAVAILABLE', 'load_timeout');
+  assert.equal(f.textReads(), 0);
+  assert.equal(f.events.filter(e => e === 'navigation').length, 1);
 });
 
 test('the session deadline wins over delayed evaluation', async t => {

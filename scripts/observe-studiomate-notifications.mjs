@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLiveReader } from '../services/archivepilates-mcp/src/live-browser.mjs';
 import { acquireStudioMateBrowserLock } from './lib/studiomate-browser-lock.mjs';
+import { recentRecoveries } from './lib/notification-gap-readback.mjs';
 import { notificationHint, observeNotificationHints, planNotificationRefresh,
   enqueueNotificationRefresh, acknowledgeNotificationRefresh } from './lib/studiomate-notification-ingress.mjs';
 
@@ -53,7 +54,7 @@ export async function observeStudioMateNotifications({ apply = false, forceRead 
     const health = apply && !readOnly ? await lastHealth() : null;
     const delay = notificationReadDelay(health, now);
     if (!forceRead && delay) return { ok: true, status: 'not_due', retryAfterMs: delay };
-    reader = read ? null : createLiveReader({ budgetMs: 30_000,
+    reader = read ? null : createLiveReader({ budgetMs: 60_000,
       acquire: () => acquireStudioMateBrowserLock({ owner: 'notification-ingress-read', waitMs: 0 }) });
     const source = await (read ? read() : reader.getNotifications());
     const observed = observeNotificationHints(previous, source.rows.map(notificationHint), now);
@@ -68,8 +69,10 @@ export async function observeStudioMateNotifications({ apply = false, forceRead 
       // A rendered list is a bounded window, never a proof of full coverage.
       next.continuityLost = continuityLost = true;
       if (health.firstFailureAt && next.lastRecoveredGap?.firstFailureAt !== health.firstFailureAt) {
+        next.recentRecoveredGaps = recentRecoveries(previous, now);
         next.lastRecoveredGap = { lastSuccessAt: previous?.observedAt || null,
           firstFailureAt: health.firstFailureAt, recoveredAt: source.checkedAt };
+        next.recentRecoveredGaps = recentRecoveries(next, Date.parse(source.checkedAt));
       }
     }
     const plan = planNotificationRefresh(next, now);
