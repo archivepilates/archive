@@ -18,7 +18,8 @@ import type {
 import { addDays, dateRange, formatDateKst, nowTimestamp, todayKst } from "../utils/date";
 import { errorMessage } from "../utils/errors";
 import { stableHash } from "../utils/hash";
-import { ensureShortLink } from "../utils/shortLinks";
+import { ensureShortLink, shortUrlForId } from "../utils/shortLinks";
+import { editionForView, type Edition } from "./privateReportEditionModel";
 import { bookingSourcePriority, isExcelBookingId } from "../utils/canonicalBooking";
 import { isPrivateChartLesson, matchesPrivateChartBooking, matchesPrivateChartRecord } from "./privateLessonChartOwnership";
 import {
@@ -210,6 +211,30 @@ export async function privateLessonReportViewHandler(request: any, response: any
 
   const requestSnap = await refs.privateLessonChartRequest(record.requestId).get();
   const requestDoc = requestSnap.data();
+  // Edition links have a separate capability. Never fall back to the chart token.
+  if (request.query?.edition !== undefined) {
+    response.set("Referrer-Policy", "no-referrer");
+    const version = Number(request.query.edition);
+    if (requestDoc && recordId === record.recordId && !requestId && recordSnap?.id === recordId &&
+        matchesPrivateChartRecord(requestDoc, requestSnap.id, record) &&
+        Number.isSafeInteger(version) && version >= 2 && String(version) === request.query.edition) {
+      const ref = refs.privateLessonChartRecord(recordId).collection("reportEditions").doc(String(version));
+      const edition = (await ref.get()).data() as Edition | undefined;
+      const view = editionForView(edition, record, version, token, requestedRevision);
+      if (view && edition?.linkId) {
+        const frozen = {
+          recordId, memberName: view.memberName, staffName: view.staffName, lessonDate: view.lessonDate,
+          lessonStartAt: view.lessonStartAt, sessionNumber: view.sessionNumber, publicSummary: view.summary,
+          publicNextDirection: view.nextDirection, postRecord: { homework: view.homework },
+          media: { files: view.includedMedia }, publicReportUrl: shortUrlForId(edition.linkId),
+        };
+        response.status(200).send(renderPrivateLessonReportPage(frozen, requestDoc, version));
+        return;
+      }
+    }
+    response.status(403).send(renderPrivateLessonReportMessagePage("리포트 조회 권한이 없습니다."));
+    return;
+  }
   const storedToken = String(requestDoc?.accessTokenHash || "");
   const isAuthorized = token === storedToken || sha256(token) === storedToken;
   if (!requestDoc || !isAuthorized || recordSnap?.id !== record.recordId ||
@@ -3563,14 +3588,15 @@ function renderPrivateLessonReportMessagePage(message: string): string {
 }
 
 export function renderPrivateLessonReportPage(
-  record: PrivateLessonChartRecordDoc,
+  record: Partial<PrivateLessonChartRecordDoc> & Pick<PrivateLessonChartRecordDoc, "recordId" | "lessonDate" | "lessonStartAt">,
   chartRequest: PrivateLessonChartRequestDoc,
+  edition?: number,
 ): string {
   const memberName = escapeHtml(record.memberName || "");
   const staffName = escapeHtml(record.staffName || "미정");
   const sessionText = `${Number(record.sessionNumber || 1)}회차`;
   const lessonTime = lessonTimeText(record);
-  const title = `${memberName || "회원"}님 수업 리포트`;
+  const title = `${memberName || "회원"}님 수업 리포트${edition ? " · 수정본 v" + edition : ""}`;
   const reportSummaryText = cleanEditableReportText(record.gptDraftSummary || record.publicSummary, 900) ||
     "오늘 수업 기록을 바탕으로 몸의 변화와 다음 방향을 정리했습니다.";
   const goals = textArray(record.postRecord?.goals || record.prePlan?.goals || []);
@@ -3699,7 +3725,7 @@ function renderPrivateLessonReportMediaSection(files: PrivateLessonChartMediaFil
     `</div>${folderUrl ? `<p class="footer"><a href="${escapeAttr(folderUrl)}" target="_blank" rel="noopener">Drive 폴더 보기</a></p>` : ""}</section>`;
 }
 
-function mediaFilesForReport(record: PrivateLessonChartRecordDoc): PrivateLessonChartMediaFile[] {
+function mediaFilesForReport(record: Pick<PrivateLessonChartRecordDoc, "media">): PrivateLessonChartMediaFile[] {
   return (record.media?.files || [])
     .filter((file) => file && file.status === "uploaded" && file.includeInReport !== false && file.driveFileId)
     .slice(0, 12);

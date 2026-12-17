@@ -16,6 +16,7 @@ import { AppError } from "../../firebase/kangsain-functions/functions/src/utils/
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChartOwnership";
 import { bookingSourcePriority } from "../../firebase/kangsain-functions/functions/src/utils/canonicalBooking";
 import { privateReportListStatus } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateReportDelivery";
+import { originalDeliveryTime } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateReportEditionModel";
 
 const NOW = Date.parse("2026-10-11T03:00:00Z");
 const AUTH_TIME = NOW / 1000;
@@ -579,6 +580,7 @@ function runtime(options: RuntimeOptions = {}) {
     "../privateLessonChart/privateLessonChartOwnership": { matchesPrivateChartBooking, matchesPrivateChartRecord },
     "../utils/canonicalBooking": { bookingSourcePriority },
     "../privateLessonChart/privateReportDelivery": { privateReportListStatus },
+    "../privateLessonChart/privateReportEditionModel": { originalDeliveryTime },
     "../firestore/staffRepository": {
       getStaffByUid: async () => current,
       getStaffByEmail: async () => options.fallbackStaff || null,

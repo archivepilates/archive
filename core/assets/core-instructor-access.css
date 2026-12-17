@@ -171,6 +171,96 @@
 .core-instructor-access .cia-hint { color: var(--cia-muted); font-size: .875rem; }
 .core-instructor-access .cia-error { color: var(--red, #b42318); font-size: .875rem; }
 .core-instructor-access .cia-error:empty { display: none; }
+.core-instructor-access .cia-delivered-at,
+.core-instructor-access .cia-edition-history { font-variant-numeric: tabular-nums; }
+.core-instructor-access .cia-delivered-at time { display: inline-block; }
+.core-instructor-access .cia-task-actions .cia-edition-entry { color: var(--core-brand-deep, #95331b); }
+.core-instructor-access :is(.cia-edition, .cia-edition-confirm) {
+  width: min(40rem, 100% - 1.5rem);
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--cia-line);
+  border-radius: 6px;
+  background: var(--cia-surface);
+  color: var(--cia-text);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.core-instructor-access :is(.cia-edition, .cia-edition-confirm)::backdrop {
+  background: rgb(32 30 25 / 42%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.core-instructor-access .cia-edition header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.core-instructor-access .cia-edition h1 { font-size: 1.25rem; margin-bottom: .25rem; }
+.core-instructor-access .cia-edition [data-edition-close] { flex: 0 0 44px; padding: .5rem; }
+.core-instructor-access .cia-edition-message {
+  margin-block: 1rem .5rem;
+  font-weight: 650;
+  color: var(--core-brand-deep, #95331b);
+}
+.core-instructor-access .cia-edition-history {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: .875rem;
+  color: var(--cia-muted);
+  border-bottom: 1px solid var(--cia-line);
+}
+.core-instructor-access .cia-edition-history li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+  padding-block: .625rem;
+  border-top: 1px solid var(--cia-line);
+}
+.core-instructor-access .cia-edition-history strong { color: var(--cia-text); }
+.core-instructor-access .cia-edition form { display: grid; grid-template-columns: minmax(0, 1fr); }
+.core-instructor-access .cia-edition label {
+  display: flex;
+  gap: .25rem .75rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-block: 1rem .5rem;
+  font-weight: 650;
+}
+.core-instructor-access .cia-edition label span { color: var(--cia-muted); font-size: .875rem; font-weight: 400; }
+.core-instructor-access .cia-edition textarea {
+  width: 100%;
+  min-width: 0;
+  padding: .75rem;
+  font: inherit;
+  font-size: 1rem;
+  border: 1px solid var(--core-control-border, #767676);
+  border-radius: 4px;
+  background: var(--cia-surface);
+  color: var(--cia-text);
+  resize: vertical;
+}
+.core-instructor-access .cia-edition textarea:user-invalid { border-color: var(--red, #b42318); }
+.core-instructor-access .cia-edition-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.core-instructor-access .cia-edition-actions .cia-button { flex: 1 1 8rem; min-height: 48px; }
+.core-instructor-access .cia-edition-actions .cia-button:disabled { cursor: not-allowed; }
+.core-instructor-access .cia-edition-preview :is(h2, h3) { margin: 1rem 0 .25rem; }
+.core-instructor-access .cia-edition-preview h3 { font-size: .9375rem; color: var(--cia-muted); }
+.core-instructor-access .cia-edition-preview > p { white-space: pre-wrap; line-height: 1.65; }
+.core-instructor-access .cia-edition-preview .cia-error { margin-top: .75rem; }
+.core-instructor-access .cia-edition-confirm { width: min(26rem, 100% - 1.5rem); }
+.core-instructor-access .cia-edition-confirm p { margin-top: .75rem; }
+@media (min-width: 32rem) {
+  .core-instructor-access .cia-edition { padding: 1.5rem; }
+  .core-instructor-access .cia-edition-actions .cia-button { flex: 0 1 auto; }
+}
 .core-instructor-access--sequence .cia-main { width: 100%; }
 .core-instructor-access--sequence [data-sequence-studio] { display: block; width: 100%; height: calc(100dvh - 15rem); min-height: 30rem; border: 1px solid var(--cia-line); border-radius: 6px; background: #fff; }
 @media (min-width: 48rem) {

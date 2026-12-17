@@ -35,8 +35,10 @@ let accountBar;
 let climateDashboard;
 let disposeClimate;
 let cancelChartReturn;
+let closeEdition;
 
 function clearAccessMarkers() {
+  closeEdition?.();
   cancelChartReturn?.();
   delete document.documentElement.dataset.coreAccess;
   delete document.documentElement.dataset.coreInstructorUid;
@@ -520,15 +522,290 @@ export async function prepareCoreAccess(runtime, user) {
   }
 }
 
-function taskMarkup(task) {
+function isoMillis(value) {
+  if (typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
+  const date = new Date(value.slice(0, 10) + "T00:00:00Z");
+  return Number.isFinite(+date) && date.toISOString().startsWith(value.slice(0, 10)) ? Date.parse(value) : NaN;
+}
+
+function deliveryTime(value) {
+  const ms = isoMillis(value);
+  if (!Number.isFinite(ms)) return "";
+  const kst = new Date(ms + 9 * 3600_000).toISOString();
+  return `${kst.slice(0, 10).replaceAll("-", ".")} ${kst.slice(11, 16)} KST`;
+}
+
+function canOpenEdition(task, session) {
+  return task.status === "delivered" && task.canCreateEdition === true && Boolean(deliveryTime(task.deliveredAt)) &&
+    typeof task.id === "string" && Boolean(task.id.trim()) &&
+    (task.staffId === undefined || task.staffId === session.staffId);
+}
+
+const EDITION_STATUS = {
+  draft: "작성 중", processing: "발송 처리 중", submitted: "발송 접수 · 전달 미확인",
+  delivered: "전달 완료", failed: "발송 실패", unknown: "결과 확인 필요",
+};
+
+function editionText(value) {
+  return value.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function editionHistory(data) {
+  const versions = data?.versions;
+  if (!Array.isArray(versions) || versions[0]?.version !== 1 || versions[0].status !== "delivered" ||
+    typeof data.canCreate !== "boolean" || versions.some((item, index) =>
+      !Number.isSafeInteger(item?.version) || (index && item.version <= versions[index - 1].version) ||
+      !Object.hasOwn(EDITION_STATUS, item.status) || (item.status === "delivered" && !deliveryTime(item.deliveredAt)) ||
+      (index < versions.length - 1 && item.status !== "delivered"))) return null;
+  const latest = versions.at(-1);
+  const draft = data.draft;
+  if (draft === null) return latest.status === "draft" ? null : versions;
+  if (!Number.isSafeInteger(draft?.version) || draft.version < 2 ||
+    typeof draft.revision !== "string" || !draft.revision.trim() ||
+    typeof draft.summary !== "string" || typeof draft.nextDirection !== "string") return null;
+  if (latest.status === "draft" && latest.version === draft.version) return versions;
+  if (latest.status === "delivered" && draft.version === latest.version + 1)
+    return [...versions, { version: draft.version, status: "draft" }];
+  return null;
+}
+
+function openReportEdition(content, task, runtime, current) {
+  const actor = activeSession;
+  const staffId = actor.session.staffId;
+  // Retain only the unresolved version for this session, including after closing and reopening the panel.
+  const pending = actor.pendingEditions ??= new Map();
+  const panel = document.createElement("dialog");
+  panel.className = "cia-edition";
+  panel.setAttribute("aria-labelledby", "ciaEditionTitle");
+  panel.innerHTML = `<header>
+    <div><h1 id="ciaEditionTitle">리포트 수정본</h1>
+      <p class="cia-hint">${escapeHtml(task.memberName)} · ${escapeHtml(task.date)} ${escapeHtml(task.startTime)}</p></div>
+    <button type="button" class="cia-button" aria-label="닫기" title="닫기" data-edition-close>${uiIcon("x", "cia-icon")}</button>
+  </header>
+  <p class="cia-edition-message" role="status" tabindex="-1" autofocus></p>
+  <div class="cia-edition-body"></div>`;
+  content.append(panel);
+  const body = panel.querySelector(".cia-edition-body");
+  const message = panel.querySelector('[role="status"]');
+  const close = panel.querySelector("[data-edition-close]");
+  let busy = false;
+  let expiryTimer;
+  const live = () => panel.open && panel.isConnected && current() && actor === activeSession &&
+    staffId === actor.session.staffId && canOpenEdition(task, actor.session);
+  function dispose() {
+    clearTimeout(expiryTimer);
+    panel.querySelector("dialog[open]")?.close();
+    panel.close();
+    panel.replaceChildren();
+    panel.remove();
+    if (closeEdition === dispose) closeEdition = null;
+  }
+  closeEdition = dispose;
+  panel.addEventListener("close", dispose, { once: true });
+  close.addEventListener("click", dispose);
+  panel.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+
+  function action(label, run, primary = false, parent = body) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `cia-button${primary ? " cia-button--primary" : ""}`;
+    button.textContent = label;
+    button.addEventListener("click", event => {
+      if (live() && button.isConnected && !busy && !button.disabled && event.detail < 2) run();
+    });
+    parent.append(button);
+    return button;
+  }
+
+  function showEditor(draft, saved) {
+    const { version, revision } = draft;
+    const form = document.createElement("form");
+    form.method = "dialog";
+    form.autocomplete = "off";
+    form.setAttribute("aria-label", `${version}판 수정`);
+    form.innerHTML = `<label for="ciaEditionSummary">오늘의 핵심 (필수)<span></span></label>
+      <textarea id="ciaEditionSummary" name="summary" rows="5" required maxlength="900"></textarea>
+      <label for="ciaEditionDirection">다음 수업 방향 (필수)<span></span></label>
+      <textarea id="ciaEditionDirection" name="nextDirection" rows="5" required maxlength="1200"></textarea>
+      <div class="cia-edition-actions"><button class="cia-button cia-button--primary" type="submit">수정본 저장</button></div>`;
+    body.append(form);
+    const save = form.querySelector('[type="submit"]');
+    const preview = action("발송 미리보기", () => request("preview", { version, revision }), saved, form.lastElementChild);
+    const inputs = [...form.querySelectorAll("textarea")];
+    function update() {
+      for (const input of inputs) {
+        input.previousElementSibling.querySelector("span").textContent = `${input.value.length} / ${input.maxLength}자`;
+        input.setCustomValidity(!input.value.trim() ? "내용을 입력해 주세요." :
+          input.value.length > input.maxLength ? `${input.maxLength}자 이내로 입력해 주세요.` : "");
+      }
+      save.disabled = saved;
+      preview.disabled = !saved || inputs.some(input => !input.validity.valid);
+      preview.classList.toggle("cia-button--primary", !preview.disabled);
+      save.classList.toggle("cia-button--primary", !saved);
+    }
+    for (const input of inputs) input.value = draft[input.name];
+    update();
+    form.addEventListener("input", () => {
+      saved = false;
+      message.textContent = "저장 전 변경사항이 있어요.";
+      update();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!live() || busy || saved || !form.isConnected || !form.reportValidity()) return;
+      request("save", { version, revision, summary: editionText(inputs[0].value), nextDirection: editionText(inputs[1].value) });
+    });
+    if (saved && !preview.disabled) preview.focus();
+    else inputs[0].focus();
+  }
+
+  function showPreview(data) {
+    const { preview, draft } = data;
+    const { version, revision, memberName, lessonDate, confirmation } = preview;
+    const heading = `${memberName} · ${lessonDate} 수업 · ${version}판`;
+    const section = document.createElement("section");
+    section.className = "cia-edition-preview";
+    section.innerHTML = `<h2 tabindex="-1">발송 미리보기</h2><p>${escapeHtml(heading)}</p>
+      <p class="cia-hint">${escapeHtml(preview.staffName)} 강사 · 첨부 자료 ${preview.mediaCount}개</p>
+      <h3>오늘의 핵심</h3><p>${escapeHtml(preview.summary)}</p>
+      <h3>다음 수업 방향</h3><p>${escapeHtml(preview.nextDirection)}</p>
+      <h3>과제</h3><p>${escapeHtml(preview.homework || "없음")}</p>
+      <p class="cia-error" role="status"></p><div class="cia-edition-actions"></div>`;
+    body.append(section);
+    const controls = section.lastElementChild;
+    const notice = section.querySelector(".cia-error");
+    const expires = isoMillis(preview.expiresAt);
+    const allowed = () => preview.sendAllowed === true && expires > Date.now() && !pending.has(task.id);
+    action("다시 편집", () => {
+      clearTimeout(expiryTimer);
+      section.remove();
+      showEditor(draft, true);
+    }, false, controls);
+    const send = action("발송 확인", () => {
+      if (!allowed()) return expire();
+      const confirm = document.createElement("dialog");
+      confirm.className = "cia-edition-confirm";
+      confirm.setAttribute("aria-labelledby", "ciaConfirmTitle");
+      confirm.setAttribute("aria-describedby", "ciaConfirmTarget");
+      confirm.innerHTML = `<h1 id="ciaConfirmTitle">수정본을 발송할까요?</h1>
+        <p id="ciaConfirmTarget">${escapeHtml(heading)}</p>
+        <div class="cia-edition-actions"><button class="cia-button" type="button" autofocus>취소</button></div>`;
+      section.append(confirm);
+      confirm.addEventListener("close", () => confirm.remove(), { once: true });
+      confirm.querySelector("button").addEventListener("click", () => confirm.close());
+      action("수정본 발송", () => {
+        if (!confirm.open) return;
+        confirm.close();
+        if (!allowed()) return expire();
+        request("send", { version, revision, confirmation, confirm: true });
+      }, true, confirm.lastElementChild);
+      confirm.showModal();
+    }, true, controls);
+    function expire() {
+      section.querySelector("dialog[open]")?.close();
+      send.disabled = true;
+      notice.textContent = preview.sendAllowed ? "미리보기 유효시간이 지났어요. 다시 미리보기해 주세요." : "현재 발송할 수 없어요.";
+    }
+    if (!allowed()) expire();
+    else if (expires - Date.now() <= 2_147_483_647) expiryTimer = setTimeout(expire, expires - Date.now());
+    section.querySelector("h2").focus();
+  }
+
+  function display(data, kind, fields) {
+    const versions = editionHistory(data);
+    const latest = versions?.at(-1);
+    if (!latest) return false;
+    const draft = data.draft && { ...data.draft, summary: editionText(data.draft.summary),
+      nextDirection: editionText(data.draft.nextDirection) };
+    if ((kind === "create" && draft?.version !== fields.baseVersion + 1) ||
+        (kind === "save" && (draft?.version !== fields.version || draft.summary !== fields.summary ||
+          draft.nextDirection !== fields.nextDirection)) ||
+        (kind === "send" && (latest.version !== fields.version || latest.status === "draft"))) return false;
+    if (kind === "preview") {
+      const p = data.preview;
+      if (!p || draft?.version !== fields.version || draft.revision !== fields.revision ||
+          p.version !== fields.version || p.revision !== fields.revision || p.memberName !== task.memberName ||
+          !p.memberName || !p.staffName || !p.lessonDate || p.lessonDate !== task.date ||
+          !draft.summary || !draft.nextDirection || draft.summary.length > 900 || draft.nextDirection.length > 1200 ||
+          editionText(p.summary) !== draft.summary || editionText(p.nextDirection) !== draft.nextDirection ||
+          typeof p.homework !== "string" || !Number.isSafeInteger(p.mediaCount) || p.mediaCount < 0 ||
+          typeof p.sendAllowed !== "boolean" || !Number.isFinite(isoMillis(p.expiresAt)) ||
+          (p.sendAllowed && (typeof p.confirmation !== "string" || !p.confirmation.trim()))) return false;
+    }
+    const unresolved = pending.get(task.id);
+    if (versions.some(item => item.version === unresolved && item.status === "delivered")) pending.delete(task.id);
+    const waiting = pending.has(task.id);
+    message.textContent = waiting && (latest.version < unresolved || latest.status === "draft") ?
+      "발송 결과 확인이 필요해요. 다시 발송하지 마세요." :
+      kind === "save" ? "수정본을 저장했어요." : `${latest.version}판 · ${EDITION_STATUS[latest.status]}`;
+    body.innerHTML = `<ol class="cia-edition-history" aria-label="리포트 버전">${versions.map(item => `<li>
+      <strong>${item.version}판 · ${item.version === 1 ? "원본" : "수정본"}</strong>
+      <span>${EDITION_STATUS[item.status]}${item.status === "delivered" ? ` · ${deliveryTime(item.deliveredAt)}` : ""}</span>
+      </li>`).join("")}</ol>`;
+    if (!waiting && draft) {
+      if (kind === "preview") showPreview({ draft, preview: { ...data.preview,
+        summary: draft.summary, nextDirection: draft.nextDirection } });
+      else showEditor(draft, kind !== "create");
+    } else {
+      const controls = document.createElement("div");
+      controls.className = "cia-edition-actions";
+      body.append(controls);
+      action("상태 확인", () => request("read"), false, controls);
+      if (!waiting && latest.status === "delivered" && data.canCreate)
+        action(`${latest.version + 1}판 만들기`, () => request("create", { baseVersion: latest.version }), true, controls);
+      message.focus();
+    }
+    return true;
+  }
+
+  async function request(kind, fields = {}) {
+    if (busy || !live() || (kind !== "read" && pending.has(task.id))) return;
+    busy = true;
+    if (kind === "send") pending.set(task.id, fields.version);
+    clearTimeout(expiryTimer);
+    close.disabled = true;
+    body.replaceChildren();
+    body.setAttribute("aria-busy", "true");
+    message.textContent = { read: "상태 확인 중", create: "수정본 생성 중", save: "저장 중", preview: "미리보기 준비 중", send: "발송 요청 중" }[kind];
+    message.focus();
+    try {
+      const result = await runtime.httpsCallable(runtime.functionsClient, "managePrivateReportEdition")({
+        action: kind, recordId: task.id, ...fields,
+      });
+      if (!live()) return;
+      if (!display(result?.data, kind, fields)) throw new Error("Invalid edition state");
+    } catch {
+      if (!live()) return;
+      message.textContent = pending.has(task.id) ? "발송 결과가 불확실해요. 다시 발송하지 말고 상태를 확인해 주세요." :
+        "처리 결과를 확인하지 못했어요. 최신 상태를 확인해 주세요.";
+      body.replaceChildren();
+      action("상태 확인", () => request("read"));
+      message.focus();
+    } finally {
+      busy = false;
+      close.disabled = false;
+      body.removeAttribute("aria-busy");
+      if (!live() && panel.isConnected) dispose();
+    }
+  }
+  panel.showModal();
+  request("read");
+}
+
+function taskMarkup(task, session, index) {
+  const delivered = task.status === "delivered" && deliveryTime(task.deliveredAt);
   const actions = [["recordUrl", task.recordSubmitted ? "기록 보기" : "기록 작성", "notebook-pen"], ["surveyUrl", "설문", "file-text"], ["reportUrl", "리포트 확인", "clipboard-check"]]
     .flatMap(([field, label, icon]) => {
       const href = safeUrl(task[field]);
       return href ? [`<a class="cia-button" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${uiIcon(icon, "cia-icon")}<span>${label}</span></a>`] : [];
     });
+  if (canOpenEdition(task, session)) actions.push(`<button type="button" class="cia-button cia-edition-entry"
+      data-edition-open="${index}" aria-haspopup="dialog">${uiIcon("notebook-pen", "cia-icon")}<span>수정본 만들기</span></button>`);
   return `<li class="cia-row">
     <div class="cia-row-detail"><strong>${escapeHtml(task.memberName || "회원")}</strong>
-      <span>${escapeHtml(task.date || "날짜 확인 필요")} ${escapeHtml(task.startTime || "")}</span></div>
+      <span>${escapeHtml(task.date || "날짜 확인 필요")} ${escapeHtml(task.startTime || "")}</span>
+      ${delivered ? `<span class="cia-delivered-at">전달 · <time datetime="${escapeHtml(task.deliveredAt)}">${delivered}</time></span>` : ""}</div>
     <span class="cia-task-status">${escapeHtml(STATUS_LABELS[task.status] || "확인 필요")}</span>
     <div class="cia-task-actions">${actions.length ? actions.join("") : '<span class="cia-hint">연결된 기록 없음</span>'}</div>
   </li>`;
@@ -542,7 +819,7 @@ function renderWorkspace(content, workspace, session, view = {}) {
     throw new Error("Invalid instructor workspace");
   }
   const tasks = workspace.privateTasks.filter(task =>
-    view.filter === "records" ? task.recordSubmitted === true : view.filter === "reports" ? Boolean(safeUrl(task.reportUrl)) : true);
+    view.filter === "records" ? task.recordSubmitted === true : view.filter === "reports" ? Boolean(safeUrl(task.reportUrl)) || canOpenEdition(task, session) : true);
   const sortedTasks = [...tasks].sort((a, b) => `${b.date || ""} ${b.startTime || ""}`.localeCompare(`${a.date || ""} ${a.startTime || ""}`));
   content.innerHTML = `<header class="cia-page-heading">
     <p class="cia-eyebrow">${escapeHtml(workspace.staffName || session.staffName || "강사")} · ${escapeHtml(workspace.date)}</p>
@@ -557,8 +834,9 @@ function renderWorkspace(content, workspace, session, view = {}) {
   </div>
   <section class="cia-section" aria-labelledby="ciaTasksTitle">
     <div class="cia-section-heading"><h2 id="ciaTasksTitle">내 기록</h2><span>${tasks.length}건</span></div>
-    ${tasks.length ? `<ul class="cia-list">${sortedTasks.map(taskMarkup).join("")}</ul>` : '<p class="cia-empty">연결된 프라이빗 기록이 없습니다.</p>'}
+    ${tasks.length ? `<ul class="cia-list">${sortedTasks.map((task, index) => taskMarkup(task, session, index)).join("")}</ul>` : '<p class="cia-empty">연결된 프라이빗 기록이 없습니다.</p>'}
   </section>`;
+  return sortedTasks;
 }
 
 /** true handles/blocks the route; false leaves manager UI or the sequence store to the caller. */
@@ -646,10 +924,22 @@ export async function renderInstructorCore(runtime, session, view = {}) {
   const month = view.month || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit" });
   try {
     const response = await runtime.httpsCallable(runtime.functionsClient, "getCoreInstructorWorkspace")(month ? { month } : {});
-    if (generation !== ticket || activeSession?.session !== session || !content.isConnected) return true;
+    const current = () => generation === ticket && activeSession?.session === session && activeSession.runtime === runtime &&
+      session.role === "instructor" && session.mustChangePassword === false && Boolean(activeSession.uid) &&
+      activeSession.uid === runtime.authClient.currentUser?.uid && content.isConnected;
+    if (!current()) return true;
     const paint = (filter = view.filter || "all") => {
-      if (generation !== ticket || activeSession?.session !== session || !content.isConnected) return;
-      renderWorkspace(content, response?.data, session, { month, filter });
+      if (!current()) return;
+      closeEdition?.();
+      const tasks = renderWorkspace(content, response?.data, session, { month, filter });
+      content.querySelectorAll("[data-edition-open]").forEach(button => {
+        const task = tasks[Number(button.dataset.editionOpen)];
+        button.addEventListener("click", () => {
+          if (current() && button.isConnected && !closeEdition && canOpenEdition(task, session)) {
+            openReportEdition(content, task, runtime, current);
+          }
+        });
+      });
       content.querySelectorAll("[data-private-filter]").forEach(button => button.addEventListener("click", () => paint(button.dataset.privateFilter)));
       content.querySelector("[data-private-month]")?.addEventListener("change", event => {
         if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(event.target.value)) renderInstructorCore(runtime, session, { month: event.target.value, filter });

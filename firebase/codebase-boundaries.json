@@ -11,6 +11,7 @@
       "owns": [
         "getAlimtalkTargetValidation",
         "getMemberOperationProgress",
+        "managePrivateReportEdition",
         "processApprovedPrivateReport",
         "scheduledProcessAlimtalkQueue",
         "scheduledQueueAndSendAlimtalkDaily",
