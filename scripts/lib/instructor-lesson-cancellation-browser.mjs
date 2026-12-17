@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { buildInstructorCancellationPlan } from "./instructor-lesson-cancellation-contract.mjs";
 import { normalizeUserTicket } from "./studiomate-native-contract-source.mjs";
 
 const HOST = "https://arcpilates.studiomate.kr";
@@ -146,5 +147,50 @@ export function createInstructorCancellationBrowser(page, { includeBookingEviden
       return { accepted: true, postCount: posted ? 1 : 0 };
     } finally { armed = null; }
   }
-  return { read, disable };
+  // Read-only preview. The route remains unarmed throughout; no refund submit or confirmation.
+  async function previewRefundRecord(job, plan) {
+    const observed = buildInstructorCancellationPlan(job, await read(job), new Date(plan.plannedAt));
+    if (observed.userTicketId !== plan.userTicketId || observed.fingerprint !== plan.fingerprint) {
+      throw new Error("환불할 수강권 또는 예약이 확인 중 변경됐습니다.");
+    }
+    return previewBoundInstructorRefundDialog(page, job, observed.userTicketId);
+  }
+  return { read, disable, previewRefundRecord };
+}
+
+export async function previewBoundInstructorRefundDialog(page, job, ticketId) {
+  const ticketPanel = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: `${job.memberName}님의 수강권`, exact: true }),
+  });
+  if (await ticketPanel.count() !== 1) throw new Error("수강권 상세 화면이 하나인지 확인할 수 없습니다.");
+  const refundButton = ticketPanel.getByRole("button", { name: "환불", exact: true });
+  if (await refundButton.count() !== 1) throw new Error("정확한 수강권 환불 버튼을 찾지 못했습니다.");
+  const form = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "수강권 환불", exact: true }),
+  });
+  await refundButton.click();
+  await form.waitFor({ state: "visible" });
+  if (await form.count() !== 1) throw new Error("환불 양식이 하나인지 확인할 수 없습니다.");
+  const dismiss = form.getByRole("button", { name: "취소", exact: true });
+  try {
+    if (await form.getByRole("button", { name: "확인", exact: true }).count() !== 1
+      || await dismiss.count() !== 1) throw new Error("수강권 환불 양식이 변경됐습니다.");
+    return { userTicketId: ticketId, formOpened: true, submitted: false };
+  } finally {
+    if (await dismiss.count() === 1) await dismiss.click();
+  }
+}
+
+export function identifyInstructorRefundPaymentRow(rows, ticketId, amount, effectStartedAt) {
+  if (!nativeId(ticketId) || !Number.isSafeInteger(amount) || amount <= 0 || !Array.isArray(rows) || rows.length !== 2) return null;
+  const match = (row, kind, value) => Array.isArray(row) && row.length === 5 && row[1] === kind && row[2] === "카드"
+    && row[3] === value.toLocaleString("en-US") && row[4] === "0";
+  const issued = rows.filter(row => match(row, "발급", amount));
+  const refunds = rows.filter(row => match(row, "환불", -amount));
+  if (issued.length !== 1 || refunds.length !== 1) return null;
+  const t = raw => /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}$/.test(raw || "")
+    ? Date.parse(raw.replaceAll(".", "-").replace(" ", "T") + "+09:00") : NaN;
+  const refundedAt = t(refunds[0][0]);
+  if (!(refundedAt > t(issued[0][0])) || !(refundedAt >= Math.floor(Date.parse(effectStartedAt) / 1000) * 1000)) return null;
+  return { evidenceKey: hash([String(ticketId), refunds[0]]), refundedAt: new Date(refundedAt).toISOString() };
 }
