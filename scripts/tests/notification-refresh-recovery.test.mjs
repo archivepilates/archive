@@ -134,6 +134,26 @@ test('one readback for a recovered gap, never mistake an old report for this gap
   assert.equal(pendingGapReadback(dir, now), null);
 });
 
+test('two outages before a successful export share one snapshot, even after an incomplete comparison', t => {
+  const { state, dir } = fixture(t);
+  mkdirSync(dir);
+  const now = Date.now();
+  const gap = dt => ({ lastSuccessAt: null, firstFailureAt: new Date(now - dt - 30000).toISOString(),
+    recoveredAt: new Date(now - dt).toISOString() });
+  const a = gap(600000), b = gap(60000);
+  writeFileSync(path.join(state, 'studiomate-notification-ingress.json'), JSON.stringify({
+    recentRecoveredGaps: [gap(86400000), { ...a, payload: 'private' }, b], lastRecoveredGap: b,
+  }));
+  const report = (key, value) => writeFileSync(path.join(dir, key + '-run-apply.json'), JSON.stringify({ gapReadback: value }));
+  report('1', { ...a, status: 'incomplete' });
+  const next = pendingGapReadback(dir, now);
+  assert.deepEqual(next, { ...b, coveredGaps: [a, b] });
+  report('2', { ...b, status: 'planned_rows_matched' });
+  assert.deepEqual(pendingGapReadback(dir, now), a);
+  report('3', { ...next, status: 'review' });
+  assert.equal(pendingGapReadback(dir, now), null);
+});
+
 test('incomplete or mismatched post-import reads cannot give a clean gap verdict', () => {
   const steps = ['memberProfiles', 'reservations', 'deletedClassLogs'].map(name =>
     ({ name, exitCode: 0, stdout: { sourceImportId: 'abc', gapReadback: { planned: 2, matched: 2 } } }));

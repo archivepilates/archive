@@ -1,5 +1,6 @@
 const NORMAL_EVENT_MS = 120_000;
 const MEMBER_DOWNLOAD_TIMEOUT_MS = NORMAL_EVENT_MS + 60_000;
+const ACTIVE_EXPORT_GRACE_MS = 60_000;
 
 export class MemberDownloadError extends Error {
   constructor(reason) {
@@ -46,16 +47,31 @@ export async function confirmMemberDownload(page, button) {
       } catch { /* A detached frame is not confirmed export evidence. */ }
     },
     framenavigated(target) {
-      if (target === frame && loginPath.test(URL.parse(target.url())?.pathname)) stop("session_lost");
+      if (target !== frame) return;
+      const url = URL.parse(target.url());
+      if (url?.origin !== origin || url.pathname !== pathname) stop("session_lost");
     },
     close: () => stop("page_closed"),
     crash: () => stop("page_closed"),
   };
 
-  // One deadline covers confirmation, late event and completed transfer.
-  // Never race saveAs against the timer: a late result must not start a save.
+  // Sample before the deadline: a stalled DOM probe cannot extend it. A busy
+  // same-page export can finish the original click; never submit a second one.
+  let busy = false;
+  const probe = setTimeout(async () => {
+    if (downloading || pathname !== "/users") return;
+    try {
+      busy = await page.evaluate(() =>
+        !document.querySelector('input[type="password"]') &&
+        [...document.querySelectorAll(".el-loading-mask")].some(el => el.getClientRects().length > 0));
+    } catch { /* An unavailable page does not qualify for more time. */ }
+  }, MEMBER_DOWNLOAD_TIMEOUT_MS - 5_000);
   const normalTimer = setTimeout(() => { late = true; }, NORMAL_EVENT_MS);
-  const timer = setTimeout(() => stop(downloading ? "transfer_timeout" : "timeout"), MEMBER_DOWNLOAD_TIMEOUT_MS);
+  const expire = () => stop(downloading ? "transfer_timeout" : "timeout");
+  let timer = setTimeout(() => {
+    if (downloading || !busy) return expire();
+    timer = setTimeout(expire, ACTIVE_EXPORT_GRACE_MS);
+  }, MEMBER_DOWNLOAD_TIMEOUT_MS);
   try {
     for (const [event, handler] of Object.entries(listeners)) page.on(event, handler);
     const [event] = await Promise.race([
@@ -77,6 +93,7 @@ export async function confirmMemberDownload(page, button) {
     if (error instanceof MemberDownloadError) throw error;
     throw new MemberDownloadError(phase);
   } finally {
+    clearTimeout(probe);
     clearTimeout(normalTimer);
     clearTimeout(timer);
     for (const [event, handler] of Object.entries(listeners)) page.off(event, handler);

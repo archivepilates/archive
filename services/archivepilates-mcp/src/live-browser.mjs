@@ -183,30 +183,38 @@ export function createLiveReader({ launch = options => chromium.launchPersistent
   async function getNotifications(signal) {
     // Share a single startup allowance, including lock/setup time. Leave at least 20% for the list.
     const started = Date.now();
-    const bootDeadline = started + Math.min(24_000, Math.floor(budgetMs * 0.8));
+    const bootDeadline = started + Math.min(48_000, Math.floor(budgetMs * 0.8));
     const remaining = deadline => Math.max(1, deadline - Date.now()); // Zero disables Playwright's timeout.
     let reason = 'browser_setup';
     async function read(page) {
       checkpoint(page);
       let stage = 'navigation';
       try {
-        await page.goto(`${STUDIO_ORIGIN}/users`, { waitUntil: 'commit', timeout: remaining(bootDeadline) });
-        stage = 'load';
-        await page.waitForLoadState('domcontentloaded', { timeout: remaining(bootDeadline) });
+        const response = await page.goto(`${STUDIO_ORIGIN}/users`, { waitUntil: 'commit', timeout: remaining(bootDeadline) });
+        if (!response || response.status() >= 400) throw new Error('notification_document_unavailable');
+        // A deferred script can delay DOMContentLoaded beyond a usable live panel.
+        // Wait on the verified app itself; never navigate again or reuse saved rows.
         stage = 'app_boot';
         await page.waitForFunction(shellReady, undefined, { timeout: remaining(bootDeadline) });
         await verifyPage(page, '/users');
         checkpoint(page);
         stage = 'list_render';
-        // Keep the normal 8s list limit and reserve a short window for the DOM check.
+        // Reserve time for validation under the same overall deadline.
         await page.waitForFunction(() => {
           const aside = document.querySelector('aside.notification');
           return aside && ![...aside.querySelectorAll('.el-loading-mask')].some(e => e.getClientRects().length)
             && document.querySelectorAll('.notification__list__item h6').length > 0;
         },
-          undefined, { timeout: Math.min(8000, remaining(started + budgetMs - 500)) });
+          undefined, { timeout: Math.min(15_000, remaining(started + budgetMs - 500)) });
       } catch (error) {
         const timeout = error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT';
+        if (timeout && stage === 'app_boot') {
+          // Classify a stalled document only after the readiness check failed.
+          try { await page.waitForLoadState('domcontentloaded', { timeout: 100 }); }
+          catch (diagnostic) {
+            if (diagnostic?.name === 'TimeoutError') stage = 'load';
+          }
+        }
         const url = timeout && stage !== 'navigation' ? URL.parse(page.url()) : null;
         if (url?.origin === STUDIO_ORIGIN && /login|signin/i.test(url.pathname)) reason = 'login_required';
         else if (/^(?:page\.goto: )?net::ERR_/.test(error?.message)

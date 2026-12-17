@@ -10,6 +10,7 @@ import { collectRecentAttendance } from "../services/archive-help-member-access/
 import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs";
 import { confirmMemberDownload, MemberDownloadError, memberResponseFailure } from "./lib/studiomate-download-outcome.mjs";
 import { ensureStudioMateLoggedIn } from "./lib/studiomate-login.mjs";
+import { readStudioMateExportPage } from "./lib/studiomate-source-get.mjs";
 
 const args = new Set(process.argv.slice(2));
 const kind = valueArg("--kind") || "all";
@@ -65,7 +66,7 @@ try {
   });
   const page = await context.newPage();
   page.on("request", (request) => {
-    if (!request.url().includes("api.studiomate.kr")) return;
+    if (URL.parse(request.url())?.origin !== "https://api.studiomate.kr") return;
     capturedAuthorization = request.headers().authorization || capturedAuthorization;
   });
   if(attendanceCheck){
@@ -128,24 +129,34 @@ try {
 async function downloadMemberExcel(page) {
   let failure = "page_failed";
   try {
-    const response = await page.goto(new URL("/users", config.baseUrl).toString(), { waitUntil: "networkidle", timeout: 60000 });
+    const expected = new URL("/users", config.baseUrl);
+    const deadline = Date.now() + 75_000;
+    const response = await page.goto(expected.toString(), { waitUntil: "commit", timeout: 45_000 });
+    if (!response || new URL(page.url()).origin !== expected.origin) throw new MemberDownloadError("page_failed");
     const problem = memberResponseFailure(response?.status());
     if (problem) throw new MemberDownloadError(problem);
+    failure = "app_boot_timeout";
+    await page.waitForFunction(() => document.querySelector('.search-bar, input[type="password"]'),
+      undefined, { timeout: Math.max(1, deadline - Date.now()) });
+    if (new URL(page.url()).origin !== expected.origin) throw new MemberDownloadError("page_failed");
     await closeNoticeDialog(page);
     failure = "session_check_failed";
     await assertLoggedIn(page);
+    const current = new URL(page.url());
+    if (current.origin !== expected.origin || current.pathname !== expected.pathname) throw new MemberDownloadError("session_lost");
+    const button = locatorByText(page, /엑셀\s*다운로드|엑셀다운로드|엑셀\s*다운/i);
+    failure = "button_unavailable";
+    await button.waitFor({ state: "visible", timeout: 15_000 });
     if (result.dryRun) {
       const hasButton = await hasExcelButton(page);
-      const current = new URL(page.url());
       return {
-        ok: hasButton || await page.getByText(/회원/).first().isVisible(),
+        ok: hasButton,
         dryRun: true, currentUrl: current.origin + (current.pathname === "/users" ? "/users" : ""),
         hasExcelButton: hasButton, textHint: "", kind: "member",
       };
     }
 
     failure = "dialog_failed";
-    const button = locatorByText(page, /엑셀\s*다운로드|엑셀다운로드|엑셀\s*다운/i);
     await button.click({ timeout: 10_000 });
     await page.waitForTimeout(800);
     const download = await clickDownloadConfirmation(page);
@@ -158,9 +169,7 @@ async function downloadMemberExcel(page) {
 }
 
 async function downloadReservationExcel(page) {
-  await page.goto(config.baseUrl, { waitUntil: "networkidle", timeout: 60000 });
-  await closeNoticeDialog(page);
-  await assertLoggedIn(page);
+  await openExportDashboard(page);
   await navigateReservationHistory(page);
   const range = emergencyDateRange();
   if (result.dryRun) {
@@ -175,9 +184,7 @@ async function downloadReservationExcel(page) {
 }
 
 async function downloadDeletedClassExcel(page) {
-  await page.goto(config.baseUrl, { waitUntil: "networkidle", timeout: 60000 });
-  await closeNoticeDialog(page);
-  await assertLoggedIn(page);
+  await openExportDashboard(page);
   await navigateDeletedClasses(page);
   const range = emergencyDateRange();
   if (result.dryRun) {
@@ -189,6 +196,19 @@ async function downloadDeletedClassExcel(page) {
 
   const rows = await deletedClassRows(range);
   return saveGeneratedRows(rows, "deleted-class", `삭제된수업_${range.startDate}_${range.endDate}.xlsx`, range);
+}
+
+async function openExportDashboard(page) {
+  const expected = new URL(config.baseUrl).origin;
+  const deadline = Date.now() + 60_000;
+  const response = await page.goto(config.baseUrl, { waitUntil: "commit", timeout: 45_000 });
+  if (!response || response.status() >= 400) throw new Error("export_dashboard_unavailable");
+  await page.waitForFunction(() => document.querySelector('.search-bar, input[type="password"]'),
+    undefined, { timeout: Math.max(1, deadline - Date.now()) });
+  if (new URL(page.url()).origin !== expected) throw new Error("export_dashboard_unverified");
+  await closeNoticeDialog(page);
+  await assertLoggedIn(page);
+  if (new URL(page.url()).origin !== expected) throw new Error("export_dashboard_unverified");
 }
 
 async function navigateReservationHistory(page) {
@@ -366,34 +386,46 @@ function fetchAttendance(){
 
 async function reservationRows(range) {
   const out = [];
+  const ids = new Set();
+  let total;
   let pageNumber = 1;
   let lastPage = 1;
   do {
-    const json = await apiJson(`/staff/booking?start_date=${range.startDate}&end_date=${range.endDate}&page=${pageNumber}&limit=100`);
-    const page = json?.bookings || {};
-    const rows = Array.isArray(page.data) ? page.data : [];
-    out.push(...rows.map(reservationRow));
-    lastPage = Number(page.last_page || pageNumber);
+    const json = await apiJson(`/staff/booking?start_date=${range.startDate}&end_date=${range.endDate}&page=${pageNumber}&limit=100`, undefined, "reservations");
+    const page = json.bookings;
+    // A retry must return exactly the same traversal, not page one or a shortened result.
+    if (page.current_page !== pageNumber || !Number.isSafeInteger(page.total) || page.total < 0 ||
+        page.last_page !== Math.max(1, Math.ceil(page.total / 100)) ||
+        page.data.length !== Math.min(100, page.total - out.length) ||
+        (pageNumber > 1 && page.total !== total)) throw new Error("reservations_get_pagination");
+    total = page.total;
+    lastPage = page.last_page;
+    for (const row of page.data) {
+      const id = String(row.id ?? "");
+      if (!/^[1-9]\d*$/.test(id) || ids.has(id)) throw new Error("reservations_get_identity");
+      ids.add(id);
+      out.push(reservationRow(row));
+    }
     pageNumber += 1;
   } while (pageNumber <= lastPage);
   return out;
 }
 
 async function deletedClassRows(range) {
-  const json = await apiJson(`/staff/lecture?start_date=${range.startDate}&end_date=${range.endDate}&is_trashed=1&is_min=1`);
-  const lectures = Array.isArray(json?.lectures) ? json.lectures : [];
-  return lectures.flatMap(deletedClassRow);
+  const json = await apiJson(`/staff/lecture?start_date=${range.startDate}&end_date=${range.endDate}&is_trashed=1&is_min=1`, undefined, "deleted_classes");
+  return json.lectures.flatMap(deletedClassRow);
 }
 
-async function apiJson(pathname, signal) {
+async function apiJson(pathname, signal, stage) {
   if (!capturedAuthorization) throw new Error("StudioMate API authorization header not captured.");
-  const response = await fetch(new URL(pathname, "https://api.studiomate.kr").toString(), {
+  const get = (signal) => fetch(new URL(pathname, "https://api.studiomate.kr").toString(), {
     headers: { authorization: capturedAuthorization, accept: "application/json" },
-    ...(signal?{signal,redirect:"error"}:{}),
+    signal, redirect: "error",
   });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`StudioMate API request failed: ${response.status} ${text.slice(0, 500)}`);
-  return JSON.parse(text);
+  if (stage) return readStudioMateExportPage(get, { stage });
+  const response = await get(signal);
+  if (!response.ok) throw new Error(`StudioMate API request failed: ${response.status}`);
+  return response.json();
 }
 
 function reservationRow(booking) {
