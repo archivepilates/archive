@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test, after } from "node:test";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -21,7 +22,12 @@ type Data = Record<string, any>;
 let store: Record<string, Data>;
 let serial = Promise.resolve();
 function doc(key: string) {
-  return { key, collection: (name: string) => collection(key + "/" + name), get: async () =>
+  return { key, collection: (name: string) => collection(key + "/" + name),
+    set: async (data: Data, options: Data) => {
+      assert.equal(key, recordPath);
+      assert.equal(options.merge, true);
+      store[key] = { ...store[key], ...data };
+    }, get: async () =>
     ({ id: key.split("/").at(-1), data: () => store[key] && { ...store[key] }, exists: !!store[key], ref: { set: async () => {} } }) };
 }
 function collection(key: string) {
@@ -56,6 +62,11 @@ const db = {
           assert.ok(!store[r.key]); writes[r.key] = data;
         },
         update: (r: any, data: Data) => { assert.ok(store[r.key]); writes[r.key] = { ...store[r.key], ...data }; },
+        set: (r: any, data: Data, options: Data) => {
+          assert.equal(r.key, recordPath);
+          assert.equal(options.merge, true);
+          writes[r.key] = { ...store[r.key], ...data };
+        },
       });
       Object.assign(store, writes);
       return result;
@@ -90,7 +101,7 @@ const { PRIVATE_LESSON_REPORT_NONWELCOME_CONTRACT: template } = local("./src/ali
 const secrets = local("./src/config/secrets.ts");
 secrets.solapiApiKey.value = secrets.solapiApiSecret.value = () => "fixture";
 const { managePrivateReportEdition } = local("./src/exports/alimtalk.ts");
-const { privateLessonReportViewHandler } = local("./src/privateLessonChart/privateLessonChart.ts");
+const { privateLessonReportViewHandler, privateLessonChartApiHandler } = local("./src/privateLessonChart/privateLessonChart.ts");
 const { getCoreInstructorWorkspaceHandler } = local("./src/callable/coreInstructorAccess.ts");
 const { redirectShortLinkHandler } = local("./src/utils/shortLinks.ts");
 const templatePath = "alimtalkTemplateStates/" + template.templateId;
@@ -144,6 +155,53 @@ async function view(query: Data) {
     result.code = code; return this; }, send(body: string) { result.body = body; } });
   return result;
 }
+
+test("instructor chart checks the reviewed revision on edit and approval without altering a delivered version", async () => {
+  reset();
+  const token = "a".repeat(32);
+  secrets.privateSurveyWebhookSecret.value = () => "fixture";
+  store[requestPath].accessTokenHash = createHmac("sha256", "fixture").update(token).digest("hex");
+  async function chart(body?: Data) {
+    const result: Data = {};
+    await privateLessonChartApiHandler(body ? { method: "POST", body: { ...body, requestId: recordId, token } }
+      : { method: "GET", query: { r: recordId, t: token, mode: "post" } },
+    { set() {}, status(code: number) { result.code = code; return this; }, json(value: Data) { result.body = value; } });
+    return result;
+  }
+  store[recordPath].publicSummary = "이후 변경된 기록";
+  const locked = await chart();
+  assert.equal(locked.code, 200, locked.body.error);
+  assert.equal(locked.body.report.summary, "처음 내용");
+  assert.equal(locked.body.report.reviewRevision, "");
+
+  reset();
+  store[requestPath].accessTokenHash = createHmac("sha256", "fixture").update(token).digest("hex");
+  const record = store[recordPath];
+  for (const key of ["sentRevision", "approvedRevision", "sentReportSnapshot", "approvedReportSnapshot",
+    "privateReportTransportCandidateId", "publicReportApproval"]) delete record[key];
+  delete store["alimtalkCandidates/" + sourceId];
+  delete store[sourcePath];
+  Object.assign(record, { gptStatus: "draft_created", postRecord: { homework: "" }, publicSummary: "검토 내용", publicNextDirection: "다음 방향" });
+  const readyChart = await chart();
+  assert.equal(readyChart.code, 200, readyChart.body.error);
+  const reviewRevision = readyChart.body.report.reviewRevision;
+  assert.match(reviewRevision, /^[a-f0-9]{24}$/);
+  const edit = { action: "editReport", summary: "수정한  요약", nextDirection: "다음 방향", reviewRevision };
+  const saved = await chart(edit);
+  assert.equal(saved.code, 200, saved.body.error);
+  assert.equal(saved.body.summary, "수정한 요약");
+  assert.notEqual(saved.body.reviewRevision, reviewRevision);
+  assert.equal((await chart()).body.report.reviewRevision, saved.body.reviewRevision);
+  store[recordPath].postRecord = { homework: "다른 탭에서 수정한 과제" };
+  const before = JSON.stringify(store);
+  for (const action of ["editReport", "approveReport"]) {
+    const stale = await chart({ ...edit, action, reviewRevision: saved.body.reviewRevision });
+    assert.equal(stale.code, 409, stale.body.error);
+    assert.equal(stale.body.code, "chart_review_changed");
+  }
+  assert.equal(JSON.stringify(store), before);
+  assert.equal(posts.length, 0);
+});
 
 test("instructor workspace, concurrent confirmation, member short link, frozen original and v2/v3", async () => {
   reset();

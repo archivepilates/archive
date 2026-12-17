@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChartOwnership";
+import { currentPrivateLessonReportRevision } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonReportRevision";
 
 const requireFunctions = createRequire(new URL("../../firebase/kangsain-functions/functions/package.json", import.meta.url));
 const ts = requireFunctions("typescript");
@@ -54,6 +55,7 @@ function runtime(documents: Record<string, any>, previous: Record<string, any> =
     lessonTimeText: () => "20:00",
     latestPrivateSurveyForBooking: async () => null,
     chartReportDelivery: async () => null,
+    currentPrivateLessonReportRevision,
     mediaFilesForReport: () => [],
     renderPrivateLessonReportMessagePage: (text: string) => text,
     ensureLegacySentReportSnapshot: async (row: any) => row,
@@ -129,6 +131,7 @@ test("same-member previous report never includes another staff/studio or unbound
     plc_missing_request: record({ recordId: "plc_missing_request", requestId: "plc_missing_request", lessonDate: "2026-10-09" }),
   });
   const result = await r.publicChartRequest(request(), "post", record());
+  assert.match(result.report.reviewRevision, /^[a-f0-9]{24}$/);
   assert.equal(result.previousReport.summary, "MY PRIOR");
   assert.ok(!JSON.stringify(result).includes("OTHER STAFF SECRET"));
   assert.ok(!r.reads.includes("requests/plc_other_staff"));
