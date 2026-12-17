@@ -408,6 +408,39 @@ test("exact canonical profile identity rejects masked/invalid phone and wrong na
   assert.equal(f.writes.length, 0);
 });
 
+test("verified issuance resolves one missing link only for the cancellation", async () => {
+  for (const conflict of ["none", "duplicate", "wrongHolder", "wrongTicket", "linkRace"]) {
+    const f = fixture();
+    const path = "memberProfiles/excel_synthetic";
+    const person = clone(f.store.get(f.paths.profile));
+    delete person.studiomateMemberId;
+    f.store.delete(f.paths.profile);
+    f.store.set(path, person);
+    Object.assign(f.store.get(f.paths.job), { status: "done", currentStep: "complete",
+      completedAt: new Date().toISOString(), registrationId: f.registrationId, studioId: "5330", lessonDate: TODAY,
+      memberName: NAME, studiomateMemberId: "101", ticketId: "201" });
+    if (conflict === "duplicate") f.store.set("memberProfiles/excel_other", clone(person));
+    if (conflict === "wrongHolder") f.store.get(f.paths.job).studiomateMemberId = "102";
+    if (conflict === "wrongTicket") f.store.get(f.paths.job).ticketId = "202";
+    if (conflict === "linkRace") f.beforeTransaction(store => {
+      store.set("memberProfiles/excel_new_link", { ...person, phone: "01099999999", studiomateMemberId: "101" });
+    });
+    if (conflict === "linkRace") {
+      await assert.rejects(f.queue(), error => error.code === "INVALID_ARGUMENT");
+      assert.equal(f.writes.length, 0);
+    } else if (conflict !== "none") {
+      await rejectsWithoutWrites(f);
+    } else {
+      const receipt = await f.queue();
+      assert.equal(receipt.status, "pending");
+      assert.equal(f.store.get(f.paths.cancellation).profilePath, path);
+      assert.equal(f.store.get(f.paths.cancellation).expectedTicketId, "201");
+      assert.deepEqual(f.store.get(path), person);
+      assert.ok(f.writes.every(write => !write.path.startsWith("memberProfiles/")));
+    }
+  }
+});
+
 test("profile lookup may resolve one explicit native-ID link but never guesses ambiguous aliases", async () => {
   for (const count of [0, 1, 2]) {
     const f = fixture(); const profile = clone(f.store.get(f.paths.profile)); f.store.delete(f.paths.profile);
