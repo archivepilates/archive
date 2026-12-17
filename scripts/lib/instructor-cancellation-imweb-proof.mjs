@@ -32,3 +32,18 @@ export function assessInstructorCancellationImwebOrder(order, expected) {
   }
   return review("refund_not_confirmed");
 }
+
+// Derive the lookup strictly from the bound registration, never from an operator-entered order.
+export function expectedInstructorCancellationImwebRefund(job, registration) {
+  const order = registration?.externalOrder;
+  if (!order || registration.source?.type !== "imweb_paid_order"
+    || registration.registrationId !== job.registrationId || registration.studioId !== job.studioId
+    || registration.lessonDate !== job.lessonDate || registration.memberName !== job.memberName
+    || String(registration.memberPhone || "").replace(/\D/g, "") !== job.memberPhone
+    || registration.cancellation?.jobId !== job.jobId
+    || !/^\d{15}$/.test(order.orderNo) || !order.itemNo?.startsWith(order.orderNo + "-")
+    || registration.source.sourceId !== order.orderNo || registration.source.itemNo !== order.itemNo
+    || order.lessonDate !== job.lessonDate || order.paidAmount !== registration.ticketPrice
+    || !Number.isSafeInteger(order.paidAmount) || order.paidAmount <= 0) return null;
+  return { orderNo: order.orderNo, itemNo: order.itemNo, lessonDate: job.lessonDate, amount: order.paidAmount };
+}
