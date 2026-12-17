@@ -10,7 +10,7 @@ import { memberDispatchWindow } from "../firebase/kangsain-functions/functions/s
 import { todayKst } from "../firebase/kangsain-functions/functions/src/utils/date";
 import { createStudioMateBrowserSession } from "./lib/studiomate-browser-session.mjs";
 import { readLongAbsenceNativeHolding } from "./lib/long-absence-native-holding.mjs";
-import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover,
+import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover, longAbsenceMaintenanceCutover,
   selectLongAbsenceAfterCutover } from "./lib/long-absence-holding-activation.mjs";
 
 const ACCOUNT = "archive-codex-operator@archive-pilates.iam.gserviceaccount.com";
@@ -84,17 +84,25 @@ async function main() {
     }
     // Existing studio/status/type/date index. Maintenance has its own budget and never selects a row to send.
     const today = todayKst();
-    const stale = await candidates.where("studioId", "==", "5330").where("type", "==", "long_absence")
-      .where("status", "in", ["queued", "processing"]).where("sourceDate", "<", today)
-      .orderBy("sourceDate", "desc").limit(MAINTENANCE_LIMIT).get();
+    const maintenanceCutover = longAbsenceMaintenanceCutover();
     const maintenance: Record<string, number> = {};
-    for (const row of stale.docs) {
-      if (lifetime.signal.aborted || longAbsenceHoldingCutover() !== cutover) break;
-      const outcome = await closeStaleLongAbsenceCandidate(row.id);
-      if (outcome) maintenance[outcome] = (maintenance[outcome] || 0) + 1;
+    const maintenanceMode = maintenanceCutover == null ? "shadow" : "apply";
+    try {
+      const stale = await candidates.where("studioId", "==", "5330").where("type", "==", "long_absence")
+        .where("status", "in", ["queued", "processing"]).where("sourceDate", "<", today)
+        .orderBy("sourceDate", "desc").limit(MAINTENANCE_LIMIT).get();
+      for (const row of stale.docs) {
+        if (lifetime.signal.aborted || longAbsenceHoldingCutover() !== cutover
+          || longAbsenceMaintenanceCutover() !== maintenanceCutover) break;
+        const outcome = await closeStaleLongAbsenceCandidate(row.id, { preview: maintenanceMode === "shadow" });
+        if (outcome) maintenance[outcome] = (maintenance[outcome] || 0) + 1;
+      }
+    } catch {
+      // Observability or an unavailable maintenance index must not starve a separate confirmed same-day send.
+      maintenance.scan_failed = 1;
     }
     if (!memberDispatchWindow().allowed) {
-      console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window", maintenance }));
+      console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window", maintenanceMode, maintenance }));
       return;
     }
     const pending = candidates.where("sourceDate", "==", today).where("type", "==", "long_absence")
@@ -109,7 +117,7 @@ async function main() {
       },
     });
     if (!picked.length || lifetime.signal.aborted) {
-      console.log(JSON.stringify({ ok: true, processed: 0, maintenance, preflight, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
+      console.log(JSON.stringify({ ok: true, processed: 0, maintenanceMode, maintenance, preflight, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
         deadlineReached: lifetime.signal.aborted }));
       return;
     }
@@ -144,7 +152,7 @@ async function main() {
         else process.env[name] = value;
       }
     }
-    console.log(JSON.stringify({ ok: !totals.failed, maintenance, preflight, notClaimedReasons, totals, nativeChecks, backlog, excludedBeforeCutover,
+    console.log(JSON.stringify({ ok: !totals.failed, maintenanceMode, maintenance, preflight, notClaimedReasons, totals, nativeChecks, backlog, excludedBeforeCutover,
       deadlineReached: lifetime.signal.aborted }));
   } finally {
     clearTimeout(timer);

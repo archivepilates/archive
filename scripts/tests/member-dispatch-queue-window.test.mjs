@@ -615,8 +615,11 @@ test("prior-day maintenance expires untouched rows, isolates ambiguous rows and 
       h.db.seed(`alimtalkSends/${old}`, { ...h.row(old), status: scenario === "legacy_failed_ledger" ? "failed" : "done",
         memberId: scenario === "wrong_member" ? "999" : "100", attempts: 1, solapiMessageId: "exact-receipt" });
     assert.equal(await h.queue.closeStaleLongAbsenceCandidate(id), null);
-    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old), scenario === "untouched" ? "expired"
-      : scenario === "receipt" ? "reconciled" : "review");
+    const expected = scenario === "untouched" ? "expired" : scenario === "receipt" ? "reconciled" : "review";
+    const before = h.row(old).status;
+    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old), expected);
+    assert.equal(h.row(old).status, before, "default shadow must not mutate a live candidate");
+    assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old, { preview: false }), expected);
     assert.equal(await h.queue.closeStaleLongAbsenceCandidate(old), null);
     assert.equal(h.row(old).status, scenario === "untouched" ? "skipped" : scenario === "receipt" ? "sent" : "reviewed");
     assert.equal(h.fetches.length, 0);

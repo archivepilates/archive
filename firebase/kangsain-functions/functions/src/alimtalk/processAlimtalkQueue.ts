@@ -486,7 +486,7 @@ export async function processAlimtalkCandidate(candidateId: string): Promise<Ali
 }
 
 // This maintenance path never posts to the provider and cannot requeue an old candidate.
-export async function closeStaleLongAbsenceCandidate(candidateId: string) {
+export async function closeStaleLongAbsenceCandidate(candidateId: string, { preview = true } = {}) {
   if (!/^long_absence_[1-9]\d{0,15}_\d{4}-\d{2}-\d{2}$/.test(candidateId)) return null;
   return db.runTransaction(async tx => {
     const candidateRef = refs.alimtalkCandidate(candidateId);
@@ -504,13 +504,13 @@ export async function closeStaleLongAbsenceCandidate(candidateId: string) {
       && receipt.memberId === current.memberId && receipt.templateCode === current.templateCode
       && /^010\d{8}$/.test(normalizePhone(current.memberPhone))
       && normalizePhone(receipt.memberPhone) === normalizePhone(current.memberPhone) && receipt.createdAt) {
-      tx.update(candidateRef, { status: "sent", queueLeaseId: null, lastError: null,
+      if (!preview) tx.update(candidateRef, { status: "sent", queueLeaseId: null, lastError: null,
         reasonCode: "long_absence_provider_accepted_reconciled", dedupeKey: receipt.dedupeKey || alimtalkDedupeKey(current),
         attempts: Math.max(current.attempts || 0, receipt.attempts || 0, 1),
         sentAt: current.sentAt || receipt.createdAt, updatedAt: nowTimestamp() });
       return "reconciled" as const;
     }
-    tx.update(candidateRef, { ...patch, queuedBy: null, queueLeaseId: null, updatedAt: nowTimestamp() });
+    if (!preview) tx.update(candidateRef, { ...patch, queuedBy: null, queueLeaseId: null, updatedAt: nowTimestamp() });
     return patch.status === "skipped" ? "expired" as const : "review" as const;
   });
 }
