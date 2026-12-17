@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover, selectLongAbsenceAfterCutover,
+import { candidateCreatedAfterLongAbsenceCutover, longAbsenceHoldingCutover, longAbsenceMaintenanceCutover, selectLongAbsenceAfterCutover,
   LONG_ABSENCE_HOLDING_ACTIVATION as policy } from "../lib/long-absence-holding-activation.mjs";
 
 const now = Date.parse("2026-12-09T10:40:00.000Z");
@@ -64,4 +64,28 @@ test("scan past whole pre-cutover pages without modifying rows or exceeding four
   assert.deepEqual(result.picked.map(row => row.id), [50, 51, 52, 53]);
   assert.equal(result.excludedBeforeCutover, 50);
   assert.equal(result.backlog, true);
+});
+
+test("ineligible front rows do not starve eligible same-day candidates", async () => {
+  const rows = Array.from({length: 9}, (_, id) => ({id, data: () => ({ id, createdAt: { toMillis: () => now } })}));
+  const query = { limit: () => ({ get: async () => ({ docs: rows }) }) };
+  const result = await selectLongAbsenceAfterCutover(query, { cutover: now,
+    eligibilityIssue: data => data.id < 5 ? "not_due" : "" });
+  assert.deepEqual(result.picked.map(row => row.id), [5, 6, 7, 8]);
+  assert.deepEqual(result.preflight, { not_due: 5 });
+  assert.equal(result.backlog, false);
+});
+
+test("expired-row maintenance is shadow-only unless its own exact private marker is present", t => {
+  const { dir, state, file } = fixture(t);
+  fs.writeFileSync(file, JSON.stringify(row(now - 1)), { mode: 0o600 });
+  assert.equal(longAbsenceHoldingCutover(now, dir), now - 1);
+  assert.equal(longAbsenceMaintenanceCutover(now, dir), null);
+  const maintenance = path.join(state, "long-absence-maintenance.json");
+  fs.writeFileSync(maintenance, JSON.stringify(row(now - 1)), { mode: 0o600 });
+  assert.equal(longAbsenceMaintenanceCutover(now, dir), null);
+  fs.writeFileSync(maintenance, JSON.stringify({ policy: "long_absence_maintenance_v1", activatedAt: new Date(now - 1).toISOString() }));
+  assert.equal(longAbsenceMaintenanceCutover(now, dir), now - 1);
+  fs.chmodSync(maintenance, 0o644);
+  assert.equal(longAbsenceMaintenanceCutover(now, dir), null);
 });

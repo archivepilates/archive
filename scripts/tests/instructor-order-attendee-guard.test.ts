@@ -215,6 +215,7 @@ function harness(quantity = 2) {
         return confirmation.instructorLessonConfirmationAllocationSendabilityIssue(c);
       } },
   };
+  dependencies["./longAbsenceLifecycle"] = evaluate("alimtalk/longAbsenceLifecycle", {});
   const runtime = evaluate("alimtalk/processAlimtalkQueue", dependencies, { Date: Clock, fetch: async (url: string, options: any) => {
     assert.equal(url, "https://api.solapi.com/messages/v4/send-many/detail");
     posts.push(JSON.parse(options.body));
