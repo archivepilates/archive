@@ -9,7 +9,7 @@ import { AppError } from "../utils/errors";
 import { parseInstructorCourseInput, sameInstructorCourse, teamIntakeFields,
   type InstructorCourseInput } from "./instructorLessonTeamIntake";
 import { INSTRUCTOR_CANCELLATIONS, assertInstructorCancellationIdle, cancellationBlocksRegistration, completedInstructorLessonIssuance,
-  instructorCancellationId, parseInstructorCancellation } from "./instructorLessonCancellationPolicy";
+  instructorCancellationId, parseInstructorCancellation, instructorCancellationNeedsManualRefund, INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE } from "./instructorLessonCancellationPolicy";
 import { isInstructorLessonWaitlist, instructorLessonWaitlistFields } from "./instructorLessonWaitlist";
 import { hasVerifiedPairedInstructorBooking } from "./instructorLessonRegistrationState";
 import { hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim } from "./instructorLessonRoundCorrection";
@@ -483,6 +483,18 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
     || (input.registrationId && rows[0].registrationId !== input.registrationId)) {
     throw new AppError("INVALID_ARGUMENT", "현재 수강 명단의 정확한 회원을 다시 선택하세요.");
   }
+  const observedRegistrationId = String(rows[0].registrationId || "");
+  if (/^ilr_[a-f0-9]{24}$/.test(observedRegistrationId)) {
+    const exactInput = { ...input, registrationId: observedRegistrationId };
+    const [registration, issuance] = await Promise.all([db.doc(`${REGISTRATIONS}/${observedRegistrationId}`).get(),
+      db.doc(`${STUDIOMATE_JOBS}/${observedRegistrationId}`).get()]);
+    if (registration.data()?.source?.type === "imweb_paid_order") {
+      const message = instructorCancellationNeedsManualRefund(registration.data(), issuance.data(), exactInput, staff.studioId)
+        ? INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE
+        : "아임웹 주문과 StudioMate 발급 내역을 먼저 대조하세요. 수강권이나 예약은 변경하지 않았습니다.";
+      throw new AppError("INVALID_ARGUMENT", message);
+    }
+  }
   let profileRef = db.doc(`memberProfiles/${input.memberId}`);
   let profile = await profileRef.get();
   if (!profile.exists) {
@@ -520,6 +532,13 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
     if (current.studioId !== staff.studioId || normalizePhone(current.phone) !== phone
       || cleanText(current.name || current.memberName, 40) !== name) throw new AppError("INVALID_ARGUMENT", "회원 원본이 변경됐습니다.");
     const r = registration.data() || {};
+    if (r.source?.type === "imweb_paid_order") {
+      const message = instructorCancellationNeedsManualRefund(r, job.data(), { ...input, registrationId }, staff.studioId)
+        ? INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE
+        : "아임웹 주문과 StudioMate 발급 내역을 먼저 대조하세요. 수강권이나 예약은 변경하지 않았습니다.";
+      throw new AppError("INVALID_ARGUMENT", message);
+    }
+
     if (registration.exists && (r.studioId !== staff.studioId || normalizePhone(r.memberPhone) !== phone
       || r.lessonDate !== input.lessonDate || cancellationBlocksRegistration(r))) {
       throw new AppError("INVALID_ARGUMENT", "접수 원본이나 취소 상태가 변경됐습니다.");
