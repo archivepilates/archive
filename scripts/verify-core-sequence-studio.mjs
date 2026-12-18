@@ -206,7 +206,7 @@ function sdkRuntime(call) {
 
 const adapterSource = await fs.readFile(path.join(coreRoot, "assets/sequence-store.js"), "utf8");
 const adapterHash = createHash("sha256").update(adapterSource).digest("hex");
-const uiHashes = new Map(await Promise.all(["sequence/studio.html", "sequence/studio-ui.css", "sequence/archive-editor.css", "sequence/position-groups.js", "assets/ui-icons.js"].map(async (file) =>
+const uiHashes = new Map(await Promise.all(["sequence/studio.html", "sequence/studio-ui.css", "sequence/archive-editor.css", "sequence/archive-finished.css", "sequence/position-groups.js", "assets/ui-icons.js"].map(async (file) =>
   [file, createHash("sha256").update(await fs.readFile(path.join(coreRoot, file))).digest("hex")])));
 const { createSequenceStore } = await import(`data:text/javascript;base64,${Buffer.from(adapterSource).toString("base64")}`);
 const runtimeFor = (uid) => {
@@ -801,6 +801,21 @@ async function responsive(width) {
     assert.ok(pdf.includes(Buffer.from("/MediaBox [0 0 1200 900]")));
     await fs.writeFile(path.join(output, `sequence-${width}-text.txt`), text);
     const previewPanel = frame.getByRole("tabpanel", { name: "미리보기", exact: true });
+    const finished = previewPanel.locator(".finished-sheet");
+    await finished.getByRole("heading", { name: saved.state.title, exact: true }).waitFor();
+    assert.equal(await finished.locator(".finished-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),await frame.evaluate(()=>innerWidth<=760?1:3),"responsive completed layout");
+    const jump=finished.getByRole("link",{name:"02 메인"});
+    await jump.press("Enter");
+    assert.equal(await frame.evaluate(()=>document.activeElement.id),"finished-main");
+    const move=finished.locator(".finished-move").filter({hasText:"롤백"});
+    await move.locator("summary").press("Enter");
+    assert.equal(await move.evaluate(el=>el.open),true);
+    assert.equal(await move.getByText("명치를 뒤로 보내기").isVisible(),true);
+    const proof=previewPanel.getByText("4:3 출력 미리보기",{exact:true});
+    await proof.click();
+    await previewPanel.locator("#preview svg").first().waitFor({state:"visible"});
+    await proof.click();
+
     assert.equal(await frame.getByRole("button", { name: "예시 불러오기", exact: true }).isVisible(), false, "Preview hides the footer example");
     const fileTools = summaryControl(frame, "파일·인쇄");
     assert.equal(await fileTools.evaluate((node) => node.parentElement.open), false);
@@ -1223,6 +1238,7 @@ async function libraryPDF(width) {
         assert.ok(pdf.includes(Buffer.from(`/Title <FEFF${titleHex}>`)), "PDF metadata title must use the saved record");
         assert.ok(pdf.includes(Buffer.from("/Subtype /Image")) && pdf.includes(Buffer.from("/DCTDecode")));
         assert.ok(pdf.includes(Buffer.from(compressed.split(",")[1], "base64")), "PDF embeds the canonical compressed image bytes");
+        assert.ok(pdf.includes(Buffer.from("0.9373 0.2941 0.1373 rg")), "Existing saved note exports use the Archive orange rule");
         await fs.writeFile(path.join(output, `library-sequence-${width}-text.txt`), text);
         assert.equal(downloads.length, 1, "double click must download exactly one PDF");
         assert.deepEqual(await snapshot(frame), editorBefore, "PDF must preserve editor ID/title/revision/dirty and all input");
@@ -1450,7 +1466,9 @@ async function managerLibrary(width) {
       assert.equal(await card.getByRole('button', { name: '사본 만들기', exact: true }).count(), 0);
       await card.getByRole('button', { name: '보기', exact: true }).click();
       const dialog = frame.getByRole('dialog', { name: '시퀀스 읽기 전용' });
-      await dialog.getByRole('img', { name: '시퀀스 노트 미리보기' }).waitFor();
+      await dialog.getByRole('heading', { name: '강사 자료 102', exact: true }).waitFor();
+      assert.equal(await dialog.locator('.finished-stage').count(),3);
+      assert.equal(await dialog.getByRole('button', {name:'수정',exact:true}).count(),0);
       assert.ok(await dialog.getByText('강사 자료 102', { exact: true }).count());
       await page.screenshot({ path: path.join(output, `manager-readonly-${width}.png`), fullPage: true });
       await frame.getByRole('button', { name: '시퀀스 보기 닫기', exact: true }).click();
