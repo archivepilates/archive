@@ -220,6 +220,14 @@ test("preflight read failure performs no write and explains that nothing was req
   assert.match(a.element("instructorLessonCancellationError").textContent, /요청하지 않았습니다/);
 });
 
+test("explicit validation rejection reports no receipt and displays the server reason", async () => {
+  const a = app({ queue: () => { throw Object.assign(new Error("회원 ID 연결을 확인하세요."), { code: "functions/invalid-argument" }); } });
+  a.open(); await a.submit();
+  assert.equal(a.writes().length, 1);
+  assert.match(a.element("instructorLessonCancellationError").textContent, /취소 미접수.*회원 ID 연결/);
+  assert.doesNotMatch(a.element("instructorLessonScheduleDetail").innerHTML, /취소 접수 확인필요/);
+});
+
 test("ambiguous write responses lock the target and advise refresh instead of retry", async () => {
   for (const queue of [() => { throw new Error("deadline-exceeded"); }, () => ({}), () => ({ ok: false }), () => ({ ok: true, jobId: "job-a" })]) {
     const a = app({ queue });

@@ -42,3 +42,23 @@ export function completedInstructorLessonIssuance(job: any, registration: any): 
 export function cancellationBlocksRegistration(value: any): boolean {
   return CANCELLATION_REGISTRATION_STATUSES.has(String(value?.status || "")) || Boolean(value?.cancellation?.jobId);
 }
+
+export const INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE =
+  "아임웹 결제는 아임웹에서 환불하고, 해당 수강권의 환불은 StudioMate에서 진행하세요. 이 버튼은 수강권을 변경하지 않았습니다.";
+
+export function instructorCancellationNeedsManualRefund(registration: any, issuance: any, input: any, studioId: string): boolean {
+  const order = registration?.externalOrder;
+  const orderNo = String(order?.orderNo || "");
+  const itemNo = String(order?.itemNo || "");
+  const ticketId = String(registration?.evidence?.ticketId || "");
+  return registration?.source?.type === "imweb_paid_order"
+    && /^\d{15}$/.test(orderNo) && itemNo.startsWith(orderNo + "-")
+    && registration.source.sourceId === orderNo && registration.source.itemNo === itemNo
+    && registration.registrationId === input.registrationId && registration.studioId === studioId
+    && registration.lessonDate === input.lessonDate && order.lessonDate === input.lessonDate
+    && Number.isSafeInteger(order.paidAmount) && order.paidAmount > 0 && registration.ticketPrice === order.paidAmount
+    && completedInstructorLessonIssuance(issuance, registration)
+    && issuance.registrationId === input.registrationId && issuance.studioId === studioId && issuance.lessonDate === input.lessonDate
+    && String(issuance.studiomateMemberId) === input.memberId && /^[1-9]\d{0,15}$/.test(ticketId)
+    && String(issuance.ticketId || "") === ticketId;
+}

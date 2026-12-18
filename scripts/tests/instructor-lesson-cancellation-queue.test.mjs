@@ -622,3 +622,20 @@ test("cancelled and cancellation-pending registrations cannot be recreated or au
     assert.equal(policy.cancellationBlocksRegistration(f.store.get(f.paths.registration)), true);
   }
 });
+
+test("verified Imweb issued ticket must go to manual native refund even when profile alias is missing", async () => {
+  const f = fixture(), orderNo = "202610010123456", itemNo = orderNo + "-001";
+  Object.assign(f.store.get(f.paths.registration), {
+    source: { type: "imweb_paid_order", sourceId: orderNo, itemNo }, ticketPrice: 80000,
+    externalOrder: { orderNo, itemNo, lessonDate: TODAY, paidAmount: 80000 },
+  });
+  Object.assign(f.store.get(f.paths.job), { status: "done", currentStep: "complete", completedAt: NOW,
+    registrationId: f.registrationId, studioId: "5330", lessonDate: TODAY, studiomateMemberId: "101", ticketId: "201" });
+  const before = clone(f.store);
+  await assert.rejects(f.queue(), (e) => e.code === "INVALID_ARGUMENT" && e.message.includes("StudioMate"));
+  assert.deepEqual(f.store, before);
+  assert.equal(f.writes.length, 0);
+  f.store.delete(f.paths.profile);
+  await assert.rejects(f.queue(), (e) => e.code === "INVALID_ARGUMENT" && e.message.includes("StudioMate"));
+  assert.equal(f.writes.length, 0);
+});

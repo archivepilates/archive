@@ -8036,11 +8036,17 @@ async function handleInstructorLessonCancellationSubmit(event) {
     } catch {
       setInstructorLessonCancellationMessage("취소 요청은 접수됐지만 명단을 새로 읽지 못했습니다. 재요청하지 말고 새로고침해 주세요.", true);
     }
-  } catch {
-    if (attempted) instructorLessonCancellationReceipts.set(receiptKey, { status: "unknown" });
-    setInstructorLessonCancellationMessage(attempted
-      ? "취소 요청 결과를 확인하지 못했습니다. 재요청하지 말고 새로고침해 접수 상태를 확인하세요."
-      : "현재 명단을 확인하지 못해 취소를 요청하지 않았습니다. 새로고침 후 확인하세요.", true);
+  } catch (error) {
+    const rejected = attempted && ["functions/invalid-argument", "functions/permission-denied", "functions/unauthenticated"]
+      .includes(error?.code);
+    if (attempted && !rejected) instructorLessonCancellationReceipts.set(receiptKey, { status: "unknown" });
+    setInstructorLessonCancellationMessage(rejected
+      ? error.code === "functions/invalid-argument"
+        ? `취소 미접수 · ${String(error.message || "회원·회차·발급 내역을 확인하세요.").slice(0, 180)}`
+        : "취소 미접수 · 관리자 로그인과 취소 권한을 확인하세요."
+      : attempted
+        ? "취소 요청 결과를 확인하지 못했습니다. 재요청하지 말고 새로고침해 접수 상태를 확인하세요."
+        : "현재 명단을 확인하지 못해 취소를 요청하지 않았습니다. 새로고침 후 확인하세요.", true);
   } finally {
     instructorLessonCancellationBusy = false;
     close.disabled = false;
