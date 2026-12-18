@@ -1,5 +1,5 @@
 import { IMWEB_LESSON_POLICY as policy, INSTRUCTOR_ORDER_JOINT_HOLD_REASON, createInstructorOrderAttendeeResolution,
-  validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint, assessInstructorOrder, matchesApprovedInstructorOrderSource, createInstructorOrderSameBuyerRounds } from './imweb-instructor-order-policy.mjs';
+  validateInstructorOrderAttendeeResolution, assertInstructorOrderAttendeeFamily, orderLedgerId, orderFingerprint, assessInstructorOrder, matchesApprovedInstructorOrderSource, matchesApprovedJointInstructorExchangeSource, createInstructorOrderSameBuyerRounds } from './imweb-instructor-order-policy.mjs';
 import { registrationDocument, activeIdentities } from './imweb-instructor-orders.mjs';
 import { instructorLessonRegistrationId, normalizeInstructorLessonPhone } from './instructor-lesson-registration-contract.mjs';
 import { memberDispatchWindow } from './member-dispatch-window.mjs';
@@ -178,16 +178,22 @@ async function observeJointRoundCorrection({ db, tx, ledgerRef, data, order, app
     .filter(id => typeof id === 'string' && /^ilr_[a-f0-9]{24}$/.test(id));
   const refs = ids.map(id => collection(db, 'instructorLessonRegistrations', id));
   const rows = (await Promise.all(refs.map(ref => tx.get(ref)))).map((snap, i) => ({ ref: refs[i], row: snap.data() }));
+  const approvedFingerprint = correction?.sourceFingerprint;
+  const sourceMatches = matchesApprovedJointInstructorExchangeSource(order, approvedFingerprint);
+  // Recover only the same recorded observation that provably auto-confirmed the approved
+  // exchange. Do not clear an identity/conflict hold or an unproven source observation.
+  const lifecycleRecovery = correction?.status === 'source_changed'
+    && fingerprint !== approvedFingerprint && correction.reviewSourceFingerprint === fingerprint && sourceMatches;
   let valid = false;
-  if (correction?.policy === JOINT_ROUND_CORRECTION_POLICY && correction.status === 'verified'
+  if (correction?.policy === JOINT_ROUND_CORRECTION_POLICY && (correction.status === 'verified' || lifecycleRecovery)
     && correction.studioId === policy.studioId && correction.orderNo === orderNo
-    && correction.sourceFingerprint === fingerprint && ids.length === 2 && correction.attendees?.length === 2) {
+    && sourceMatches && ids.length === 2 && correction.attendees?.length === 2) {
     const observed = assessInstructorOrder(order, { now });
     let attendees;
     // A source fingerprint covers the exact approved Imweb exchange; verify the original allocation and both live marker rows.
     try {
       attendees = jointRoundExchangeAttendees(data, { orderNo, registrationIds: ids, fromLessonDate: correction.fromLessonDate },
-        { itemNo: correction.itemNo, price: 80000, sourceFingerprint: fingerprint,
+        { itemNo: correction.itemNo, price: 80000, sourceFingerprint: approvedFingerprint,
           memberName: observed.memberName?.replace(/\s+/g, ' '), memberPhone: observed.memberPhone });
     } catch { /* Missing or inconsistent source and allocation stays blocked. */ }
     if (attendees && observed.itemNo === correction.itemNo && observed.lessonDate === correction.toLessonDate
@@ -207,13 +213,15 @@ async function observeJointRoundCorrection({ db, tx, ledgerRef, data, order, app
       }));
       valid = !blockedByOtherClaim && destinationsClear.every(Boolean) && attendees.every(a => {
         const original = rows.find(entry => entry.row?.registrationId === a.registrationId)?.row;
-        const marker = verifiedInstructorRoundCorrection(original);
+        const marker = lifecycleRecovery && original?.roundCorrection?.status === 'source_changed'
+          ? verifiedInstructorRoundCorrection({ ...original, roundCorrection: { ...original.roundCorrection, status: 'verified' } })
+          : !lifecycleRecovery ? verifiedInstructorRoundCorrection(original) : null;
         const seat = correction.attendees.find(seat => seat?.registrationId === a.registrationId);
         return marker && seat && original.lastError === INSTRUCTOR_ORDER_JOINT_HOLD_REASON
           && normalizeInstructorLessonPhone(original.memberPhone) === a.memberPhone && original.memberName === a.memberName
           && marker.orderNo === orderNo && marker.itemNo === correction.itemNo
           && marker.attendeeResolutionKey === correction.attendeeResolutionKey && marker.fromLessonDate === correction.fromLessonDate
-          && marker.toLessonDate === correction.toLessonDate && marker.sourceFingerprint === fingerprint
+          && marker.toLessonDate === correction.toLessonDate && marker.sourceFingerprint === approvedFingerprint
           && marker.memberId === seat.memberId && marker.ticketId === seat.ticketId
           && marker.verifiedAt === correction.verifiedAt && marker.sourceObservedAt === correction.sourceObservedAt
           && Date.parse(marker.sourceObservedAt ?? marker.verifiedAt) <= now.getTime();
@@ -221,12 +229,15 @@ async function observeJointRoundCorrection({ db, tx, ledgerRef, data, order, app
     }
   }
   if (valid) {
-    if (apply && now.getTime() - Date.parse(correction.sourceObservedAt ?? correction.verifiedAt) >= policy.intervalMs) {
+    if (apply && (lifecycleRecovery || now.getTime() - Date.parse(correction.sourceObservedAt ?? correction.verifiedAt) >= policy.intervalMs)) {
       const sourceObservedAt = now.toISOString();
-      for (const { ref } of rows) tx.update(ref, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
-      tx.update(ledgerRef, { 'jointRoundCorrection.sourceObservedAt': sourceObservedAt });
+      for (const { ref } of rows) tx.update(ref, { 'roundCorrection.sourceObservedAt': sourceObservedAt,
+        ...(lifecycleRecovery ? { 'roundCorrection.status': 'verified' } : {}) });
+      tx.update(ledgerRef, { 'jointRoundCorrection.sourceObservedAt': sourceObservedAt,
+        ...(lifecycleRecovery ? { 'jointRoundCorrection.status': 'verified' } : {}) });
     }
-    return { status: 'unchanged', orderNo, roundCorrectionVerified: true };
+    return { status: 'unchanged', orderNo, roundCorrectionVerified: true,
+      ...(lifecycleRecovery ? { lifecycleRecovery: true } : {}) };
   }
   if (apply) {
     for (const { ref, row } of rows) {
