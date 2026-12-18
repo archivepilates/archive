@@ -443,6 +443,80 @@ test('joint operator and normal order replay move the exact two existing attende
   assert.deepEqual([...db.docs.keys()], [...initial.keys()]);
 });
 
+test('Imweb automatic purchase confirmation preserves the two verified seats and exact original hash', async () => {
+  const f = jointFixture(), db = fakeDb(f);
+  const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+  const { digest } = await run(f.scope);
+  await run({ ...f.scope, apply: true, digest });
+  const approved = db.docs.get(ledgerPath).jointRoundCorrection.sourceFingerprint;
+  const confirmed = structuredClone(f.imweb.order);
+  confirmed.orderStatus = 'CLOSED';
+  confirmed.sections[0].orderSectionStatus = 'EXCHANGE_PURCHASE_CONFIRMATION';
+  assert.notEqual(orderFingerprint(confirmed), approved);
+  const later = new Date(+now + policy.intervalMs);
+  const result = await importInstructorOrder(db, confirmed, { apply: true, now: later, tracked: true });
+  assert.equal(result.roundCorrectionVerified, true);
+  const ledger = db.docs.get(ledgerPath).jointRoundCorrection;
+  assert.equal(ledger.status, 'verified');
+  assert.equal(ledger.sourceFingerprint, approved);
+  assert.equal(ledger.sourceObservedAt, later.toISOString());
+  for (const id of f.scope.registrationIds) {
+    const marker = db.docs.get(roots.registration + '/' + id).roundCorrection;
+    assert.equal(marker.status, 'verified');
+    assert.equal(marker.sourceFingerprint, approved);
+    assert.equal(marker.sourceObservedAt, ledger.sourceObservedAt);
+  }
+  // A lifecycle label is not an exemption for an actual source mutation.
+  confirmed.sections[0].sectionItems[0].qty = 1;
+  assert.equal((await importInstructorOrder(db, confirmed, { apply: true, now: later, tracked: true })).status, 'review_required');
+});
+
+test('recover the exact already-reviewed lifecycle change atomically, without new jobs', async t => {
+  for (const kind of ['exact', 'source-mismatch', 'unmatched-review', 'missing-marker', 'destination-conflict']) {
+    await t.test(kind, async () => {
+      const f = jointFixture(), db = fakeDb(f);
+      const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+      const { digest } = await run(f.scope);
+      await run({ ...f.scope, apply: true, digest });
+      const ledger = db.docs.get(ledgerPath).jointRoundCorrection;
+      const confirmed = structuredClone(f.imweb.order);
+      confirmed.orderStatus = 'CLOSED';
+      confirmed.sections[0].orderSectionStatus = 'EXCHANGE_PURCHASE_CONFIRMATION';
+      if (kind === 'source-mismatch') confirmed.totalRefundPendingPrice = 80000;
+      ledger.status = 'source_changed';
+      ledger.reviewSourceFingerprint = kind === 'unmatched-review' ? 'f'.repeat(64) : orderFingerprint(confirmed);
+      for (const id of f.scope.registrationIds) db.docs.get(roots.registration + '/' + id).roundCorrection.status = 'source_changed';
+      if (kind === 'missing-marker') delete db.docs.get(roots.registration + '/' + f.scope.registrationIds[1]).roundCorrection;
+      if (kind === 'destination-conflict') db.docs.set(roots.job + '/' +
+        instructorLessonRegistrationId(studioId, f.state.rows[1].registration.memberPhone, toLessonDate), { status: 'done' });
+      const snapshot = structuredClone(db.docs);
+      const later = new Date(+now + policy.intervalMs);
+      const dry = await importInstructorOrder(db, confirmed, { apply: false, now: later, tracked: true });
+      assert.deepEqual(db.docs, snapshot);
+      const result = await importInstructorOrder(db, confirmed, { apply: true, now: later, tracked: true });
+      if (kind !== 'exact') {
+        assert.equal(dry.status, 'review_required');
+        assert.equal(result.status, 'review_required');
+        assert.equal(db.docs.get(ledgerPath).jointRoundCorrection.status, 'source_changed');
+        return;
+      }
+      assert.equal(dry.lifecycleRecovery, true);
+      assert.equal(result.lifecycleRecovery, true);
+      assert.deepEqual([...db.docs.keys()], [...snapshot.keys()]);
+      const expected = structuredClone(snapshot);
+      for (const [path, key] of [
+        [ledgerPath, 'jointRoundCorrection'], ...f.scope.registrationIds.map(id => [roots.registration + '/' + id, 'roundCorrection']),
+      ]) {
+        expected.get(path)[key].status = 'verified';
+        expected.get(path)[key].sourceObservedAt = later.toISOString();
+      }
+      assert.deepEqual(db.docs, expected);
+      assert.equal((await importInstructorOrder(db, confirmed, { apply: true, now: later, tracked: true })).roundCorrectionVerified, true);
+      assert.deepEqual(db.docs, expected);
+    });
+  }
+});
+
 test('missing ticket, single-seat provider state, altered allocation or destination conflicts hold both', async t => {
   const checks = [
     ['one seat only', f => { f.imweb.order.sections[0].sectionItems[0].qty = 1; f.imweb.itemRead.qty = f.imweb.sectionRead.sectionItems[0].qty = 1; }, 'OFFLINE_PRODUCT_OR_DESTINATION_MISMATCH'],

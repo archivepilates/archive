@@ -32,6 +32,22 @@ export function matchesApprovedInstructorOrderSource(order, approvedFingerprint)
   }
   return false;
 }
+// Imweb auto-confirms a completed, non-shipping exchange without changing its allocation.
+// Reconstruct only the immediate pre-confirmation lifecycle fields. Every other raw field,
+// including payment, refund flags, item, quantity, option and buyer, must still match.
+export function matchesApprovedJointInstructorExchangeSource(order, approvedFingerprint) {
+  if (!order || typeof order !== 'object' || !/^[a-f0-9]{64}$/.test(approvedFingerprint || '')) return false;
+  if (orderFingerprint(order) === approvedFingerprint) return true;
+  if (!['OPEN', 'CLOSED'].includes(order.orderStatus) || !Array.isArray(order.sections) || order.sections.length !== 1
+    || order.sections[0]?.orderSectionStatus !== 'EXCHANGE_PURCHASE_CONFIRMATION') return false;
+  for (const orderStatus of order.orderStatus === 'CLOSED' ? ['OPEN', 'CLOSED'] : ['OPEN']) {
+    const prior = structuredClone(order);
+    prior.orderStatus = orderStatus;
+    prior.sections[0].orderSectionStatus = 'EXCHANGE_SHIPPING_COMPLETE';
+    if (orderFingerprint(prior) === approvedFingerprint) return true;
+  }
+  return false;
+}
 export const orderLedgerId = orderNo => `imweb_${String(orderNo).replace(/[^0-9]/g, '')}`;
 export const LEGACY_PAYMENT_METHOD_REVIEW = '홈페이지 결제수단 매핑 확인필요';
 export const needsPaymentMethodReassessment = reason => reason === LEGACY_PAYMENT_METHOD_REVIEW;
