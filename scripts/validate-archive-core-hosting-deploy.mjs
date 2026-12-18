@@ -22,7 +22,7 @@ const required = [
   {
     file: "core/sequence/index.html",
     label: "sequence studio CORE entry",
-    markers: ['data-section="sequence"', 'data-sequence-studio', 'data-src="./studio.html?v=20261217-archive"', "data-auth-only-dashboard", "./sequence.css", "../assets/app.js"],
+    markers: ['data-section="sequence"', 'data-sequence-studio', 'data-src="./studio.html?v=20261218-finished"', "data-auth-only-dashboard", "./sequence.css", "../assets/app.js"],
   },
   {
     file: "core/sequence/studio.html",
@@ -33,6 +33,11 @@ const required = [
     file: "core/sequence/archive-editor.css",
     label: "ARCHIVE instructor sequence screen theme",
     markers: ["@media screen", "--sequence-ivory: #f6f2e9", "--sequence-orange: #ef4b23"],
+  },
+  {
+    file: "core/sequence/archive-finished.css",
+    label: "ARCHIVE sequence finished view",
+    markers: ["@media screen", "--finished-orange: #ef4b23", ".finished-grid"],
   },
   {
     file: "core/assets/sequence-store.js",

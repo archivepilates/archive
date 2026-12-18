@@ -21,6 +21,7 @@
 <script src="./position-groups.js?v=1"></script>
   <link rel="stylesheet" href="../assets/core-desk-theme.css?v=20261207-a41" media="screen" />
   <link rel="stylesheet" href="./archive-editor.css?v=20261217-archive" media="screen" />
+<link rel="stylesheet" href="./archive-finished.css?v=20261218" media="screen" />
 </head>
 <body>
 <header class="top"><div class="sequence-mast"><strong class="sequence-wordmark">ARCHIVE</strong><h1>시퀀스 노트</h1></div><div class="top-right"><span id="saveStatus" class="status" role="status">연결 중</span><button class="btn sm" id="newBtn">새 시퀀스</button><details class="tool-menu"><summary class="btn subtle" aria-label="시퀀스 도구" title="시퀀스 도구"><span data-note-icon="settings-2"></span></summary><div class="tool-options"><button class="btn" id="sampleBtn">체어 예시 불러오기</button><button class="btn" id="aiBtn">AI 정리 요청문</button><button class="btn" id="helpBtn">도움말·라이선스</button></div></details></div></header>
@@ -34,7 +35,7 @@
 <section class="q"><div class="qhead"><span class="qno">4</span><h2>핵심 큐</h2></div><div class="cue-row"><span>01</span><input aria-label="핵심 큐 1" id="cue0" data-cue="0" maxlength="65" placeholder="명치를 뒤로 보내요."></div><div class="cue-row"><span>02</span><input aria-label="핵심 큐 2" id="cue1" data-cue="1" maxlength="65" placeholder="등힘으로 지지면을 밀어요."></div><div class="cue-row"><span>03</span><input aria-label="핵심 큐 3" id="cue2" data-cue="2" maxlength="65" placeholder="복부힘으로 끌어와요."></div></section>
 <section class="q"><div class="qhead"><span class="qno">5</span><h2>메모</h2></div><label for="memo" class="sr-only">수업 전 확인·수정 메모</label><textarea id="memo" data-field="memo" maxlength="220" placeholder="회전 범위 확인 / 다음 수업에서 연결 동작 점검"></textarea><label class="check"><input id="sketchSpace" type="checkbox" data-field="sketchSpace">스케치·필기 공간</label></section>
 </form></div></div>
-<div id="view-preview" class="view" role="tabpanel" aria-labelledby="tab-preview"><div class="preview-tools"><div class="preview-info"><span id="previewCount"></span><span>PDF · 4:3</span></div><div class="preview-actions"><button class="btn" id="backEdit">수정</button><button class="btn main" id="pdfBtn">PDF 만들기</button></div></div><div id="previewNotice"></div><div id="pdfReady" class="export-ready"><b>PDF 준비 완료</b><div class="chips field"><a class="btn main" id="downloadPdf">PDF 저장</a><button class="btn" id="sharePdf">PDF 공유</button></div></div><div class="paper-stack" id="preview"></div><div class="exportbar"><button class="btn" id="saveRecord">내 시퀀스에 저장</button><details class="library-advanced"><summary data-testid="sequence-file-tools">파일·인쇄</summary><div class="maintenance-actions"><button class="btn" id="exportAnswer">응답 파일 저장 (.json)</button><button class="btn subtle" id="printBtn">인쇄</button></div></details></div></div>
+<div id="view-preview" class="view" role="tabpanel" aria-labelledby="tab-preview"><div class="preview-tools"><div class="preview-info"><span id="previewCount"></span><span>완성본</span></div><div class="preview-actions"><button class="btn" id="backEdit">수정</button><button class="btn main" id="pdfBtn">PDF 만들기</button></div></div><div id="previewNotice"></div><div id="pdfReady" class="export-ready"><b>PDF 준비 완료</b><div class="chips field"><a class="btn main" id="downloadPdf">PDF 저장</a><button class="btn" id="sharePdf">PDF 공유</button></div></div><div class="sequence-finished" id="finishedPreview"></div><details class="finished-proof"><summary>4:3 출력 미리보기</summary><div class="paper-stack" id="preview"></div></details><div class="exportbar"><button class="btn" id="saveRecord">내 시퀀스에 저장</button><details class="library-advanced"><summary data-testid="sequence-file-tools">파일·인쇄</summary><div class="maintenance-actions"><button class="btn" id="exportAnswer">응답 파일 저장 (.json)</button><button class="btn subtle" id="printBtn">인쇄</button></div></details></div></div>
 <div id="view-library" class="view" role="tabpanel" aria-labelledby="tab-library"><div class="preview-tools"><h2>저장한 시퀀스</h2><button class="btn main" id="newLib">새 시퀀스 만들기</button></div><div class="library-tools"><select id="libraryScope" aria-label="시퀀스 조회 범위" hidden><option value="all">전체 강사</option><option value="mine">내 시퀀스</option></select><input type="search" id="libSearch" aria-label="저장된 시퀀스 검색" placeholder="수업명, 강사, 기구, 동작명 검색"><details class="library-advanced"><summary data-testid="sequence-library-tools">불러오기·백업</summary><div class="maintenance-actions"><button class="btn" id="importBtn">응답 불러오기</button><button class="btn" id="backupBtn">최근 기록 백업</button><button class="btn" id="importLegacy">이전 브라우저 기록 가져오기</button></div></details></div><div id="library"></div><button class="btn" id="libraryMore" hidden>더 보기</button><button class="btn" id="libraryRetry" hidden>목록 다시 확인</button></div>
 </main>
 <footer class="bottombar"><div class="hint" id="bottomSummary">0개 동작</div><div class="right"><button class="btn" id="bottomSample">예시 불러오기</button><button class="btn main" id="generate">미리보기</button></div></footer>
@@ -317,12 +318,47 @@ el.innerHTML=`<div><h3>${esc(d.title||'제목 없는 노트')}</h3><p>${esc(d.eq
 el.querySelector('[data-act=open]').onclick=()=>own?switchEditor(async()=>{if(!(await flushCurrent()))return false;await openCloud(d.id);await generate();return true;}):viewForeignSequence(d.id);
 if(own){el.querySelector('[data-act=copy]').onclick=()=>switchEditor(async()=>{if(!(await flushCurrent()))return false;const version=editVersion,loaded=await cloud.get(d.id);if(!loaded)throw Error('노트를 찾지 못했습니다.');if(editVersion!==version)throw Object.assign(Error('불러오는 동안 입력이 변경됐습니다. 현재 응답을 먼저 저장하세요.'),{code:'sequence/conflict'});resetEditor({...clone(loaded.state),id:uid()});persist();changeTab('write');return flushCurrent();});el.querySelector('[data-act=delete]').onclick=()=>switchEditor(async()=>{if(!confirm('저장한 시퀀스와 사진을 삭제할까요?'))return false;if(state.id===d.id&&cloudDirty&&!(await flushCurrent()))return false;await cloud.remove(d.id,state.id===d.id?revision:d.revision);if(state.id===d.id)resetEditor(blank());notify('삭제했어요.');return true;});}
 el.querySelector('[data-act=export]').disabled=libraryPdfExports.has(d.id);el.querySelector('[data-act=export]').onclick=e=>exportLibraryPDF(d.id,e.currentTarget);$('library').appendChild(el);}switchControls();}
-async function viewForeignSequence(id){try{const loaded=await cloud.get(id);if(!loaded)throw Error('노트를 찾지 못했습니다.');await fontsReady;const dialog=document.createElement('dialog');dialog.className='sequence-readonly';dialog.setAttribute('aria-label','시퀀스 읽기 전용');dialog.innerHTML='<div class="dialog-top"><h2>시퀀스 보기</h2><button class="btn" aria-label="시퀀스 보기 닫기">닫기</button></div><div class="paper-stack"></div>';dialog.querySelector('.paper-stack').innerHTML=buildPages(validState(loaded.state)).map(page=>'<div class="paper">'+opsSVG(page)+'</div>').join('');dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.appendChild(dialog);dialog.showModal();}catch(error){notify(error.message);}}
+async function viewForeignSequence(id){try{const loaded=await cloud.get(id);if(!loaded)throw Error('노트를 찾지 못했습니다.');await fontsReady;const dialog=document.createElement('dialog');dialog.className='sequence-readonly';dialog.setAttribute('aria-label','시퀀스 읽기 전용');dialog.innerHTML='<div class="dialog-top"><h2>시퀀스 보기</h2><button class="btn" aria-label="시퀀스 보기 닫기">닫기</button></div><div class="sequence-finished"></div>';dialog.querySelector('.sequence-finished').innerHTML=finishedHTML(validState(loaded.state),'saved-finished');dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.appendChild(dialog);dialog.showModal();}catch(error){notify(error.message);}}
 $('libSearch').oninput=renderLibrary;
 const PROMPT=`아래 시퀀스 메모를 짧은 설문 응답으로 정리해줘.\n\n출력 순서:\n1. 수업명 / 사용 기구 / 수업 목표\n2. WARM UP\n3. MAIN\n4. COOL DOWN\n5. 핵심 큐 3개\n\n각 구간은 동작당 한 줄로:\n동작명 | 간단 설명 | 주요 근육·힘 | 동작 목적\n\n기준:\n- 내가 쓴 순서, 동작 이름, 큐를 보존해줘.\n- 설명은 한 문장, 근육과 목적은 짧게 써줘.\n- 메모에 없는 근육, 세팅, 반복 횟수, 수행법은 추측하지 말고 빈칸으로 둬.\n- 목적도 메모에서 확인할 수 있을 때만 넣어줘.\n- 잘 읽히지 않는 부분은 별도로 확인 질문해줘.\n- 창작한 수업 대신 내 메모를 정리해줘.\n\n내 메모:\n[여기에 직접 작성한 수업 메모를 붙여넣기]`;
 $('aiBtn').onclick=()=>{$('aiPrompt').value=PROMPT;$('aiDialog').showModal();};$('copyPrompt').onclick=async()=>{try{await navigator.clipboard.writeText(PROMPT);notify('정리 요청문을 복사했어요.');}catch(e){$('aiPrompt').select();try{document.execCommand('copy');notify('복사했어요.');}catch(e){notify('요청문을 길게 눌러 복사해주세요.');}}};
-// Common layout engine: the preview and exported PDF use the exact same coordinates.
-const PW=1200,PH=900,C={ink:'#21333e',green:'#29413b',accent:'#c75b44',muted:'#6c786f',line:'#dce0d6',paper:'#fffefa',wash:'#f3f4ee',warm:'#f7ede4'};
+// Reading view uses actual record fields. The PDF proof and export share print coordinates.
+const finishedStageNames={warm:'준비',main:'메인',cool:'마무리'};
+function finishedHTML(d,prefix){
+ const moveCount=STAGES.reduce((n,{key})=>n+d.moves[key].length,0);
+ const equipment=d.equipment==='기타'?(d.equipmentOther||'기타'):d.equipment;
+ const meta=[equipment,d.audience,d.duration?d.duration+'분':'',d.teacher,d.date,'동작 '+moveCount+'개'].filter(Boolean);
+ const counters={};let number=0;
+ for(const {key} of STAGES)counters[key]=d.moves[key].map((_,i)=>String(++number).padStart(2,'0'));
+ const renderMove=({move,index},key)=>{
+  const fields=[['동작 설명',move.description],['근육 · 힘',move.muscles],['목적',move.purpose]];
+  return `<details class="finished-move"><summary><span class="finished-number">${counters[key][index]}</span><strong>${esc(move.name||'동작명 확인 필요')}</strong></summary><dl>${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value||'확인 필요')}</dd></div>`).join('')}</dl>${move.image?`<img src="${esc(move.image)}" alt="첨부한 동작 그림">`:''}</details>`;
+ };
+ const cols=STAGES.map(({key,label},i)=>{
+  const groups=new Map((d.positions?.[key]||[]).map(g=>[g.id,g]));
+  const chunks=[];
+  d.moves[key].forEach((move,index)=>{
+   const id=groups.has(move.positionId)?move.positionId:'';
+   if(!chunks.length||chunks.at(-1).id!==id)chunks.push({id,rows:[]});
+   chunks.at(-1).rows.push({move,index});
+  });
+  const heading=prefix+'-'+key;
+  return `<section class="finished-stage" aria-labelledby="${heading}"><h3 id="${heading}" tabindex="-1"><span class="finished-number">0${i+1}</span> ${finishedStageNames[key]} <small>${label}</small><b>${d.moves[key].length}개</b></h3>${chunks.map(({id,rows})=>{
+   const group=groups.get(id);
+   const name=group?.label||'포지션 미지정';
+   return `<section class="finished-position"><header>${group?`<div class="finished-pose" aria-hidden="true">${positions.illustration(group.equipment,group.kind)}</div>`:''}<h4>${esc(name)}</h4></header>${group&&group.equipment!==d.equipment?`<p class="finished-mismatch">기구 변경 전 포지션 · ${esc(group.equipment)}</p>`:''}${rows.map(row=>renderMove(row,key)).join('')}</section>`;
+  }).join('')||'<p class="finished-empty">등록된 동작이 없어요.</p>'}</section>`;
+ }).join('');
+ const cues=d.cues.filter(c=>c.trim());
+ return `<article class="finished-sheet" aria-labelledby="${prefix}-title"><div class="finished-intro"><p class="finished-eyebrow">ARCHIVE METHOD / SEQUENCE NOTE</p><h2 id="${prefix}-title">${esc(d.title||'제목 없는 시퀀스')}</h2><ul class="finished-meta">${meta.map(v=>'<li>'+esc(v)+'</li>').join('')}</ul><div class="finished-goal"><strong>수업 목표</strong><p>${esc(d.goal||'미기재')}</p></div></div><nav class="finished-jump" aria-label="완성본 구간 바로가기">${STAGES.map(({key},i)=>`<a href="#${prefix}-${key}"><span class="finished-number">0${i+1}</span> ${finishedStageNames[key]}</a>`).join('')}</nav><div class="finished-grid">${cols}</div><div class="finished-notes"><section><p class="finished-eyebrow">KEY CUES</p><h3>핵심 큐</h3>${cues.length?`<ol>${cues.map(c=>'<li>'+esc(c)+'</li>').join('')}</ol>`:'<p>미기재</p>'}</section><section><p class="finished-eyebrow">AFTER CLASS</p><h3>수업 후 메모</h3><p>${esc(d.memo||'미기재')}</p></section></div><footer class="finished-footer"><span>${d.source?'기준: '+esc(d.source)+' · ':''}그림은 시작 자세 식별용</span><b>MOVE. NOTICE. RECORD.</b></footer></article>`;
+}
+document.addEventListener('click',event=>{
+ const link=event.target.closest('.finished-jump a');
+ if(!link)return;
+ const heading=$(link.hash.slice(1));
+ if(heading){event.preventDefault();heading.focus({preventScroll:true});heading.scrollIntoView({block:'start'});}
+});
+const PW=1200,PH=900,C={ink:'#201e19',green:'#201e19',accent:'#95331b',brand:'#ef4b23',muted:'#655e53',line:'#d8d2c6',paper:'#fffefa',wash:'#f2ede3',warm:'#f7ede4'};
 const mc=document.createElement('canvas').getContext('2d');let fontsReady;
 function fontCSS(){const style=document.createElement('style');style.textContent=Object.entries(FONTS).map(([k,f])=>`@font-face{font-family:ArchiveNote;src:url(data:font/ttf;base64,${f.bytes}) format('truetype');font-style:normal;font-weight:${k==='bold'?700:400};font-display:block}`).join('');document.head.appendChild(style);return Promise.all([document.fonts.load('400 16px ArchiveNote'),document.fonts.load('700 16px ArchiveNote')]);}
 function measure(t,size,bold=false){mc.font=`${bold?'700':'400'} ${size}px ArchiveNote`;return mc.measureText(String(t)).width;}
@@ -348,11 +384,11 @@ function splitCards(cards,maxH){
  if(chunk.length)chunks.push(chunk);return chunks;
 }
 function buildPages(d){
- const all=[];let n=0;const widths=[252,552,292],xs=[36,304,872];
- const title=d.title||'제목 없는 시퀀스';let ts=32;while(measure(title,ts,true)>805&&ts>23)ts-=1;
+ const all=[];let n=0;const widths=[324,448,324],xs=[36,376,840];
+ const title=d.title||'제목 없는 시퀀스';let ts=52;while(measure(title,ts,true)>805&&ts>38)ts-=1;
  const titleLines=wrap(title,805,ts,true),equip=d.equipment==='기타'?(d.equipmentOther||'기타'):d.equipment;
  let metaLines=[];for(const t of [[d.teacher,equip].filter(Boolean).join(' / '),[d.date,d.duration?d.duration+'분':''].filter(Boolean).join(' / '),d.audience].filter(Boolean))metaLines.push(...wrap(t,252,11));
- const ruleY=Math.max(116,70+titleLines.length*(ts+5),65+metaLines.length*16);
+ const ruleY=Math.max(120,92+(titleLines.length-1)*(ts+5)+27,75+metaLines.length*16);
  const goalLines=wrap(d.goal||'수업 목표를 입력해주세요',988,15),goalY=ruleY+25;
  const headerBottom=goalY+goalLines.length*19,contentY=headerBottom+51,contentBottom=740,maxH=contentBottom-contentY;
  if(maxH<230)throw Error('수업명·대상·목표가 길어요. 짧게 정리하면 한눈에 보기 쉬워집니다.');
@@ -364,10 +400,10 @@ function buildPages(d){
  const cueLines=d.cues.filter(x=>x.trim()).flatMap((s,i)=>wrap(s,626,13.5).map((t,j)=>(j?'     ':String(i+1).padStart(2,'0')+'  ')+t));
  const memoLines=wrap(d.memo,384,12);const longCues=cueLines.length>3,longMemo=d.memo&&memoLines.length>3,extra=longCues||longMemo,total=count+(extra?1:0);
  for(let pg=0;pg<count;pg++){
-  const ops=[];rect(ops,0,0,PW,PH,C.paper);rect(ops,36,30,27,3,C.accent);txt(ops,'ARCHIVE PILATES',75,38,12,C.ink,true);txt(ops,'SEQUENCE NOTE',965,38,11,C.muted);txt(ops,String(pg+1).padStart(2,'0')+' / '+String(total).padStart(2,'0'),1112,38,11,C.accent,true);
-  titleLines.forEach((t,i)=>txt(ops,t,36,85+i*(ts+5),ts,C.ink,true));metaLines.forEach((t,i)=>txt(ops,t,912,81+i*16,11,C.muted));
-  line(ops,36,ruleY,1164,ruleY);txt(ops,'TODAY’S INTENT',36,goalY,10,C.accent,true);goalLines.forEach((t,i)=>txt(ops,t,176,goalY+i*19,15,C.ink));
-  STAGES.forEach((s,i)=>{const x=xs[i],w=widths[i],hy=headerBottom+12;rect(ops,x,hy,w,29,i===1?C.green:C.wash);txt(ops,s.label,x+13,hy+19,12,i===1?'#ffffff':C.ink,true);const chunk=partitions[i][pg]||[];const label=chunk.length+' MOVES';txt(ops,label,x+w-15-measure(label,9),hy+19,9,i===1?'#dce4d8':C.muted);let y=contentY;
+  const ops=[];rect(ops,0,0,PW,PH,C.paper);rect(ops,36,25,1128,3,C.brand);txt(ops,'ARCHIVE PILATES / SEQUENCE NOTE',36,46,11,C.accent,true);txt(ops,String(pg+1).padStart(2,'0')+' / '+String(total).padStart(2,'0'),1112,46,11,C.accent,true);
+  titleLines.forEach((t,i)=>txt(ops,t,36,92+i*(ts+5),ts,C.ink,true));metaLines.forEach((t,i)=>txt(ops,t,912,76+i*16,11,C.muted));
+  line(ops,36,ruleY,1164,ruleY);txt(ops,'수업 목표',36,goalY,13,C.accent,true);goalLines.forEach((t,i)=>txt(ops,t,176,goalY+i*19,15,C.ink));
+  STAGES.forEach((s,i)=>{const x=xs[i],w=widths[i],hy=headerBottom+12;rect(ops,x,hy,w,29,i===1?C.green:C.wash);txt(ops,'0'+(i+1)+'  '+finishedStageNames[s.key]+'  /  '+s.label,x+13,hy+19,12,i===1?'#ffffff':C.ink,true);const chunk=partitions[i][pg]||[];const label=chunk.length+'개';txt(ops,label,x+w-15-measure(label,9),hy+19,9,i===1?'#dce4d8':C.muted);let y=contentY;
    if(!chunk.length){txt(ops,partitions[i].length?'앞 페이지에서 완료한 구간':'동작을 추가해주세요',x+14,y+26,12,C.muted);y+=60;}
    chunk.forEach(c=>{
     if(c.headingHeight){rect(ops,x,y,w,c.headingHeight-3,C.wash);c.heading.forEach((name,j)=>txt(ops,name,x+13,y+14+j*15,11,C.green,true));y+=c.headingHeight;}
@@ -388,15 +424,15 @@ function buildPages(d){
   rows.push({text:'AFTER CLASS / 수정 메모',size:12,color:C.accent,bold:true});
   wrap(d.memo,1090,17).forEach(text=>rows.push({text,size:17,color:C.ink}));
   let ops,y;
-  const startPage=()=>{ops=[];rect(ops,0,0,PW,PH,C.paper);rect(ops,36,30,27,3,C.accent);txt(ops,'ARCHIVE PILATES / CLASS NOTES',75,38,12,C.ink,true);txt(ops,'',1112,38,11,C.accent,true);y=85;titleLines.forEach(t=>{txt(ops,t,36,y,ts,C.ink,true);y+=ts+5;});y+=32;};
+  const startPage=()=>{ops=[];rect(ops,0,0,PW,PH,C.paper);rect(ops,36,25,1128,3,C.brand);txt(ops,'ARCHIVE PILATES / CLASS NOTES',36,46,11,C.accent,true);txt(ops,'',1112,46,11,C.accent,true);y=85;titleLines.forEach(t=>{txt(ops,t,36,y,ts,C.ink,true);y+=ts+5;});y+=32;};
   const finishPage=()=>{for(let ly=y+50;ly<840;ly+=30)line(ops,36,ly,1164,ly);line(ops,36,865,1164,865);txt(ops,'긴 큐와 메모를 생략 없이 보관하는 기록 페이지',36,882,10,C.muted);all.push(ops);};
   startPage();for(const row of rows){if(y>825){finishPage();startPage();}txt(ops,row.text,36,y,row.size,row.color,!!row.bold);y+=row.bold?35:25;}finishPage();
-  all.forEach((page,i)=>{const counter=page.find(o=>o.t==='text'&&o.x===1112&&o.y===38);if(counter)counter.text=String(i+1).padStart(2,'0')+' / '+String(all.length).padStart(2,'0');});
+  all.forEach((page,i)=>{const counter=page.find(o=>o.t==='text'&&o.x===1112&&o.y===46);if(counter)counter.text=String(i+1).padStart(2,'0')+' / '+String(all.length).padStart(2,'0');});
  }
  return all;
 }
 function opsSVG(ops){let s=`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-label="시퀀스 노트 미리보기"><style>text{font-family:ArchiveNote,sans-serif}</style>`;for(const o of ops){if(o.t==='rect')s+=`<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="${o.fill}"${o.stroke?` stroke="${o.stroke}" stroke-width=".7"`:''}/>`;else if(o.t==='line')s+=`<line x1="${o.x}" y1="${o.y}" x2="${o.x2}" y2="${o.y2}" stroke="${o.color}" stroke-width="${o.width}"/>`;else if(o.t==='text')s+=`<text x="${o.x}" y="${o.y}" font-size="${o.size}" fill="${o.color}" font-weight="${o.bold?700:400}">${esc(o.text)}</text>`;else if(o.t==='image')s+=`<image href="${o.data}" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" preserveAspectRatio="xMidYMid meet"/>`;}return s+'</svg>';}
-async function generate(){await fontsReady;if(state.duration&&(!/^\d+$/.test(state.duration)||+state.duration<1||+state.duration>240)){notify('수업 시간은 1~240분으로 입력해주세요.');changeTab('write');$('duration').closest('details').open=true;$('duration').focus();return false;}if(!state.title.trim()){notify('수업명을 먼저 입력해주세요.');changeTab('write');$('title').focus();return false;}if(!STAGES.some(s=>state.moves[s.key].length)){notify('동작을 하나 이상 넣어주세요.');changeTab('write');return false;}const unnamed=STAGES.flatMap(s=>state.moves[s.key]).find(m=>!m.name.trim());if(unnamed){notify('이름이 비어 있는 동작을 확인해주세요.');changeTab('write');renderStages(unnamed.id);$('n-'+unnamed.id)?.focus();return false;}try{pages=buildPages(state);$('preview').innerHTML=pages.map(ops=>'<div class="paper">'+opsSVG(ops)+'</div>').join('');$('printPages').innerHTML=pages.map(ops=>'<div>'+opsSVG(ops)+'</div>').join('');let missing=STAGES.flatMap(s=>state.moves[s.key]).filter(m=>!m.description||!m.muscles||!m.purpose).length;$('previewCount').textContent=pages.length+'페이지';$('previewNotice').innerHTML=(pages.length>1?`<div class="notice">내용을 생략하거나 글자를 과하게 줄이지 않도록 ${pages.length}페이지로 나눴어요.</div>`:'')+(missing?`<div class="notice warn">${missing}개 동작에 비어 있는 항목이 있어요. PDF에는 ‘확인 필요’로 표시해요. 그대로 필기하거나 설문에서 채워주세요.</div>`:'');changeTab('preview');window.scrollTo({top:0,behavior:'smooth'});return true;}catch(e){notify(e.message);return false;}}
+async function generate(){await fontsReady;if(state.duration&&(!/^\d+$/.test(state.duration)||+state.duration<1||+state.duration>240)){notify('수업 시간은 1~240분으로 입력해주세요.');changeTab('write');$('duration').closest('details').open=true;$('duration').focus();return false;}if(!state.title.trim()){notify('수업명을 먼저 입력해주세요.');changeTab('write');$('title').focus();return false;}if(!STAGES.some(s=>state.moves[s.key].length)){notify('동작을 하나 이상 넣어주세요.');changeTab('write');return false;}const unnamed=STAGES.flatMap(s=>state.moves[s.key]).find(m=>!m.name.trim());if(unnamed){notify('이름이 비어 있는 동작을 확인해주세요.');changeTab('write');renderStages(unnamed.id);$('n-'+unnamed.id)?.focus();return false;}try{pages=buildPages(state);$('finishedPreview').innerHTML=finishedHTML(state,'finished');$('preview').innerHTML=pages.map(ops=>'<div class="paper">'+opsSVG(ops)+'</div>').join('');$('printPages').innerHTML=pages.map(ops=>'<div>'+opsSVG(ops)+'</div>').join('');let missing=STAGES.flatMap(s=>state.moves[s.key]).filter(m=>!m.description||!m.muscles||!m.purpose).length;$('previewCount').textContent=pages.length+'페이지';$('previewNotice').innerHTML=(pages.length>1?`<div class="notice">내용을 생략하거나 글자를 과하게 줄이지 않도록 ${pages.length}페이지로 나눴어요.</div>`:'')+(missing?`<div class="notice warn">${missing}개 동작에 비어 있는 항목이 있어요. PDF에는 ‘확인 필요’로 표시해요. 그대로 필기하거나 설문에서 채워주세요.</div>`:'');changeTab('preview');window.scrollTo({top:0,behavior:'smooth'});return true;}catch(e){notify(e.message);return false;}}
 $('generate').onclick=()=>currentTab==='preview'?preparePDF():generate();$('backEdit').onclick=()=>gotoTab('write');
 function loadImage(src){return new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=src;});}
 // A small, dependency-free PDF writer with embedded Korean fonts and selectable text.
