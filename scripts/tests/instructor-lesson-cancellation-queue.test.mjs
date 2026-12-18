@@ -639,3 +639,10 @@ test("verified Imweb issued ticket must go to manual native refund even when pro
   await assert.rejects(f.queue(), (e) => e.code === "INVALID_ARGUMENT" && e.message.includes("StudioMate"));
   assert.equal(f.writes.length, 0);
 });
+
+test("Imweb-origin registration with unverified issuance never falls through to ticket disable", async () => {
+  const f=fixture();
+  f.store.get(f.paths.registration).source={type:"imweb_paid_order"};
+  await assert.rejects(f.queue(), (e)=>e.code==="INVALID_ARGUMENT" && e.message.includes("발급 내역"));
+  assert.equal(f.writes.length,0);
+});

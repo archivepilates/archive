@@ -488,8 +488,11 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
     const exactInput = { ...input, registrationId: observedRegistrationId };
     const [registration, issuance] = await Promise.all([db.doc(`${REGISTRATIONS}/${observedRegistrationId}`).get(),
       db.doc(`${STUDIOMATE_JOBS}/${observedRegistrationId}`).get()]);
-    if (instructorCancellationNeedsManualRefund(registration.data(), issuance.data(), exactInput, staff.studioId)) {
-      throw new AppError("INVALID_ARGUMENT", INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE);
+    if (registration.data()?.source?.type === "imweb_paid_order") {
+      const message = instructorCancellationNeedsManualRefund(registration.data(), issuance.data(), exactInput, staff.studioId)
+        ? INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE
+        : "아임웹 주문과 StudioMate 발급 내역을 먼저 대조하세요. 수강권이나 예약은 변경하지 않았습니다.";
+      throw new AppError("INVALID_ARGUMENT", message);
     }
   }
   let profileRef = db.doc(`memberProfiles/${input.memberId}`);
@@ -529,8 +532,11 @@ export async function operatorQueueInstructorLessonCancellationHandler(request: 
     if (current.studioId !== staff.studioId || normalizePhone(current.phone) !== phone
       || cleanText(current.name || current.memberName, 40) !== name) throw new AppError("INVALID_ARGUMENT", "회원 원본이 변경됐습니다.");
     const r = registration.data() || {};
-    if (instructorCancellationNeedsManualRefund(r, job.data(), { ...input, registrationId }, staff.studioId)) {
-      throw new AppError("INVALID_ARGUMENT", INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE);
+    if (r.source?.type === "imweb_paid_order") {
+      const message = instructorCancellationNeedsManualRefund(r, job.data(), { ...input, registrationId }, staff.studioId)
+        ? INSTRUCTOR_IMWEB_MANUAL_REFUND_MESSAGE
+        : "아임웹 주문과 StudioMate 발급 내역을 먼저 대조하세요. 수강권이나 예약은 변경하지 않았습니다.";
+      throw new AppError("INVALID_ARGUMENT", message);
     }
 
     if (registration.exists && (r.studioId !== staff.studioId || normalizePhone(r.memberPhone) !== phone
