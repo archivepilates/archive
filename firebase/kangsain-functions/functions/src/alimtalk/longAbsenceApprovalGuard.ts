@@ -1,7 +1,8 @@
 import { db } from "../config/firebase";
 import { refs } from "../firestore/refs";
-import type { AlimtalkCandidateDoc } from "../types/models";
-import { hasLongAbsenceTransportEvidence, longAbsencePriorCandidateIds, longAbsenceApprovalProfileIssue } from "./longAbsenceLifecycle";
+import type { AlimtalkCandidateDoc, MemberProfileDoc } from "../types/models";
+import { hasLongAbsenceTransportEvidence, longAbsencePriorCandidateIds } from "./longAbsenceLifecycle";
+import { normalizeRecipientPhone } from "./testRecipients";
 import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
 
 export async function longAbsenceApprovalIssue(candidate: AlimtalkCandidateDoc): Promise<string> {
@@ -13,11 +14,14 @@ export async function longAbsenceApprovalIssue(candidate: AlimtalkCandidateDoc):
     refs.memberProfile(candidate.memberId),
     ...[candidate.candidateId, ...ids].map(id => refs.alimtalkCandidate(id)),
   );
-  const profile = profileDoc.data() as import("../types/models").MemberProfileDoc | undefined;
+  const profile = profileDoc.data() as MemberProfileDoc | undefined;
   if (!profile || profile.memberId !== candidate.memberId || profile.studioId !== candidate.studioId)
     return "장기 미출석 회원 원천 없음 또는 일치하지 않음";
-  const stale = longAbsenceApprovalProfileIssue(profile.syncedAt?.toMillis?.() ?? NaN);
-  if (stale) return stale;
+  const phone = normalizeRecipientPhone(candidate.memberPhone);
+  if (!/^010\d{8}$/.test(phone) || phone !== normalizeRecipientPhone(profile.phone || ""))
+    return "장기 미출석 연락처 원천 불일치";
+  // Excel re-observes unchanged members without rewriting their syncedAt.
+  // Preserve the independent live StudioMate check at actual transport.
   for (const doc of rows) {
     const row = doc.data();
     if (!row) continue;

@@ -56,8 +56,3 @@ export function hasLongAbsenceTransportEvidence(row: PendingAbsence & { reasonCo
     || Boolean(row.attempts) || Boolean(row.sentAt) || row.longAbsenceReceiptReviewRequired === true
     || row.reasonCode === LONG_ABSENCE_TRANSPORT_REVIEW;
 }
-
-export function longAbsenceApprovalProfileIssue(syncedMs: number, now = Date.now()): string {
-  return Number.isFinite(syncedMs) && syncedMs > 0 && syncedMs <= now && now - syncedMs <= 86_400_000
-    ? "" : "장기 미출석 회원 원천 동기화가 24시간 이내인지 확인 필요";
-}
