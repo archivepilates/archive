@@ -64,7 +64,9 @@ export function isLocalImwebWriteQuotaFailure(error) {
 export function sanitizeImwebFailureDetails(value = {}) {
   value ||= {};
   const details = {};
-  if (['member_list', 'order_list', 'order_get', 'config_context', 'other_request'].includes(value.operation)) details.operation = value.operation;
+  if (['member_list', 'order_list', 'order_get', 'config_context', 'other_request', 'member_get',
+    'member_group_list', 'member_grade_list', 'member_group_members', 'site_menu', 'auth_refresh',
+    'member_group_prepare', 'member_group_update'].includes(value.operation)) details.operation = value.operation;
   if (['member_scan', 'order_scan', 'order_readback', 'point_prepare', 'point_send', 'point_verify', 'ledger_processing',
     'expiry_checkpoint', 'expiry_ledger_read', 'expiry_source_validation', 'expiry_reconcile',
     'expiry_result_validation', 'expiry_unknown_outcome', 'expiry_write', 'expiry_readback',

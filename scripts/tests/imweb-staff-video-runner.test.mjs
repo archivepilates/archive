@@ -35,6 +35,20 @@ test('proven transient reads alert on the third scheduled failure and recover on
   assert.deepEqual(f.events.map(event => event.type), ['failure', 'recovery']);
 });
 
+test('operator log keeps only safe diagnostic fields for an exact failed read', async t => {
+  const f = await fixture(t);
+  const result = await f.invoke(0, { run: async () => {
+    throw Object.assign(Error('Sanitized read failure'), {
+      code: 'IMWEB_TRANSIENT_READ_FAILED',
+      failureDetails: { operation: 'site_menu', statusCode: 503, readAttempts: 2, rawBody: 'synthetic-private' },
+    });
+  } });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.failureDetails, { operation: 'site_menu', statusCode: 503, readAttempts: 2 });
+  assert.ok(!JSON.stringify(result).includes('synthetic-private'));
+  assert.equal(f.events.length, 0);
+});
+
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'staff-video-runner-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

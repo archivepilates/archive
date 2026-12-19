@@ -39,7 +39,9 @@ export async function runStaffVideoJob({args=[],directory=STAFF_VIDEO_DIR,run=ru
       try{await observe(directory,{ok:false,errorCode:error.code||'STAFF_VIDEO_SYNC_FAILED',runFailedAt,
         transient:isTransientReadFailure(error),failureDetails:sanitizeImwebFailureDetails(error.failureDetails)},notify,now());}catch{console.error('스텝 영상권한 오류 알림 확인 실패');}
     }
+    const failureDetails=sanitizeImwebFailureDetails(error.failureDetails);
     return {ok:false,errorCode:error.code||'STAFF_VIDEO_SYNC_FAILED',
+      ...(Object.keys(failureDetails).length ? {failureDetails} : {}),
       reason:error.code==='ERR_ASSERTION'?'Staff permission validation failed':String(error.message).slice(0,180),exitCode:1};
   }
 }
