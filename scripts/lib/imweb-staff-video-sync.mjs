@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { COMMON_STAFF_ACCESS_MODE, STAFF_GRADE, STAFF_GROUP, SITE, UNIT, videoGroups, planStaffGroups,
   protectedPurchaseGroups, assertMemberPreserved } from './imweb-staff-video-policy.mjs';
 import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
-import { imwebRequestFailure, isLocalImwebWriteQuotaFailure } from './imweb-read-failure.mjs';
+import { imwebRequestFailure, isLocalImwebWriteQuotaFailure, isTransientReadFailure, sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
 import { readStudentShareLedgers, protectedStudentShareGroups, STUDENT_SHARE_SOURCES } from './imweb-student-share-policy.mjs';
 import { verifyStaffVideoAccess } from './imweb-staff-video-verification.mjs';
 import { assertCommonStaffAcl } from './imweb-staff-common-acl.mjs';
@@ -49,21 +49,53 @@ export function reconcilePendingStaffWrite(entry, member, catalog, approval, now
   delete entry.pending;
 }
 
+// Retry only the explicit native GET paths used by this worker, never token
+// refresh, a dry-run write preparation, or a submitted group mutation.
+const STAFF_READS = new Map([
+  ['member list', 'member_list'], ['member get', 'member_get'],
+  ['member groups list', 'member_group_list'], ['member grades list', 'member_grade_list'],
+  ['member groups members', 'member_group_members'], ['site menu', 'site_menu'],
+  ['order list', 'order_list'],
+]);
+
 export function staffImweb(args, { execute = execFileSync,
   pause=milliseconds=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,milliseconds) } = {}) {
-  const membershipRead=args.slice(0,3).join(' ')==='member groups members';
-  // Independent catalog verification uses many GETs; respect the provider rate window.
-  if(membershipRead)pause(1500);
-  try {
-    const result=JSON.parse(execute(path.join(os.homedir(),'.local/bin/imweb'),
-      ['--profile','default','--output','json',...(membershipRead?['--retry','1','--retry-wait-ms','60000']:[]),...args], {encoding:'utf8',timeout:membershipRead?120000:45000,
-        maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']}));
-    if(result?.error)throw result;
-    if (!result || typeof result!=='object' || Array.isArray(result)
-      || result.statusCode!==undefined && result.statusCode!==200) throw Error('Invalid Imweb envelope');
-    return result;
-  } catch(error) {
-    throw imwebRequestFailure(error,{readOnly:!args.includes('--yes'),operation:args[0]==='order'?'order_list':'other_request'});
+  const command = ['member groups', 'member grades', 'member update'].includes(args.slice(0,2).join(' '))
+    ? args.slice(0,3).join(' ') : args.slice(0,2).join(' ');
+  const read = STAFF_READS.get(command);
+  const readOnly = !!read && !args.some(arg => ['--yes', '--confirm-token', '--bulk-confirm-token', '--dry-run'].includes(arg));
+  const operation = read ?? ({
+    'config context': 'config_context', 'auth refresh': 'auth_refresh',
+    'member update groups': args.includes('--dry-run') ? 'member_group_prepare' : 'member_group_update',
+  })[command] ?? 'other_request';
+  if (readOnly && operation === 'member_group_members') pause(1500);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const result = JSON.parse(execute(path.join(os.homedir(),'.local/bin/imweb'),
+        ['--profile','default','--output','json',...args], {encoding:'utf8',timeout:45000,
+          maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']}));
+      if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        throw Object.assign(Error('Invalid Imweb envelope'), { failureKind: 'invalid_envelope' });
+      }
+      // Preserve HTTP status even when the CLI exits zero without an error object.
+      if (result.error != null || result.ok === false || result.success === false
+        || [result.statusCode, result.status_code].some(status => status !== undefined && Number(status) !== 200)) {
+        throw result;
+      }
+      return result;
+    } catch (error) {
+      const failure = imwebRequestFailure(error, { readOnly, operation });
+      failure.failureDetails = sanitizeImwebFailureDetails({ ...failure.failureDetails,
+        ...(readOnly ? { readAttempts: attempt } : {}),
+        failureKind: error instanceof SyntaxError ? 'invalid_json' : error?.failureKind ?? failure.failureDetails.failureKind,
+      });
+      if (attempt === 1 && readOnly && isTransientReadFailure(failure) && !failure.failureDetails.failureKind) {
+        // Match the previous membership GET rate-limit wait, without stacking CLI retries.
+        pause(failure.failureDetails.statusCode === 429 ? 60_000 : 2_000);
+        continue;
+      }
+      throw failure;
+    }
   }
 }
 
