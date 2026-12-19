@@ -7,7 +7,8 @@ import { nowTimestamp, todayKst } from "../utils/date";
 import { autoSendabilityIssue } from "./eligibility";
 import { isUnattemptedTicketFactDraft, rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
 import { approvalQueueEligibilityIssue, requireApprovalForLargeAlimtalkBatch } from "./approvalGate";
-import { alimtalkApprovalSnapshotKey } from "./approvalPolicy";
+import { longAbsenceApprovalIssue } from "./longAbsenceApprovalGuard";
+import { alimtalkApprovalSnapshotKey, usesAlimtalkBatchApproval } from "./approvalPolicy";
 import { alimtalkApprovalClaimIssue, approvalCandidateBinding } from "./approvalStore";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
@@ -32,6 +33,7 @@ export async function queueDailyAlimtalkCandidates(
   approvalId?: string;
   pendingApprovalIds?: string[];
   instructorLessonSample?: InstructorLessonSampleApprovalSummary;
+  longAbsenceHeldBeforeApproval?: number;
 }> {
   const studioId = input.studioId || DEFAULT_STUDIO_ID;
   const today = input.today || todayKst();
@@ -94,11 +96,31 @@ export async function queueDailyAlimtalkCandidates(
   sendable = split.other;
   blocked += split.instructorLesson.length;
 
+  // Screening the roster must not turn a previously large batch into an automatic send.
+  const preScreenApprovalCount = sendable.filter(usesAlimtalkBatchApproval).length;
+  let absenceHeld = 0;
+  const screened: AlimtalkCandidateDoc[] = [];
+  for (const candidate of sendable) {
+    const issue = candidate.type === "long_absence"
+      ? await longAbsenceApprovalIssue(candidate)
+        .catch(() => "장기 미출석 원천 조회 실패")
+      : "";
+    if (issue) {
+      // No status change: a temporary source outage must not consume eligibility.
+      absenceHeld += 1;
+      blocked += 1;
+    } else screened.push(candidate);
+  }
+  sendable = screened;
+  if (absenceHeld) logger.info("Daily long absence candidates held before approval", {
+    studioId, today, held: absenceHeld,
+  });
   const approval = await requireApprovalForLargeAlimtalkBatch({
     studioId,
     today,
     candidates: sendable,
     approvalScope: "daily",
+    preScreenApprovalCount,
   });
   if (approval.required && !approval.approved) {
     logger.info("queueDailyAlimtalkCandidates awaiting approval", {
@@ -139,6 +161,7 @@ export async function queueDailyAlimtalkCandidates(
     approvalId: approval.approvalId,
     pendingApprovalIds: approval.pendingApprovalIds,
     instructorLessonSample,
+    longAbsenceHeldBeforeApproval: absenceHeld,
   };
 }
 

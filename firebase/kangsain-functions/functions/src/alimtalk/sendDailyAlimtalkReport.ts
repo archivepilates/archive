@@ -9,6 +9,7 @@ interface QueueSummary {
   rebuilt: number;
   queued: number;
   blocked: number;
+  longAbsenceHeldBeforeApproval?: number;
   approvalRequired?: boolean;
   approvalId?: string;
 }
@@ -105,6 +106,7 @@ function buildReportBody(input: {
     `- 후보 재계산: ${input.queueSummary.rebuilt}건`,
     `- 자동 큐 전환: ${input.queueSummary.queued}건`,
     `- 자동 큐 제외/보류: ${input.queueSummary.blocked}건`,
+    `- 장기 미방문 명단 사전 보류: ${input.queueSummary.longAbsenceHeldBeforeApproval || 0}건`,
     `- 대량 발송 승인 대기: ${input.queueSummary.approvalRequired ? `예 (${input.queueSummary.approvalId || ""})` : "아니오"}`,
     `- 큐 처리: ${input.processSummary.processed}건`,
     `- 발송 성공: ${input.processSummary.sent}건`,

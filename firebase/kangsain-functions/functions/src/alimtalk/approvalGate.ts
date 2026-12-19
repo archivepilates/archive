@@ -6,13 +6,13 @@ import { db } from "../config/firebase";
 import { sendAlimtalkLogEmail } from "../google/driveDocsMailer";
 import { refs } from "../firestore/refs";
 import type { AlimtalkCandidateDoc } from "../types/models";
-import { nowTimestamp, todayKst } from "../utils/date";
+import { addDays, nowTimestamp, todayKst } from "../utils/date";
 import { autoSendabilityIssue } from "./eligibility";
 import { processAlimtalkQueue } from "./processAlimtalkQueue";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
 import { isTicketFactNotice } from "./ticketNoticePolicy";
-import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
+import { longAbsenceApprovalIssue } from "./longAbsenceApprovalGuard";
 import {
   isReservationOnlyProfile, RESERVATION_DUPLICATE_CANCELLATION,
   selectReservationOpenRecipients, verifiedReservationOpenProfileAliases,
@@ -21,6 +21,7 @@ import {
   alimtalkApprovalId,
   alimtalkApprovalSnapshotKey,
   approvalDeltaId,
+  dailyApprovalReviewIdentity,
   approvedBatchForCandidate,
   partitionApprovalCandidates,
   usesAlimtalkBatchApproval,
@@ -70,6 +71,7 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
   today: string;
   candidates: AlimtalkCandidateDoc[];
   approvalScope?: "daily" | "reservation_open";
+  preScreenApprovalCount?: number;
   reservationOpenReplacement?: { oldApprovalId: string; expectedCount: number };
 }): Promise<AlimtalkApprovalResult> {
   const approvalScope = input.approvalScope || "daily";
@@ -125,7 +127,8 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
     if (approvalScope === "reservation_open" && batches.length && !replacementId && partition.additions.length) {
       throw new Error("reservation_open_existing_cohort_review");
     }
-    if (!batches.length && partition.additions.length < APPROVAL_THRESHOLD) {
+    const mustKeepApproval = approvalScope === "daily" && (input.preScreenApprovalCount ?? 0) >= APPROVAL_THRESHOLD;
+    if (!batches.length && (!partition.additions.length || (partition.additions.length < APPROVAL_THRESHOLD && !mustKeepApproval))) {
       return {
         required: false,
         approved: true,
@@ -137,6 +140,9 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
     let createdId: string | undefined;
     if (partition.additions.length) {
       createdId = batches.length ? approvalDeltaId(rootId, partition.additions) : rootId;
+      const repeated = approvalScope === "daily" && partition.additions.some(dailyApprovalReviewIdentity)
+        ? await priorPendingReviewIdentities(tx, input.studioId, input.today)
+        : new Set<string>();
       const timestamp = nowTimestamp();
       const doc: ApprovalDoc = {
         approvalId: createdId,
@@ -148,7 +154,7 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
         targets: snapshotTargets(partition.additions),
         candidateIds: partition.additions.map((candidate) => candidate.candidateId),
         candidateCount: partition.additions.length,
-        candidateLines: partition.additions.map(candidateLine),
+        candidateLines: partition.additions.map(candidate => candidateLine(candidate, repeated.has(dailyApprovalReviewIdentity(candidate)))),
         candidateSourceDates: [...new Set(partition.additions.map((candidate) => candidate.sourceDate))],
         tokenHash: "",
         createdAt: timestamp,
@@ -274,6 +280,7 @@ export async function approveAlimtalkBatchHandler(request: Request, response: Re
       !["pending", "approved"].includes(current.status)
     )
       return null;
+    if (current.approvalScope !== "reservation_open" && current.sourceDate !== todayKst()) return null;
     if (current.approvalScope === "reservation_open") {
       if (current.status !== "pending" || current.sourceDate !== todayKst()) return null;
       try {
@@ -429,7 +436,8 @@ export async function approvalQueueEligibilityIssue(candidate: AlimtalkCandidate
     (await autoSendabilityIssue(candidate, today)) ||
     (await privateSurveySendabilityIssue(candidate)) ||
     (await renewalCandidateSendabilityIssue(candidate)) ||
-    (await longAbsenceCandidateSendabilityIssue(candidate))
+    (await longAbsenceApprovalIssue(candidate)
+      .catch(() => "장기 미출석 원천 조회 실패"))
   );
 }
 
@@ -470,10 +478,28 @@ async function sendApprovalEmail(input: {
   });
 }
 
-function candidateLine(candidate: AlimtalkCandidateDoc): string {
+async function priorPendingReviewIdentities(tx: FirebaseFirestore.Transaction, studioId: string, today: string): Promise<Set<string>> {
+  const yesterday = addDays(today, -1);
+  const batches = await readApprovalBatches(tx, alimtalkApprovalId(studioId, yesterday));
+  const targets = new Map(batches.filter(batch => batch.status === "pending" && batch.sourceDate === yesterday)
+    .flatMap(batch => batch.targets || []).filter(target => target.status === "included")
+    .map(target => [target.candidateId, target.snapshotKey]));
+  if (!targets.size || targets.size > 500) return new Set();
+  const rows = await tx.getAll(...[...targets.keys()].map(id => refs.alimtalkCandidate(id)));
+  return new Set(rows.flatMap(doc => {
+    const row = doc.data();
+    const key = row && dailyApprovalReviewIdentity(row);
+    return key && row.studioId === studioId && row.sourceDate === yesterday && row.candidateId === doc.id
+      && targets.get(doc.id) === alimtalkApprovalSnapshotKey(row) ? [key] : [];
+  }));
+}
+
+function candidateLine(candidate: AlimtalkCandidateDoc, repeated = false): string {
   const ticket = candidate.payload?.ticketName || candidate.payload?.ticket || "";
   const lessonDate = candidate.payload?.lectureDate || candidate.payload?.lessonDate || "";
-  const detail = [templateLabel(candidate.type), ticket, lessonDate].filter(Boolean).join(" / ");
+  const detail = [templateLabel(candidate.type), ticket, lessonDate,
+    candidate.type === "long_absence" ? "발송 직전 스튜디오메이트 정지 여부 확인" : "",
+    repeated ? "전일 승인 대기 명단에도 표시" : ""].filter(Boolean).join(" / ");
   return `- ${candidate.memberName} / ${detail}`;
 }
 
