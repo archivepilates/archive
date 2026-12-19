@@ -120,3 +120,16 @@ export function approvalDeltaId(rootId: string, candidates: AlimtalkCandidateDoc
   const keys = [...new Set(candidates.map(alimtalkApprovalSnapshotKey))].sort();
   return `${rootId}_delta_${createHash("sha256").update(JSON.stringify(keys)).digest("hex")}`;
 }
+
+// Display-only link to a previously reviewed cohort. Never reuse its approval.
+export function dailyApprovalReviewIdentity(candidate: AlimtalkCandidateDoc): string {
+  const payload = candidate.payload || {};
+  const source = candidate.type === "long_absence"
+    ? String(payload.lastAttendanceDate || "").trim()
+    : ["ticket_expiring", "remaining_low", "private_count_low", "private_ticket_expiring"].includes(candidate.type)
+      ? String(payload.userTicketId || payload.renewalCaseId || "").trim()
+      : "";
+  return source && candidate.studioId && candidate.memberId
+    ? JSON.stringify([candidate.studioId, candidate.memberId, candidate.type, source])
+    : "";
+}

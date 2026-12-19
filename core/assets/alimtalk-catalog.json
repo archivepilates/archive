@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "5963d94ace1034da9c741452dde145d1ab08a1fb64dd109cca5e0f2d6599f522",
+  "policyFingerprint": "5f1173a468f47ca9d23496ffa8c2ee8acfd75808c83ed12a4f0156245767c467",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -18,11 +18,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalGate.ts",
-      "sha256": "85fc90b59625850bcfa12a0dd509570757937790b1273e8cc5f649b5c0ff9c8b"
+      "sha256": "60a97aaa27c6d01b20b724bbd0aa5e37f37bdefde68db4df8bb1dcfea675d97b"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalPolicy.ts",
-      "sha256": "6a9533c124c404e8ac3aeb222e715a5efacd925ac877f4a2831405bd05ab56c3"
+      "sha256": "94193b80c39ab9b21f5126c46aa8df32965c68de1b85fb33dbfef6f2e0041908"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalStore.ts",
@@ -62,7 +62,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/queueDailyAlimtalk.ts",
-      "sha256": "57536991154c56b4ee144ee0b167804f7ec46da314759f7344e792ec013e38c1"
+      "sha256": "3d5e6846cdd7421b193aa92541e536a345e08341c4e4595704671a2f4bd3aa24"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates.ts",

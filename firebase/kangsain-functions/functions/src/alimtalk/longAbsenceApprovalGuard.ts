@@ -1,0 +1,29 @@
+import { db } from "../config/firebase";
+import { refs } from "../firestore/refs";
+import type { AlimtalkCandidateDoc } from "../types/models";
+import { hasLongAbsenceTransportEvidence, longAbsencePriorCandidateIds, longAbsenceApprovalProfileIssue } from "./longAbsenceLifecycle";
+import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
+
+export async function longAbsenceApprovalIssue(candidate: AlimtalkCandidateDoc): Promise<string> {
+  if (candidate.type !== "long_absence") return "";
+  const ids = longAbsencePriorCandidateIds(candidate.memberId, candidate.sourceDate);
+  if (!ids.length || candidate.candidateId !== `long_absence_${candidate.memberId}_${candidate.sourceDate}`)
+    return "장기 미출석 승인 대상 식별 불가";
+  const [profileDoc, ...rows] = await db.getAll(
+    refs.memberProfile(candidate.memberId),
+    ...[candidate.candidateId, ...ids].map(id => refs.alimtalkCandidate(id)),
+  );
+  const profile = profileDoc.data() as import("../types/models").MemberProfileDoc | undefined;
+  if (!profile || profile.memberId !== candidate.memberId || profile.studioId !== candidate.studioId)
+    return "장기 미출석 회원 원천 없음 또는 일치하지 않음";
+  const stale = longAbsenceApprovalProfileIssue(profile.syncedAt?.toMillis?.() ?? NaN);
+  if (stale) return stale;
+  for (const doc of rows) {
+    const row = doc.data();
+    if (!row) continue;
+    if (row.candidateId !== doc.id || row.memberId !== candidate.memberId || row.studioId !== candidate.studioId
+      || row.type !== "long_absence") return "장기 미출석 이전 후보 식별 불일치";
+    if (hasLongAbsenceTransportEvidence(row)) return "장기 미출석 최근 14일 발송 이력 확인 필요";
+  }
+  return longAbsenceCandidateSendabilityIssue(candidate);
+}

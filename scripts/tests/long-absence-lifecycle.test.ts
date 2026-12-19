@@ -31,3 +31,29 @@ test("same-day dispatch rejects known attempts and invalid or future eligibility
   assert.equal(preflight({...queued, longAbsenceReceiptReviewRequired: true}, now), "attempt_evidence_present");
   assert.equal(preflight({...queued, status: "reviewed"}, now), "state_changed");
 });
+
+import { hasLongAbsenceTransportEvidence, longAbsencePriorCandidateIds, longAbsenceApprovalProfileIssue } from "../../firebase/kangsain-functions/functions/src/alimtalk/longAbsenceLifecycle";
+
+test("approval and transport share a rolling 14-day identity window crossing years", () => {
+  const ids = longAbsencePriorCandidateIds("123", "2027-01-02");
+  assert.equal(ids.length, 14);
+  assert.equal(ids[0], "long_absence_123_2027-01-01");
+  assert.equal(ids[13], "long_absence_123_2026-12-19");
+  assert.deepEqual(longAbsencePriorCandidateIds("123", "2027-02-30"), []);
+  assert.deepEqual(longAbsencePriorCandidateIds("123/456", "2027-01-02"), []);
+});
+
+test("approval holds legacy or ambiguous attempts but does not equate an unattempted queue with a send", () => {
+  assert.equal(hasLongAbsenceTransportEvidence({ status: "queued", attempts: 0 }), false);
+  assert.equal(hasLongAbsenceTransportEvidence({ status: "processing", attempts: 0 }), true);
+  assert.equal(hasLongAbsenceTransportEvidence({ status: "reviewed", reasonCode: REVIEW }), true);
+  assert.equal(hasLongAbsenceTransportEvidence({ status: "failed", attempts: 1 }), true);
+  assert.equal(hasLongAbsenceTransportEvidence({ status: "candidate", sentAt: {} }), true);
+});
+
+test("approval holds unknown, future or stale source sync", () => {
+  const now = Date.parse("2026-12-19T02:30:00Z");
+  assert.equal(longAbsenceApprovalProfileIssue(now - 86_400_000, now), "");
+  for (const time of [NaN, 0, now - 86_400_001, now + 1])
+    assert.ok(longAbsenceApprovalProfileIssue(time, now));
+});

@@ -63,7 +63,7 @@ function candidate(id = "1", patch = {}) {
     maxAttempts: 2,
     lastError: null,
     createdAt: 1,
-    updatedAt: 1,
+    updatedAt: { value: 1, isEqual(other) { return this.value === other?.value; } },
     ...patch,
   };
 }
@@ -229,7 +229,8 @@ function harness(options = {}) {
     },
     "../utils/date": {
       todayKst: () => DATE,
-      nowTimestamp: () => ({ value: ++stamp, toMillis: () => HarnessDate.now() }),
+      addDays: (date, days) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10),
+      nowTimestamp: () => ({ value: ++stamp, toMillis: () => HarnessDate.now(), isEqual(other) { return this.value === other?.value; } }),
     },
     "../google/driveDocsMailer": {
       sendAlimtalkLogEmail: async (input) => {
@@ -242,6 +243,7 @@ function harness(options = {}) {
     "./privateSurveySendGuard": guards,
     "./renewalSendGuard": guards,
     "./longAbsenceSendGuard": guards,
+    "./longAbsenceApprovalGuard": { longAbsenceApprovalIssue: guards.longAbsenceCandidateSendabilityIssue },
     "./processAlimtalkQueue": {
       processAlimtalkQueue: async () => {
         processCalls++;
@@ -1230,4 +1232,38 @@ test("only a complete below-threshold binding permits a missing root; fresh smal
     }),
     "approval_snapshot_not_approved",
   );
+});
+
+test("daily roster screens unreliable absence before email and retains bulk approval for the smaller cohort", async () => {
+  const h = harness({longAbsenceIssue: async (item) => {
+    return item.memberId === "10" ? "기존 발송 결과 확인 필요" : "";
+  }});
+  const items = ten().map((item, i) => i === 9
+    ? {...item, memberId: "10", type: "long_absence"}
+    : item);
+  h.rebuild(items);
+  const result = await h.queue.queueDailyAlimtalkCandidates({today: DATE});
+  assert.equal(result.queued, 0);
+  assert.equal(result.approvalRequired, true);
+  assert.equal(h.store.get(approvalPath()).candidateCount, 9);
+  assert.equal(h.store.get(candidatePath(items[9].candidateId)).status, "candidate");
+});
+
+test("previous pending snapshot labels an exact repeated issuance but never approves today's batch", async () => {
+  const h = harness();
+  const set = ten().map((item, i) => i < 2
+    ? { ...item, payload: { ...item.payload, userTicketId: "T" + i } } : item);
+  const then = "2026-09-29";
+  const prior = set.slice(0, 2).map((item, i) => ({...item, candidateId: "yesterday-" + i, sourceDate: then}));
+  h.seedCandidates(prior);
+  h.store.seed(approvalPath("5330_" + then), {
+    approvalId: "5330_" + then, sourceDate: then, studioId: "5330", status: "pending", snapshotVersion: 1,
+    targets: prior.map((item, i) => ({ candidateId: item.candidateId, status: "included",
+      snapshotKey: i === 0 ? h.policy.alimtalkApprovalSnapshotKey(item) : "stale" })),
+  });
+  const result = await h.require(set);
+  assert.equal(result.approved, false);
+  const lines = h.store.get(approvalPath()).candidateLines;
+  assert.match(lines[0], /전일 승인 대기/);
+  assert.doesNotMatch(lines[1], /전일 승인 대기/);
 });
