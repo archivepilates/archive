@@ -62,11 +62,20 @@ export function renderPaidWatch(row) {
   return { pageTitle, html };
 }
 
-export function checkPaidReadback(rows) {
+export function checkPaidInputs(rows) {
   const catalog = paidCatalog();
   for (const key of ['watchPath', 'productNo', 'groupCode', 'youtubeId']) {
     requireMatch(unique(rows, r => r[key]), 'reused ' + key);
   }
+  for (const row of rows) {
+    paidLesson(row, catalog);
+    requireMatch(row.paidPage?.hidden === true, 'hidden menu required');
+  }
+}
+
+export function checkPaidReadback(rows) {
+  checkPaidInputs(rows);
+  const catalog = paidCatalog();
   for (const row of rows) {
     const { code, path, heading, pageTitle } = paidLesson(row, catalog);
     const proof = row.paidPage;
@@ -90,12 +99,13 @@ export function checkPaidReadback(rows) {
   }
 }
 
-export function verifyPaidSources(rows, run, groups, menus, { published = true } = {}) {
+export function verifyPaidSources(rows, run, groups, menus, { published = true, requireClosed = false } = {}) {
   const catalog = paidCatalog();
   for (const row of rows) {
     const item = paidLesson(row, catalog);
     const product = run(['product', 'get', String(row.productNo)]).data;
     const sub = product?.prodDigitalData?.subscribeData;
+    if (requireClosed) requireMatch(product?.prodStatus === 'nosale', 'new product must remain hidden');
     const group = groups.filter(g => g.siteCode === SITE && g.title === 'ARCHIVE METHOD ' + item.code + ' 40D');
     requireMatch(product?.siteCode === SITE && product.unitCode === UNIT && product.prodNo === row.productNo
       && product.prodType === 'subscribe' && sub?.period === 40

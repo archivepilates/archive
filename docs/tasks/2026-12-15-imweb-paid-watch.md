@@ -28,18 +28,24 @@ AR5와 AB9에서는 서로 다른 수업의 전체 시청 블록이 한 위젯 �
 
 ## 게시 후 완료 검사
 
-내 강의실 카드와 실제 구매자 주소에서 각각 다시 확인한다. 운영자·스텝, 편집 화면, 생성 파일은
-일반 구매자 검증을 대체하지 않는다. 승인된 테스트 계정만 사용하며 임시 권한은 원복한다.
-기존 complete-imweb-video-access 증거에 위의 본편 필드와 실제 관찰값을 함께 기록한다.
+2026-12-20부터 맥미니의 등록 완료 명령이 상품별로 자동 검사한다. 판매는 숨김(nosale)으로 유지한다.
+맥미니의 기존 ImwebTestMember/login.mjs와 키체인에 등록된 일반회원 ‘Codex 테스트’만 사용한다.
+이 계정의 비밀번호나 세션을 파일·환경변수에 저장하지 않는다. 오류 시 반복 로그인하지 않는다.
 
 - 최상위: siteCode, unitCode, verifiedAt(15분 이내 ISO 시각), nativePagesPublished,
-  catalogConnectionVerified, videos 배열. 각 영상은 playbackVerified, pageAccessVerified 필요.
-- 각 영상의 paidPage: hidden(메뉴 숨김), classroomTitle(카드의 수업명), classroomPath,
-  desktop 및 mobile. 각각은 role(buyer), path, pageTitle, headings 배열, watchCodes 배열,
-  players 배열, startSeconds, endSeconds, signedOut, nonBuyer를 포함한다.
-- 각 화면의 전체 위젯을 확인한다. 수업 제목·코드·재생기 각각 하나만 허용한다. 재생기 항목은
-  youtubeId, title(iframe 설명), videoTitle(실제 YouTube 제목)이다. 재생 시간이 증가해야 한다.
-  signedOut과 nonBuyer는 각각 blocked=true, mediaCount=0, exposesVideoId=false를 독립 확인한다.
+  catalogConnectionVerified, videos 배열. 새 판매 영상은 각 본편 필드와 playbackVerified=true,
+  paidPage: {"hidden":true}만 넣는다. 메뉴 숨김은 게시 후 직접 확인한다. pageAccessVerified와
+  구매자 화면 결과는 미리 선언하지 않는다. 과거 전체 증거를 넣어도 자동 검사는 생략되지 않는다.
+- PC(1440)와 모바일 Chrome 에뮬레이션(390)에서 로그아웃 차단, 미구매 카드 미노출·직접 주소 차단을
+  확인한다. 회원그룹 공용 잠금 안에서 본인과 기존 그룹을 대조하고 원복까지 한도를 확인한다.
+  상품 한 개의 40일 그룹만 임시 추가한다. 구매·결제·메시지 발송이나 기존 이용기간 변경은 없다.
+  두 화면에서 내 강의실 실제 카드로 이동해 제목·코드·재생기·본편과 재생 시간 증가를 대조한다.
+- 실패해도 finally에서 추가한 그룹만 빼고 회원 조회로 원복을 확인한다. 성공 판정은 원복 뒤 두 화면에서
+  카드와 직접 주소가 다시 차단되어야 한다. 다른 그룹이 바뀌면 덮어쓰지 말고 보류한다.
+  종료·통신 장애로 ~/archive-automation/operations/paid-test-member/pending.json이 남으면
+  새 등록을 중단하고 원장의 대상·그룹·단계와 실제 회원 상태부터 대조한다. 불명 쓰기 재전송 금지.
+  공식 CLI 전송 전 로컬 한도 차단만 동일 범위의 별도 관리자 화면으로 이어가며 자동 통과시키지 않는다.
+  완료 원장 staff-access-complete.json의 ordinaryMemberChecks에서 상품별 원복·재차단을 확인한다.
 - `node scripts/complete-imweb-video-access.mjs --ready-file=<비공개 검증 JSON>`은 실제 스텝 동기화를
   수행하는 완료 명령이다. 단순 점검에서는 실행하지 않는다. 승인된 신규 등록 작업에서만 사용하며,
   출처·권한·실제 화면·동기화 검증 실패 시 판매를 열지 않는다. 이 명령은 판매 자체를 열지 않는다.
