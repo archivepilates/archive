@@ -13,7 +13,8 @@ test("every CORE page has a structural check independent of its headings", () =>
     assert.deepEqual(missingCoreMenu(file, html), [], file);
     const rewritten = html
       .replace(/(<title\b[^>]*>)[\s\S]*?<\/title>/i, "$1바뀐 화면 제목</title>")
-      .replace(/(<h[12]\b[^>]*>)([^<]+)(<\/h[12]>)/gi, "$1새 제목$3")
+      .replace(/(<h[123]\b[^>]*>)([^<]+)(<\/h[123]>)/gi, "$1새 제목$3")
+      .replace(/(<summary>\s*<span><strong>)[^<]+/g, "$1수정한 항목")
       .replace(/(<(?:button|summary|th|legend|label)\b[^>]*>)([^<]*[가-힣][^<]*)(<\/\w+>)/g, "$1다른 문구$3");
     assert.notEqual(rewritten, html, file);
     assert.deepEqual(missingCoreMenu(file, rewritten), [], file);
@@ -44,6 +45,8 @@ test("text cannot replace real controls, correct script paths or linked destinat
   fails("sequence/", 'data-src="./studio.html', 'data-src="./missing.html');
   fails("", 'href="https://archivepilates.imweb.me/admin"', 'href="https://example.org/"');
   fails("", 'aria-controls="pricingInquiryHistoryPanel"', 'aria-controls="anotherPanel"');
+  fails("", /(id="recommendedMealProgram"[^>]*>\s*<summary>\s*<span><strong>)[^<]+/, "$1 ");
+  fails("rules/", 'href="https://arcpilates.studiomate.kr/users/create"', 'href="#"');
   fails("member-registration/", 'data-member-registration-type="renewal"', 'data-member-registration-type="first"');
   fails("recommended-meals/", /(id="mealSendButton"[^>]*>).*?<\/button>/, "$1 &nbsp; </button>");
   fails("video-analytics/", 'data-video-content-type="paid"', 'data-video-content-type="other"');

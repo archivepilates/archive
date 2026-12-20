@@ -22,7 +22,7 @@ const anchors = {
   "core/private/index.html": ["privateScopeTabs", "privateInstructorPendingList", "privateProgressList"],
   "core/recommended-meals/index.html": ["mealReviewStages", "mealSurveySummary", "mealGenerateButton"],
   "core/refunds/index.html": ["refundLookupForm", "refundCalculationForm", "refundConfirmCheck", "refundCaseList"],
-  "core/rules/index.html": ["video-watch", "social-content", "refunds"],
+  "core/rules/index.html": ["video-watch", "social-content", "refunds", "welcome", "cloud-cost", "staff-evaluation", "parking", "alimtalk"],
   "core/sequence/index.html": [],
   "core/sequence/studio.html": ["sequenceReader"],
   "core/settings/index.html": [],
@@ -98,10 +98,13 @@ export function missingCoreMenu(file, html) {
       for (const id of ["renewalPipeline", "parkingTools", "pricingInquiry", "recommendedMealProgram"]) {
         const panel = requireTag("details", { id });
         const summary = panel && page.slice(panel.end).match(/^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/)?.[1];
-        if (!summary || !hasLabel(summary)) missing.push(id + " summary");
+        // The count or hint next to the caption cannot replace the caption.
+        const caption = summary?.match(/<strong\b[^>]*>([\s\S]*?)<\/strong>/)?.[1];
+        if (!caption || !hasLabel(caption)) missing.push(id + " summary");
       }
       requireTag("button", { id: "pricingInquiryHistoryToggle", "aria-controls": "pricingInquiryHistoryPanel" }, true);
       requireTag("a", { href: "./member-registration/" }, true);
+      requireTag("a", { href: "./recommended-meals/" }, true);
       break;
     case "core/center-management/index.html":
       requireTag("section", { "data-cleaning-checklist": true });
@@ -123,6 +126,9 @@ export function missingCoreMenu(file, html) {
     }
     case "core/sequence/studio.html":
       requireTag("button", { id: "saveRecord" }, true);
+      break;
+    case "core/rules/index.html":
+      requireTag("a", { href: "https://arcpilates.studiomate.kr/users/create", target: "_blank", rel: "noopener noreferrer" }, true);
       break;
     case "core/member-registration/index.html":
       requireTag("a", { href: "https://arcpilates.studiomate.kr/users/create", target: "_blank", rel: "noopener noreferrer" }, true);

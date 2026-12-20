@@ -216,7 +216,8 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "타 강사 수업 분석 설문",
+          'id="staff-evaluation"',
+          "11개 관찰 문항",
           "instructorObservationResponses",
           "Notion 수업 분석 페이지",
         ],
@@ -962,7 +963,8 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "강사레슨 주차 사전등록",
+          'id="parking"',
+          "instructorLessonParkingPreRegistrations",
           "해당 수업일에만 유효",
           "수업 시작 20분 후 닫고",
           "저장되지 않는 전용 프리뷰 링크",
@@ -1714,8 +1716,9 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "운영규칙",
-          "수강료 문의 즉시발송",
+          'id="alimtalk"',
+          "pricingInquiryAlimtalkRequests.note",
+          "7일 안에 중복 발송하지 않습니다",
           "Notion은 읽기 전용 표시·열람용입니다. Private Session Records DB, 웹훅 승인, 예약 스케줄러는 사용하지 않습니다.",
           "업로드는 16MB 청크 기준",
           "기능 브랜치만 라이브에 배포되고 main으로 승격되지 않은 상태는 rollback",
