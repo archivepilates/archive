@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { releaseArguments, RELEASE_TARGETS, PRIVATE_ROOT, oneFileManifest,
-  privateReleaseStore, releaseTeamClassroom, PAID_WATCH_PRIVATE_ROOT } from '../release-team-261120-classroom.mjs';
+  privateReleaseStore, releaseTeamClassroom, PAID_WATCH_PRIVATE_ROOT, PAID_QA_RULES_ROOT } from '../release-team-261120-classroom.mjs';
 
 const BASE = 'a'.repeat(40), HEAD = 'b'.repeat(40);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -341,6 +341,15 @@ function virtualFs() {
   };
   return { io, nodes, handles, opened, removed };
 }
+
+test('paid member QA rule deployment is isolated to CORE rules with a distinct ledger', () => {
+  const v = virtualFs(), options = { privateRoot: PAID_QA_RULES_ROOT };
+  assert.notEqual(PAID_QA_RULES_ROOT, PAID_WATCH_PRIVATE_ROOT);
+  assert.equal(privateReleaseStore('core-rules',v.io,options).file, PAID_QA_RULES_ROOT + '/core-rules-release.json');
+  for (const target of ['rules','classroom']) {
+    assert.throws(() => privateReleaseStore(target,v.io,options), /Unknown Team release ledger/);
+  }
+});
 
 test('paid page fixes have a separate ledger and cannot target the compatibility site', () => {
   const options = { privateRoot: PAID_WATCH_PRIVATE_ROOT };
