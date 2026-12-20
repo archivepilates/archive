@@ -10,6 +10,7 @@ echo "== ARCHIVE CORE live deploy: guard =="
 node scripts/validate-release-branch-state.mjs --require-origin-main
 npm run validate:live-release-rollback-guards
 npm run validate:archive-core-hosting
+node --test scripts/tests/core-home-work-guard.test.mjs
 npm run validate:ticket-liability-price
 npm run verify:archive-core-responsive
 node scripts/write-release-manifest.mjs --surface core
@@ -34,8 +35,7 @@ curl -fsSL https://core.archivepilates.com/messages/ -o "$TMP_DIR/messages.html"
 curl -fsSL https://core.archivepilates.com/staff/ -o "$TMP_DIR/staff.html"
 curl -fsSL https://core.archivepilates.com/automation/ -o "$TMP_DIR/automation.html"
 curl -fsSL https://core.archivepilates.com/rules/ -o "$TMP_DIR/rules.html"
-grep -q "오늘 처리할 일" "$TMP_DIR/core.html"
-grep -q "homeDecisionList" "$TMP_DIR/core.html"
+node scripts/validate-core-home-work.mjs "$TMP_DIR/core.html"
 grep -q "재등록 관리" "$TMP_DIR/core.html"
 grep -q "renewalPipelineList" "$TMP_DIR/core.html"
 grep -q "renewalCandidateRows" "$TMP_DIR/app.js"

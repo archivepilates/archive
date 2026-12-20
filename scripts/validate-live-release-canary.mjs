@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { missingCoreHomeWork } from "./validate-core-home-work.mjs";
 
 const args = process.argv.slice(2);
 const surfaces = valuesFor("--surface");
@@ -127,6 +128,16 @@ if (selectedSurfaces.includes("archivein")) {
 }
 
 if (selectedSurfaces.includes("core")) {
+  const homeMarkers = [
+    "./member-registration/",
+    "renewalPipelineList",
+    "parkingRegistrationForm",
+    "수강료 문의",
+    "pricingInquiryForm",
+    "pricingInquiryHistoryPanel",
+    "recommendedMealProgramForm",
+    "recommendedMealHistoryPanel",
+  ];
   checks.push(
     jsonCheck(
       "core-release-custom-domain",
@@ -138,30 +149,8 @@ if (selectedSurfaces.includes("core")) {
       "https://archive-pilates.web.app/core/release.json",
       (json) => json?.source?.head === expectedSha && json?.runtimeContractVersion === "2026-08-01.1",
     ),
-    textCheck("core-home-actions-custom-domain", "https://core.archivepilates.com/", [
-      "./member-registration/",
-      "오늘 처리할 일",
-      "homeDecisionList",
-      "renewalPipelineList",
-      "parkingRegistrationForm",
-      "수강료 문의",
-      "pricingInquiryForm",
-      "pricingInquiryHistoryPanel",
-      "recommendedMealProgramForm",
-      "recommendedMealHistoryPanel",
-    ]),
-    textCheck("core-home-actions-webapp-path", "https://archive-pilates.web.app/core/", [
-      "./member-registration/",
-      "오늘 처리할 일",
-      "homeDecisionList",
-      "renewalPipelineList",
-      "parkingRegistrationForm",
-      "수강료 문의",
-      "pricingInquiryForm",
-      "pricingInquiryHistoryPanel",
-      "recommendedMealProgramForm",
-      "recommendedMealHistoryPanel",
-    ]),
+    textCheck("core-home-actions-custom-domain", "https://core.archivepilates.com/", homeMarkers, missingCoreHomeWork),
+    textCheck("core-home-actions-webapp-path", "https://archive-pilates.web.app/core/", homeMarkers, missingCoreHomeWork),
     textCheck("core-member-registration-custom-domain", "https://core.archivepilates.com/member-registration/", [
       "https://arcpilates.studiomate.kr/users/create",
       "data-member-registration-dashboard",
@@ -320,6 +309,7 @@ async function runCheck(check) {
       };
     }
     const missing = check.markers.filter((marker) => !body.includes(marker));
+    if (check.validate) missing.push(...check.validate(body));
     return { id: check.id, url: check.url, ok: missing.length === 0, status: response.status, missing };
   } catch (error) {
     return { id: check.id, url: check.url, ok: false, reason: error?.message || String(error) };
@@ -330,8 +320,8 @@ function jsonCheck(id, url, predicate) {
   return { id, url, type: "json", predicate };
 }
 
-function textCheck(id, url, markers) {
-  return { id, url, type: "text", markers };
+function textCheck(id, url, markers, validate) {
+  return { id, url, type: "text", markers, validate };
 }
 
 function statusCheck(id, url, statuses) {
