@@ -393,8 +393,8 @@ async function fixture(context, uid, legacy = {}) {
   return errors;
 }
 
-async function withContext(uid, width, action, legacy = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 1000 }, timezoneId: "UTC", acceptDownloads: true, serviceWorkers: "block" });
+async function withContext(uid, width, action, legacy = {}, mobile = false) {
+  const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 1000 }, isMobile: mobile, hasTouch: mobile, timezoneId: "UTC", acceptDownloads: true, serviceWorkers: "block" });
   contexts.add(context);
   try {
     await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
@@ -1465,13 +1465,15 @@ async function managerLibrary(width) {
       assert.equal(await card.getByRole('button', { name: '수정', exact: true }).count(), 0);
       assert.equal(await card.getByRole('button', { name: '사본 만들기', exact: true }).count(), 0);
       await card.getByRole('button', { name: '보기', exact: true }).click();
-      const dialog = frame.getByRole('dialog', { name: '시퀀스 읽기 전용' });
-      await dialog.getByRole('heading', { name: '강사 자료 102', exact: true }).waitFor();
-      assert.equal(await dialog.locator('.finished-stage').count(),3);
-      assert.equal(await dialog.getByRole('button', {name:'수정',exact:true}).count(),0);
-      assert.ok(await dialog.getByText('강사 자료 102', { exact: true }).count());
+      const reader = frame.getByRole(width <= 760 ? 'main' : 'dialog', { name: '시퀀스 읽기 전용' });
+      await reader.getByRole('heading', { name: '강사 자료 102', exact: true }).waitFor();
+      assert.equal(await reader.locator('.finished-stage').count(), 3);
+      assert.equal(await reader.getByRole('button', { name: '수정', exact: true }).count(), 0);
+      assert.ok(await reader.getByText('강사 자료 102', { exact: true }).count());
+      assert.ok(await reader.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
       await page.screenshot({ path: path.join(output, `manager-readonly-${width}.png`), fullPage: true });
-      await frame.getByRole('button', { name: '시퀀스 보기 닫기', exact: true }).click();
+      await reader.getByRole('button', { name: width <= 760 ? '목록으로' : '시퀀스 보기 닫기', exact: true }).click();
+      await reader.waitFor({ state: 'hidden' });
       const downloading = page.waitForEvent('download');
       await card.getByRole('button', { name: 'PDF 저장', exact: true }).click();
       const download = await downloading;
@@ -1496,6 +1498,156 @@ async function managerLibrary(width) {
       return { pagination: 103, foreignReadOnly: true, pdf: true, draftPreserved: true, sourceUnchanged: true, width };
     });
   } finally { for (const key of seeded) documents.delete(key); }
+}
+
+async function mobileReader(nested) {
+  const uid = 'reader-' + (nested ? 'menu' : 'direct');
+  const id = 'saved_readonly';
+  const sample = note(id, '리포머 | 척추 분절과 신전');
+  sample.equipment = '리포머';
+  sample.teacher = '예시 강사';
+  sample.goal = '호흡과 움직임을 연결하고 척추의 분절과 신전을 연습합니다.';
+  for (const [stage, names] of Object.entries({
+    warm: ['Footwork · Heel Series', 'Footwork · Toes', 'Running', 'Pelvic Lift'],
+    main: ['Short Spine', 'Flat Back', 'Round Back'],
+    cool: ['Mermaid'],
+  })) sample.moves[stage] = names.map((name, i) => ({ ...sample.moves.warm[0], id: stage + i, name }));
+  const keys = [];
+  for (let i=0; i<12; i++) {
+    const item = i ? note('other_' + i, '리포머 수업 ' + i) : sample;
+    const key = 'sequenceNotes/' + item.id;
+    keys.push(key);
+    documents.set(key, { ownerUid: 'reader-author', deleted: false, revision: 1, updatedAt: 5000+i,
+      createdAt: 5000, payload: JSON.stringify(item), title: item.title, teacher: item.teacher,
+      equipment: item.equipment, goal: item.goal, moveCount: i ? 1 : 8 });
+  }
+  try {
+    return await withContext(uid, 390, async (context, errors) => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(base + '/sequence/' + (nested ? '?entry=menu' : ''));
+      const studio = 'iframe[data-sequence-studio]';
+      const nav = 'iframe[data-core-navigation-frame]';
+      await page.frameLocator(studio).getByRole('tab', { name: /시퀀스/ }).waitFor();
+      if (nested) {
+        await page.waitForFunction(() => Boolean(window.archiveCoreNavigation));
+        await page.getByRole('button', {name: '메뉴', exact: true}).tap();
+        await page.locator('a[data-section="sequence"]').tap();
+        await page.locator(nav).waitFor();
+      }
+      const frame = (nested ? page.frameLocator(nav) : page).frameLocator(studio);
+      const draft = frame.getByLabel('수업명', { exact: true });
+      await draft.fill('그대로 남을 작성 중 노트');
+      assert.equal(await draft.evaluate(() => window.ARCHIVE_TEST.flush()), true);
+      const savedDraft = clone(rowsFor(uid));
+      assert.equal(savedDraft.length, 1);
+      await frame.getByRole('tab', { name: /시퀀스/ }).click();
+      await frame.locator('#libSearch').fill('리포머');
+      const open = frame.getByTestId('sequence-record-' + id).getByRole('button', {name:'보기'});
+      await open.scrollIntoViewIfNeeded();
+      const y = await open.evaluate(() => scrollY);
+      assert.ok(y > 0);
+      const reader = frame.getByRole('main', {name:'시퀀스 읽기 전용'});
+      const heading = reader.getByRole('heading', {name:sample.title,exact:true});
+      await open.tap();
+      await heading.waitFor();
+      assert.equal(await frame.locator('dialog[open]').count(),0);
+      assert.equal(await frame.locator('#library').isVisible(),false);
+      assert.equal(await reader.evaluate(() => innerHeight),844);
+      assert.equal(await reader.evaluate(() => innerWidth),390);
+      assert.equal(await page.locator('.sidebar').isVisible(),false);
+      assert.equal(context.pages().length,1);
+      await page.screenshot({path:path.join(output,uid+'.png')});
+      await reader.locator('.finished-move summary').first().tap();
+      await reader.locator('.finished-move[open] dl').waitFor();
+      await reader.locator('a[href="#saved-finished-main"]').tap();
+      assert.ok(await reader.locator('#saved-finished-main').evaluate(el => el.getBoundingClientRect().top>=document.querySelector('.reader-bar').getBoundingClientRect().bottom));
+      await page.evaluate(() => history.back());
+      await open.waitFor();
+      await open.evaluate(el => new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+      assert.equal(await open.evaluate(el => document.activeElement===el),true);
+      assert.ok(Math.abs(await open.evaluate(() => scrollY)-y)<2);
+      assert.equal(await frame.locator('#libSearch').inputValue(),'리포머');
+      await page.evaluate(() => history.forward());
+      await heading.waitFor();
+      const back = reader.getByRole('button',{name:'목록으로'});
+      await back.tap();
+      await open.waitFor();
+      assert.equal(await page.locator('.sidebar').isVisible(),true);
+      assert.equal(await frame.locator('#libSearch').inputValue(),'리포머');
+      // A late response must never replace the list or the next note.
+      let release;
+      const gate = { path: keys[0], reads: 0, started() {}, released: new Promise(resolve => { release = resolve; }) };
+      readGates.set(uid, gate);
+      try {
+        await open.tap();
+        await reader.getByRole('status').waitFor();
+        await back.tap();
+        await open.waitFor();
+        assert.equal(gate.reads, 1);
+      } finally { release(); readGates.delete(uid); }
+      await frame.getByTestId('sequence-record-other_1').getByRole('button', { name: '보기' }).tap();
+      await reader.getByRole('heading', { name: '리포머 수업 1', exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await open.waitFor();
+      assert.equal(await draft.inputValue(), '그대로 남을 작성 중 노트');
+      assert.deepEqual(rowsFor(uid), savedDraft);
+      // Returning to the list must not discard recovery controls or let an
+      // earlier menu traversal replace a studio that is still saving.
+      await frame.locator('#tab-write').tap();
+      await draft.fill('저장 확인 중인 초안');
+      if (nested) {
+        // Adjacent top-level entries, independent of browser-specific iframe entries.
+        await page.evaluate(() => {
+          const current = location.href;
+          history.replaceState(null, '', '?entry=previous');
+          history.pushState(null, '', current);
+        });
+        let resume;
+        saveGates.set(uid, { started() {}, released: new Promise(resolve => { resume = resolve; }) });
+        const saving = draft.evaluate(() => window.ARCHIVE_TEST.flush());
+        try {
+          await frame.locator('#tab-library').tap();
+          await open.tap();
+          await heading.waitFor();
+          await back.tap();
+          await open.waitFor();
+          await page.evaluate(() => history.back());
+          await page.locator('.shell > .main[aria-busy="true"]').waitFor();
+          await page.evaluate(() => new Promise(resolve => {
+            window.addEventListener('popstate', () => resolve(), { once: true });
+            history.forward();
+          }));
+          assert.equal(page.url(), base + '/sequence/');
+        } finally {
+          saveGates.delete(uid);
+          resume();
+          assert.equal(await saving, true);
+        }
+        await page.locator('.shell > .main[aria-busy="false"]').waitFor();
+        assert.equal(await page.locator(nav).count(), 1);
+        await open.waitFor();
+        assert.equal(await frame.locator('#libSearch').inputValue(), '리포머');
+      } else {
+        failures.set(uid, true);
+        try {
+          assert.equal(await draft.evaluate(() => window.ARCHIVE_TEST.flush()), false);
+          await frame.locator('#tab-library').tap();
+          await open.tap();
+          await heading.waitFor();
+          await back.tap();
+          await frame.locator('#retryCloud').waitFor();
+          assert.deepEqual(rowsFor(uid), savedDraft);
+        } finally { failures.delete(uid); }
+      }
+      assert.equal(await draft.inputValue(), '저장 확인 중인 초안');
+      assert.deepEqual(errors, []);
+      return { nested, backAndForward: true, restored: true, lateResponseIgnored: true, draftPreserved: true };
+    }, {}, true);
+  } finally {
+    for (const key of keys) documents.delete(key);
+    for (const [key] of rowsFor(uid)) documents.delete(key);
+  }
 }
 
 try {
@@ -1524,6 +1676,7 @@ try {
     await page.waitForURL(`${base}/sequence/`);
     assert.deepEqual(errors, []);
   }));
+  for (const nested of [false,true]) await check('mobile reader ' + (nested ? 'menu' : 'direct'), () => mobileReader(nested));
   for (const width of [320, 390, 768, 1440]) await check(`manager library ${width}: all/mine/pagination/readonly/PDF/draft isolation`, () => managerLibrary(width));
   await check('library initial failure: full connection retry restores controls and save readiness', () => withContext('initial-library-retry', 390, async(context,errors) => {
     listGates.set('initial-library-retry', { kind: 'initial', fail: true, released: Promise.resolve(), started() {} });

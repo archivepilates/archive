@@ -228,6 +228,18 @@ export async function finishCoreNavigation(runtime, session, error = null) {
   const pop = () => {
     const url = validTarget(location.href);
     if (!url) { invalidate(location.href); return; }
+    // The sequence reader owns same-URL history entries. Reloading the editor here
+    // would lose its library filters and interrupt any draft still being edited.
+    if (url.href === currentUrl &&
+        (currentFrame?.contentDocument || document).querySelector("[data-sequence-studio][src]")) {
+      // A quick Forward can supersede a Back still waiting on flushEditors.
+      // Invalidate the navigation, not the in-flight save.
+      if (container.getAttribute("aria-busy") === "true") {
+        generation++;
+        fail("");
+      }
+      return;
+    }
     serial = serial.then(() => navigate(url.href, "pop")).catch(() => invalidate(currentUrl));
   };
   const api = {
