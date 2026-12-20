@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingCoreHomeWork } from "./validate-core-home-work.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -47,12 +48,10 @@ const required = [
   {
     file: "core/index.html",
     label: "ARCHIVE CORE home latest action dashboard",
+    validate: missingCoreHomeWork,
     markers: [
       "운영 데스크",
-      "지금 할 일",
-      "homeDeskFilters",
       "core-desk-home.css",
-      "homeDecisionList",
       "재등록 관리",
       "renewalPipelineList",
       "주차등록",
@@ -490,6 +489,9 @@ const failures = [];
 for (const item of required) {
   const absolutePath = path.join(repoRoot, item.file);
   const content = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, "utf8") : "";
+  for (const missing of item.validate?.(content) || []) {
+    failures.push({ file: item.file, label: item.label, missing });
+  }
   for (const marker of item.markers) {
     if (!content.includes(marker)) {
       failures.push({ file: item.file, label: item.label, missing: marker });
