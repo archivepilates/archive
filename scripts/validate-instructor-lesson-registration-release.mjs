@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync } from "node:fs";
+import { missingCoreMenu } from "./validate-core-menu.mjs";
 
 const checks = [
   ["core/instructor-lessons/index.html", [
@@ -13,16 +14,15 @@ const checks = [
     "instructorLessonSeatConfirmed",
     "instructorLessonRegistrationList",
     "instructorLessonScheduleList",
-    "일정별 예약현황",
-    "남은 좌석",
+    "instructor-seat-overview",
+    "instructorLessonRegularFlow",
     "신규 강사회원에게 자동 발송",
     "수업 생성 전에도 접수",
     "수강권 발급 뒤 안내는 자동 발송되며, 반배정·예약은 직접 처리합니다.",
     "수업 생성 시 StudioMate에서 직접 처리",
-    "예약확정 안내",
     "수강권 발급 확인 후 자동 1회 발송",
-  ], ["강사 기록", "강사 테스트", "data-auth-only-dashboard", "두 세션 자동 예약", "두 세션 예약 확인 후 CORE에서 1회 발송"]],
-  ["core/staff/index.html", ["강사 테스트", "https://in.archivepilates.com/instructor-evaluation/"], []],
+  ], ["staffHrList", "https://in.archivepilates.com/instructor-evaluation/", "data-auth-only-dashboard", "두 세션 자동 예약", "두 세션 예약 확인 후 CORE에서 1회 발송"]],
+  ["core/staff/index.html", ["staffEvaluationChart", "https://in.archivepilates.com/instructor-evaluation/"], []],
   ["core/assets/app.js", [
     "operatorCreateInstructorLessonRegistration",
     "getInstructorLessonRegistrationDashboard",
@@ -33,7 +33,7 @@ const checks = [
     "instructorLessonRegistrationFilter",
     "[\"member\", \"ticket\", \"confirmation\", \"eformsign\", \"memo\", \"bookings\"]",
     "confirmInstructorLessonBookingAndQueueAlimtalk",
-    "안내 재처리",
+    "data-confirm-instructor-lesson",
     "수강권 발급 증거와 캘린더",
   ], ["waiting_class_assignment", "waiting_assignment", "StudioMate 활성 예약 두 세션과 캘린더"]],
   ["firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRegistration.ts", [
@@ -190,6 +190,9 @@ for (const [file, required, forbidden] of checks) {
     continue;
   }
   const source = readFileSync(file, "utf8");
+  if (file === "core/instructor-lessons/index.html" || file === "core/staff/index.html") {
+    for (const control of missingCoreMenu(file, source)) failures.push(file + " missing " + control);
+  }
   for (const marker of required) if (!source.includes(marker)) failures.push(`${file} missing ${marker}`);
   for (const marker of forbidden) if (source.includes(marker)) failures.push(`${file} contains forbidden ${marker}`);
 }

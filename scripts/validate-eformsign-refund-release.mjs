@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
+import { missingCoreMenu } from "./validate-core-menu.mjs";
 
 const checks = [
-  ["core/refunds/index.html", ["data-refund-dashboard", "환불 안내·동의서", "refundCountUsage", "refundPeriodRange", "refundPeriodRemaining", "refundPeriodUsage", "refundOptionalDetails", "refundResultBalance", "refundConfirmCheck", "refundSmsButton"]],
+  ["core/refunds/index.html", ["data-refund-dashboard", "refundCountUsage", "refundPeriodRange", "refundPeriodRemaining", "refundPeriodUsage", "refundOptionalDetails", "refundResultBalance", "refundConfirmCheck", "refundSmsButton"]],
   ["core/assets/app.js", ["getStudioCollectionBy(db, runtime, \"refundCases\"", "refundConfirmCheck", "queueRefundStudioMateSms", "handleRefundSmsSend"]],
   ["firebase/kangsain-functions/functions/src/refund/refundPolicy.ts", ["archive-refund-studiomate-source-2026-08-20-v4", "REFUND_PENALTY_RATE = 0.1", "deriveRefundPeriodUsage", "remainingBalanceAmount", "remainingWeeks", "studiomate_period_weeks", "ARCHIVE PILATES 환불 예상금액 안내"]],
   ["firebase/kangsain-functions/firestore.rules", ["sameStudioClaim", "match /refundCases/{caseId}", "match /studiomateRefundSmsJobs/{jobId}"]],
@@ -22,6 +23,9 @@ for (const [file, snippets] of checks) {
     continue;
   }
   const source = readFileSync(file, "utf8");
+  if (file === "core/refunds/index.html") {
+    for (const control of missingCoreMenu(file, source)) failures.push(file + " missing " + control);
+  }
   for (const snippet of snippets) if (!source.includes(snippet)) failures.push(`${file} missing ${snippet}`);
 }
 

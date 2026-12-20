@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingCoreMenu } from "./validate-core-menu.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const checks = [
@@ -59,10 +60,10 @@ const checks = [
   {
     file: "core/recommended-meals/index.html",
     markers: [
-      "추천식단 검토",
+      "data-recommended-meals-dashboard",
       "mealGenerateButton",
       "mealSurveySummary",
-      "검토 완료 후 리포트 공개",
+      "mealSendButton",
     ],
   },
   {
@@ -72,6 +73,8 @@ const checks = [
       "operator_call_required",
       "saveRecommendedMealProgramDraft",
       "operatorPublishRecommendedMealPlan",
+      "handleMealApproveAndSend",
+      'qs("mealReviewAcknowledged")?.checked',
       "공개 후에는 수정할 수 없습니다.",
     ],
   },
@@ -115,6 +118,9 @@ for (const check of checks) {
     continue;
   }
   const source = fs.readFileSync(absolute, "utf8");
+  if (check.file === "core/recommended-meals/index.html") {
+    for (const control of missingCoreMenu(check.file, source)) failures.push(check.file + " missing " + control);
+  }
   for (const marker of check.markers) {
     if (!source.includes(marker)) failures.push(`${check.file}: missing marker ${marker}`);
   }

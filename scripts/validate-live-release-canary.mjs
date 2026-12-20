@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { missingCoreHomeWork } from "./validate-core-home-work.mjs";
+import { missingCoreMenu, missingPrivateStages } from "./validate-core-menu.mjs";
 
 const args = process.argv.slice(2);
 const surfaces = valuesFor("--surface");
@@ -128,16 +128,8 @@ if (selectedSurfaces.includes("archivein")) {
 }
 
 if (selectedSurfaces.includes("core")) {
-  const homeMarkers = [
-    "./member-registration/",
-    "renewalPipelineList",
-    "parkingRegistrationForm",
-    "수강료 문의",
-    "pricingInquiryForm",
-    "pricingInquiryHistoryPanel",
-    "recommendedMealProgramForm",
-    "recommendedMealHistoryPanel",
-  ];
+  const home = html => missingCoreMenu("core/index.html", html);
+  const registration = html => missingCoreMenu("core/member-registration/index.html", html);
   checks.push(
     jsonCheck(
       "core-release-custom-domain",
@@ -149,16 +141,16 @@ if (selectedSurfaces.includes("core")) {
       "https://archive-pilates.web.app/core/release.json",
       (json) => json?.source?.head === expectedSha && json?.runtimeContractVersion === "2026-08-01.1",
     ),
-    textCheck("core-home-actions-custom-domain", "https://core.archivepilates.com/", homeMarkers, missingCoreHomeWork),
-    textCheck("core-home-actions-webapp-path", "https://archive-pilates.web.app/core/", homeMarkers, missingCoreHomeWork),
+    textCheck("core-home-actions-custom-domain", "https://core.archivepilates.com/", [], home),
+    textCheck("core-home-actions-webapp-path", "https://archive-pilates.web.app/core/", [], home),
     textCheck("core-member-registration-custom-domain", "https://core.archivepilates.com/member-registration/", [
       "https://arcpilates.studiomate.kr/users/create",
       "data-member-registration-dashboard",
-    ]),
+    ], registration),
     textCheck("core-member-registration-webapp-path", "https://archive-pilates.web.app/core/member-registration/", [
       "https://arcpilates.studiomate.kr/users/create",
       "data-member-registration-dashboard",
-    ]),
+    ], registration),
     textCheck("core-app-bundle-custom-domain", "https://core.archivepilates.com/assets/app.js", [
       "memberRegistrationDashboard",
       "studiomate-member-registration",
@@ -185,24 +177,22 @@ if (selectedSurfaces.includes("core")) {
       "groupRenewalRows",
       "renderRenewalCaseDetail",
       "isCurrentCommunicationFailure",
-      "이전·테스트 실패 이력",
-      "재등록 의사 없음",
+      "previousFailures.map(",
+      'workflowStatus === "excluded" && !window.confirm(',
       "alimtalkTemplateTitle",
       "강사용 프라이빗 오늘 기록 안내 v4",
       "privateLessonSessions",
-      '["recording", "기록 대기"',
-      '"delivered", "전달 완료"',
-    ]),
+    ], missingPrivateStages),
     textCheck("core-app-bundle-webapp-path", "https://archive-pilates.web.app/core/assets/app.js", [
       "memberRegistrationDashboard",
       "studiomate-member-registration",
       "isCurrentCommunicationFailure",
-      "이전·테스트 실패 이력",
+      "previousFailures.map(",
       'data-renewal-action="selected"',
       '"contacted", "considering", "snoozed", "resolved", "excluded"',
       "groupRenewalRows",
       "renderRenewalCaseDetail",
-      "재등록 의사 없음",
+      'workflowStatus === "excluded" && !window.confirm(',
       "pricingInquiryAlimtalkRequests",
       "recommendedMealProgramRequests",
       "operatorSendRecommendedMealProgramAlimtalk",
@@ -221,9 +211,7 @@ if (selectedSurfaces.includes("core")) {
       "normalizedLessonKind",
       "operatorLifecycle",
       "privateLessonSessions",
-      '["recording", "기록 대기"',
-      '"delivered", "전달 완료"',
-    ]),
+    ], missingPrivateStages),
     textCheck("core-rules-recommended-meal-custom-domain", "https://core.archivepilates.com/rules/", [
       "2026.08.04 기준",
       "아카이브 추천식단 프로그램 v2",

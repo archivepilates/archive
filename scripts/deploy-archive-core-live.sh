@@ -10,7 +10,7 @@ echo "== ARCHIVE CORE live deploy: guard =="
 node scripts/validate-release-branch-state.mjs --require-origin-main
 npm run validate:live-release-rollback-guards
 npm run validate:archive-core-hosting
-node --test scripts/tests/core-home-work-guard.test.mjs
+node --test scripts/tests/core-home-work-guard.test.mjs scripts/tests/system-health-core-menu.test.mjs
 npm run validate:ticket-liability-price
 npm run verify:archive-core-responsive
 node scripts/write-release-manifest.mjs --surface core
@@ -35,16 +35,9 @@ curl -fsSL https://core.archivepilates.com/messages/ -o "$TMP_DIR/messages.html"
 curl -fsSL https://core.archivepilates.com/staff/ -o "$TMP_DIR/staff.html"
 curl -fsSL https://core.archivepilates.com/automation/ -o "$TMP_DIR/automation.html"
 curl -fsSL https://core.archivepilates.com/rules/ -o "$TMP_DIR/rules.html"
-node scripts/validate-core-home-work.mjs "$TMP_DIR/core.html"
-grep -q "재등록 관리" "$TMP_DIR/core.html"
-grep -q "renewalPipelineList" "$TMP_DIR/core.html"
+node scripts/validate-core-menu.mjs core/index.html "$TMP_DIR/core.html"
 grep -q "renewalCandidateRows" "$TMP_DIR/app.js"
-grep -q "parkingRegistrationForm" "$TMP_DIR/core.html"
-grep -q "수강료 문의" "$TMP_DIR/core.html"
-grep -q "pricingInquiryForm" "$TMP_DIR/core.html"
 grep -q "pricingInquiryHistoryPanel" "$TMP_DIR/app.js"
-grep -q "recommendedMealProgramForm" "$TMP_DIR/core.html"
-grep -q "recommendedMealHistoryPanel" "$TMP_DIR/core.html"
 grep -q "operatorSendRecommendedMealProgramAlimtalk" "$TMP_DIR/app.js"
 grep -q ".kpis > .metric" "$TMP_DIR/styles.css"
 grep -q ".action-disclosure" "$TMP_DIR/styles.css"

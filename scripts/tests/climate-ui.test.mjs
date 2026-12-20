@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
+import { missingCoreMenu } from "../validate-core-menu.mjs";
 
 const root = new URL("../../", import.meta.url);
 const read = file => readFile(new URL(file, root), "utf8");
@@ -36,21 +37,20 @@ test("navigation and command search replace video entry without removing video s
   assert.match(appSource, /climate: "air-vent"/);
   const navConfig = appSource.slice(appSource.indexOf("const NAV_LABELS ="), appSource.indexOf("function buildCoreNavigation"));
   assert.match(navConfig, /\["climate", "climate\/"\]/);
-  assert.doesNotMatch(navConfig, /video-analytics|영상 시청/);
+  assert.doesNotMatch(navConfig, /video-analytics/);
   const videoPage = await read("core/video-analytics/index.html");
   assert.doesNotMatch(videoPage, /data-section="video-analytics"/);
   assert.match(videoPage, /href="\.\.\/climate\/" data-section="climate"/);
-  assert.match(videoPage, /회원별 영상 시청 현황/);
+  assert.deepEqual(missingCoreMenu("core/video-analytics/index.html", videoPage), []);
   const instructorAccess = await read("core/assets/core-instructor-access.js");
   const routes = instructorAccess.slice(instructorAccess.indexOf("const ROUTES ="), instructorAccess.indexOf("const STATUS_LABELS"));
-  assert.match(routes, /\["climate", `\$\{CORE_BASE\}climate\/`, "에어컨", "air-vent"\]/);
+  assert.match(routes, /\["climate", `\$\{CORE_BASE\}climate\/`, "[^"\s][^"]*", "air-vent"\]/);
   assert.doesNotMatch(routes, /video-analytics/);
 });
 
 test("shell, explicit mount, runtime and command boundaries", () => {
   assert.match(html, /data-firestore-dashboard data-climate-dashboard hidden/);
-  assert.match(html, /<h1>에어컨<\/h1>/);
-  assert.match(html, /<title>에어컨 · ARCHIVE CORE<\/title>/);
+  assert.deepEqual(missingCoreMenu("core/climate/index.html", html), []);
   const styles = [...html.matchAll(/href="([^\"]+\.css)"/g)].map(match => match[1]);
   assert.equal(styles.at(-1), "../assets/interface.css");
   assert.match(html, /icons\/favicon-32\.png\?v=20261011/);
@@ -210,6 +210,14 @@ async function fixtureServer() {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   return { server, origin: `http://127.0.0.1:${server.address().port}` };
+}
+
+async function checkMenuLinks(container, origin, paths) {
+  const links = await container.locator("a").evaluateAll(nodes => nodes.map(node => ({
+    url: node.href, label: node.textContent.trim(),
+  })));
+  assert.deepEqual(links.map(link => link.url), paths.map(path => origin + "/core/" + path + "/"));
+  for (const link of links) assert.ok(link.label, link.url);
 }
 
 test("synthetic browser lifecycle, commands, auth integration and responsive QA", {
@@ -437,7 +445,7 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
 
     await t.test("manager gate, late runtime mutation, idempotent mount, manual refresh and read failure", () => withPage(async page => {
       await page.evaluate(() => { window.__savedRuntime = window.__runtime; window.__runtime = null; window.__mount(); });
-      assert.equal(await page.getByRole("heading", { name: "에어컨", exact: true }).isVisible(), false);
+      assert.equal(await page.locator("[data-climate-dashboard] h1").isVisible(), false);
       await page.evaluate(() => { document.documentElement.dataset.coreAccess = "manager"; });
       assert.equal((await calls(page, "getCoreAirConditioners")).length, 0);
       await page.evaluate(() => { window.__runtime = window.__savedRuntime; document.body.append(document.createElement("div")); });
@@ -987,8 +995,11 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       if (role === "instructor") {
         assert.equal(await page.evaluate(() => window.__handled), true);
         assert.equal(await page.evaluate(() => document.documentElement.dataset.coreAccess), "instructor");
-        assert.equal(await page.getByRole("navigation", { name: "강사 메뉴" }).getByRole("link").count(), 3);
-        assert.equal(await page.getByRole("link", { name: "홈", exact: true }).count(), 0);
+        await checkMenuLinks(page.locator("#coreInstructorAccess nav.cia-nav"), origin,
+          ["private", "inquiries", "sequence", "center-management"]);
+        await checkMenuLinks(page.locator("#coreInstructorAccess [data-core-center-nav]"), origin,
+          ["center-management", "climate"]);
+        assert.equal(await page.locator('#coreInstructorAccess a[href="/core/"]').count(), 0);
         assert.equal(await page.evaluate(() => window.__dashboard === document.querySelector(".cia-main [data-climate-dashboard]")), true);
         for (const width of [320, 390, 768, 1440]) {
           await page.setViewportSize({ width, height: 1000 });
@@ -1090,15 +1101,23 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       }
       await page.waitForFunction(() => window.__navigationReady === true);
       assert.deepEqual(await page.evaluate(() => window.__fixture.calls.map(call => call.name)), ["getCoreAccessSession", "getCoreAirConditioners"]);
-      assert.equal(await frame.getByRole("heading", { name: "에어컨", exact: true }).isVisible(), true);
-      // Navigation frames hide their duplicate sidebar; check the enhanced DOM contract too.
+      const heading = frame.locator("[data-climate-dashboard] h1");
+      assert.equal(await heading.isVisible(), true);
+      assert.ok((await heading.innerText()).trim());
+      // The center submenu is shared; only the manager has a full operator sidebar.
+      const dashboard = frame.locator("main[data-climate-dashboard]");
+      await checkMenuLinks(dashboard, origin, ["center-management", "climate"]);
+      assert.equal(await dashboard.locator('[data-core-center-nav] a[aria-current="page"]').evaluate(node => node.href),
+        origin + "/core/climate/");
       if (role === "manager") {
-        assert.equal(await frame.getByRole("link", { name: "에어컨", exact: true, includeHidden: true }).count(), 1);
-        assert.equal(await frame.getByRole("link", { name: "영상 시청", exact: true, includeHidden: true }).count(), 0);
-        assert.equal(await frame.getByRole("link", { name: "에어컨", exact: true, includeHidden: true }).getAttribute("href"), "../climate/");
+        const link = frame.locator('.sidebar nav a[data-section="climate"]');
+        assert.equal(await link.count(), 1);
+        assert.ok((await link.textContent()).trim());
+        assert.equal(await link.evaluate(node => node.href), origin + "/core/climate/");
+        assert.equal(await frame.locator('nav a[data-section="video-analytics"], nav a[href*="video-analytics/"]').count(), 0);
       } else {
         assert.equal(await frame.getByRole("main").count(), 1);
-        assert.equal(await frame.getByRole("main").getByRole("link").count(), 0, "no operator menu moved with dashboard");
+        assert.equal(await dashboard.locator(".sidebar, .core-grouped-nav").count(), 0, "no operator menu moved with dashboard");
         for (const mismatch of ["role", "uid", "staff", "password"]) {
           await page.evaluate(mismatch => {
             const host = window.archiveCoreNavigation;

@@ -2,14 +2,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { missingCoreHomeWork } from "./validate-core-home-work.mjs";
+import { coreMenuFiles, missingCoreMenu, missingPrivateStages } from "./validate-core-menu.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 
 const required = [
   { file: "core/center-management/index.html", label: "CORE cleaning entry", markers: ["data-cleaning-checklist", "../assets/app.js", "../assets/cleaning-checklist.css"] },
-  { file: "core/assets/cleaning-checklist.js", label: "CORE cleaning records", markers: ["coreCleaningChecklist", "청소완료", "최근 2일", "yesterdayByItem", "Asia/Seoul"] },
+  { file: "core/assets/cleaning-checklist.js", label: "CORE cleaning records", markers: ["coreCleaningChecklist", 'record(id, "done", "")', "yesterdayByItem", "[...completions, ...prior]", "Asia/Seoul"] },
   {
     file: "core/climate/index.html",
     label: "operator LG climate control entry",
@@ -28,7 +28,7 @@ const required = [
   {
     file: "core/sequence/studio.html",
     label: "Firestore sequence studio",
-    markers: ["archiveSequenceStore", "cloudRecovery", "importLegacy", "function makePDF", "font-assets", "내 시퀀스에 저장", "data-sequence-archive", 'href="./archive-editor.css?v=20261217-archive" media="screen"'],
+    markers: ["archiveSequenceStore", "cloudRecovery", "importLegacy", "function makePDF", "font-assets", "data-sequence-archive", 'href="./archive-editor.css?v=20261217-archive" media="screen"'],
   },
   {
     file: "core/sequence/archive-editor.css",
@@ -48,20 +48,9 @@ const required = [
   {
     file: "core/index.html",
     label: "ARCHIVE CORE home latest action dashboard",
-    validate: missingCoreHomeWork,
     markers: [
-      "운영 데스크",
+      "core-desk-title",
       "core-desk-home.css",
-      "재등록 관리",
-      "renewalPipelineList",
-      "주차등록",
-      "parkingRegistrationForm",
-      "수강료 문의",
-      "pricingInquiryForm",
-      "pricingInquiryHistoryPanel",
-      "최근 발송/메모 보기",
-      "recommendedMealProgramForm",
-      "recommendedMealHistoryPanel",
       "추천식단 프로그램",
       "data-core-external-shortcuts",
       "https://archivepilates.imweb.me/admin",
@@ -70,7 +59,6 @@ const required = [
       "https://arcpilates.studiomate.kr/",
       "data-section=\"staff\"",
       "./member-registration/",
-      "회원등록",
       "./instructor-lessons/",
       "data-ticket-liability-link",
       "./business/#ticketLiability",
@@ -87,6 +75,7 @@ const required = [
   },
   {
     file: "core/assets/app.js",
+    validate: missingPrivateStages,
     label: "pricing inquiry send history runtime",
     markers: [
       "renewalCandidateRows",
@@ -121,6 +110,12 @@ const required = [
       '["studiomate-member-registration", "member-registration/"]',
       "loadMemberRegistrationDashboard",
       "renderMemberRegistrationDashboard",
+      "member-registration-progress",
+      "identityConfirmed",
+      "ticketConfirmed",
+      "contractCreated",
+      "memberRegistrationWelcomeState",
+      "item.steps.map(",
       "getRecentStudioCollectionBy",
       "invalid_payment_transaction",
       "no_fresh_native_issuance",
@@ -150,6 +145,8 @@ const required = [
       "ticketLiabilityReports",
       "renderTicketLiabilityReports",
       "renderTicketLiabilityMonth",
+      "row.residualValueShare",
+      "(share * 100).toFixed(1)",
       "getRefundMemberTickets",
       "renderRefundCandidates",
       "previewRefund",
@@ -179,19 +176,12 @@ const required = [
     label: "member registration progress dashboard",
     markers: [
       "data-member-registration-dashboard",
-      "회원등록",
       "https://arcpilates.studiomate.kr/users/create",
       "memberRegistrationRecentCount",
       "memberRegistrationActiveCount",
       "memberRegistrationReviewCount",
       "memberRegistrationCompletedCount",
-      "memberRegistrationFilters",
-      "memberRegistrationList",
-      "회원",
-      "수강권",
-      "계약서",
-      "서명",
-      "웰컴",
+      "memberRegistrationObservationCount",
     ],
     forbiddenMarkers: ["https://in.archivepilates.com/onsiteWelcome/", "회원가입서 발송"],
   },
@@ -205,16 +195,8 @@ const required = [
       "instructorLessonMemberPhone",
       "instructorLessonDate",
       "instructorLessonPaymentMethod",
-      "instructorLessonRegistrationList",
-      "instructorLessonScheduleList",
-      "instructorLessonScheduleDetail",
-      "instructorLessonScheduleSummary",
-      "일정별 예약현황",
-      "남은 좌석",
-      "입금 확인",
-      "수강 접수 확인",
+      "instructor-seat-overview",
       "강사레슨 (2T)",
-      "강사회원 가입서",
       "신규 강사회원에게 자동 발송",
       "수업 생성 전에도 접수",
     ],
@@ -222,8 +204,8 @@ const required = [
       'data-section="members"',
       'data-section="lessons"',
       'data-section="content"',
-      "강사 기록",
-      "강사 테스트",
+      "staffHrList",
+      "https://in.archivepilates.com/instructor-evaluation/",
     ],
   },
   {
@@ -244,7 +226,6 @@ const required = [
       "ticketLiabilityPrivateAverageBasis",
       "ticketLiabilityDuetAverage",
       "ticketLiabilityDuetAverageBasis",
-      "잔여금액 비율",
       "ticketLiabilityTableBody",
     ],
   },
@@ -252,7 +233,7 @@ const required = [
     file: "core/content/index.html",
     label: "Instagram content operations page",
     markers: [
-      "Instagram 운영",
+      "data-instagram-dashboard",
       "instagramApprovalList",
       "instagramScheduleList",
       "instagramDraftForm",
@@ -263,12 +244,12 @@ const required = [
   {
     file: "core/staff/index.html",
     label: "staff HR cards page",
-    markers: ["강사 현황", "staffHrList", "staffEvaluationChart", "강사 테스트"],
+    markers: ["staffHrList", "staffEvaluationChart"],
   },
   {
     file: "core/members/index.html",
     label: "member search page",
-    markers: ["회원 찾기", "memberSearchInput", "membersTable", "memberPagination"],
+    markers: ["data-members-dashboard", "memberSearchInput", "membersTable", "memberPagination"],
   },
   {
     file: "core/members/detail/index.html",
@@ -278,7 +259,7 @@ const required = [
   {
     file: "core/lessons/index.html",
     label: "lesson operations page",
-    markers: ["오늘 수업", "connectionLabel", "lessonsTodayList", "lessonsInstructorList", "lessonsDeletedList"],
+    markers: ["data-lessons-dashboard", "connectionLabel", "lessonsTodayList", "lessonsInstructorList", "lessonsDeletedList"],
   },
   {
     file: "core/private/index.html",
@@ -289,7 +270,7 @@ const required = [
     file: "core/refunds/index.html",
     label: "manager-reviewed refund workflow",
     markers: [
-      "환불 안내·동의서",
+      "data-refund-dashboard",
       "refundLookupForm",
       "refundMemberCandidates",
       "refundTicketList",
@@ -309,17 +290,17 @@ const required = [
   {
     file: "core/messages/index.html",
     label: "alimtalk operations page",
-    markers: ["발송 관리", "messagesDecisionList", "messagesTemplateList", "messagesSendList"],
+    markers: ["data-messages-dashboard", "messagesDecisionList", "messagesTemplateList", "messagesSendList"],
   },
   {
     file: "core/automation/index.html",
     label: "automation status page",
-    markers: ["자동화 상태", "automationHealthList", "automationList"],
+    markers: ["data-member-operation-progress", "automationHealthList", "automationList"],
   },
   {
     file: "core/staff/evaluation/index.html",
     label: "instructor evaluation quiz page",
-    markers: ["instructorEvaluationQuizForm", "evaluationQuizQuestions", "평가 퀴즈 제출"],
+    markers: ["instructorEvaluationQuizForm", "evaluationQuizQuestions", "evaluationQuizSubmit"],
   },
   {
     file: "firebase/kangsain-functions/firestore.rules",
@@ -353,16 +334,12 @@ const required = [
     file: "core/video-analytics/index.html",
     label: "member video watch analytics dashboard",
     markers: [
-      "회원별 영상 시청 현황",
       "data-video-watch-dashboard",
       "videoWatchRange",
       "videoWatchContentType",
-      "판매영상",
-      "수강생 공유",
       "videoWatchBuyerList",
       "videoWatchMemberDetailTitle",
       "videoWatchMemberHistory",
-      "최근 시청순 10명",
       "video-watch-member-layout",
       "video-watch-member-list",
     ],
@@ -423,18 +400,17 @@ const required = [
     file: "core/rules/index.html",
     label: "ARCHIVE CORE source health and operator lifecycle rules",
     markers: [
-      "운영 액션 수명주기",
-      "원천 신선도와 화면 상태",
+      "open, acknowledged, in_progress, blocked, resolved",
+      "memberProfiles.emergencyLastAttendance",
       "canonicalActionKey",
-      "Instagram 콘텐츠 운영",
-      "수강권 잔여금액",
+      'id="social-content"',
       "ticketLiabilityReports",
       "최근 8주",
       "renewalCases",
       "2026-08-22 비용 최적화",
-      "환불 안내·동의서",
+      'id="refunds"',
       "refundCases",
-      "회원 전용 영상 시청 분석",
+      'id="video-watch"',
       "videoWatchEvents",
       "videoWatchSessions",
       "상세 이벤트는 180일",
@@ -486,6 +462,13 @@ const required = [
 ];
 
 const failures = [];
+for (const file of coreMenuFiles) {
+  const absolute = path.join(repoRoot, file);
+  const html = fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : "";
+  for (const missing of missingCoreMenu(file, html)) {
+    failures.push({ file, label: "CORE menu structure", missing });
+  }
+}
 for (const item of required) {
   const absolutePath = path.join(repoRoot, item.file);
   const content = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, "utf8") : "";
@@ -521,49 +504,6 @@ for (const collectionName of ["studiomateMembershipContracts", "alimtalkCandidat
   }
 }
 
-const externalToolLinks = [
-  {
-    id: "imweb",
-    href: "https://archivepilates.imweb.me/admin",
-    label: "아임웹 관리자, 새 창에서 열기",
-  },
-  {
-    id: "gmail",
-    href: "https://mail.google.com/mail/?authuser=home@archivepilates.com",
-    label: "공식 이메일, 새 창에서 열기",
-  },
-  {
-    id: "smartplace",
-    href: "https://new.smartplace.naver.com/",
-    label: "스마트플레이스, 새 창에서 열기",
-  },
-  {
-    id: "studiomate",
-    href: "https://arcpilates.studiomate.kr/",
-    label: "StudioMate, 새 창에서 열기",
-  },
-];
-const coreHomeHtml = fs.readFileSync(path.join(repoRoot, "core/index.html"), "utf8");
-for (const tool of externalToolLinks) {
-  const openingTag =
-    coreHomeHtml.match(new RegExp(`<a\\b[^>]*data-external-tool="${tool.id}"[^>]*>`, "i"))?.[0] || "";
-  const requiredAttributes = [
-    `href="${tool.href}"`,
-    'target="_blank"',
-    'rel="noopener noreferrer"',
-    `aria-label="${tool.label}"`,
-  ];
-  for (const attribute of requiredAttributes) {
-    if (!openingTag.includes(attribute)) {
-      failures.push({
-        file: "core/index.html",
-        label: `external operation shortcut: ${tool.id}`,
-        missing: attribute,
-      });
-    }
-  }
-}
-
 const coreAppSource = fs.readFileSync(path.join(repoRoot, "core/assets/app.js"), "utf8");
 const videoWatchBuyerListSource = coreAppSource.slice(
   coreAppSource.indexOf("function renderVideoWatchMemberList(rows)"),
@@ -571,6 +511,7 @@ const videoWatchBuyerListSource = coreAppSource.slice(
 );
 if (
   !videoWatchBuyerListSource.includes("row.buyerName") ||
+  !videoWatchBuyerListSource.includes(".slice(0, 10)") ||
   /row\.(videoCodes|sessions|activeDays|totalWatchSeconds|lastWatchedAt|maxProgressPercent)/.test(videoWatchBuyerListSource)
 ) {
   failures.push({

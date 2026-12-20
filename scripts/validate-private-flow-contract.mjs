@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { missingPrivateStages } from "./validate-core-menu.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const violations = [];
@@ -189,11 +190,10 @@ forbidMarkers("firebase/kangsain-functions/functions/src/exports/privateChart.ts
 requireMarkers("core/assets/app.js", [
   '"privateLessonSessions"',
   "getCurrentPrivateLessonSessions",
-  '["recording", "기록 대기"',
-  '["preparing", "자동 처리 · 운영 확인"',
-  '["report_review", "확인 후 발송"',
-  '"delivered", "전달 완료"',
 ]);
+for (const stage of missingPrivateStages(read("core/assets/app.js"))) {
+  violations.push("core/assets/app.js: private stage missing or misbound: " + stage);
+}
 requireMarkers("core/rules/index.html", [
   "privateLessonSessions",
   "Notion은 읽기 전용 표시·열람용입니다.",

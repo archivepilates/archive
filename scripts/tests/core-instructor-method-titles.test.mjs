@@ -115,7 +115,9 @@ test("the 2027 program lists every approved date separately from live seats and 
     assert.equal(label, `${d.getUTCMonth() + 1}/${d.getUTCDate()}`);
     assert.equal(weekday, "일월화수목금토"[d.getUTCDay()]);
   }
-  assert.match(program, /<summary>연간 예정일 <span>19일<\/span><\/summary>/);
+  const summary = program.match(/<summary>([^<]+)<span>([^<]+)<\/span><\/summary>/);
+  assert.ok(summary?.[1].trim());
+  assert.deepEqual(summary[2].match(/\d+/g), [String(dates.length)]);
   assert.match(program, /80,000원/);
   assert.match(program, /13:00–15:30/);
   assert.doesNotMatch(program, /수강 명단|남은 좌석|잔여|data-instructor-schedule-date/);
@@ -139,9 +141,10 @@ test("schedule uses actual title paragraphs after card heads and preserves seat 
       assert.ok(card.includes(`확정 ${item.occupiedCount}명`));
       assert.doesNotMatch(card, /정원|잔여|남은 좌석|마감/);
     } else {
-      for (const [label, value] of [["예약·접수", item.occupiedCount], ["정원", item.capacity], ["남은 좌석", item.remainingSeats]]) {
-        assert.ok(card.includes(`<small>${label}</small><strong>${value}</strong>`));
-      }
+      const fields = card.match(/<div class="instructor-seat-counts">([\s\S]*?)<\/div>/)?.[1] || "";
+      const counts = [...fields.matchAll(/<small>([^<]*)<\/small><strong>(\d+)<\/strong>/g)];
+      assert.equal(new Set(counts.map(m => m[1].trim()).filter(Boolean)).size, 3);
+      assert.deepEqual(counts.map(m => Number(m[2])), [item.occupiedCount, item.capacity, item.remainingSeats]);
     }
     if (titles.has(item.date)) {
       assert.ok(card.includes(`<p class="instructor-seat-method">${titles.get(item.date)}</p>`));
@@ -149,7 +152,9 @@ test("schedule uses actual title paragraphs after card heads and preserves seat 
       assert.ok(card.slice(headEnd).trimStart().startsWith('<p class="instructor-seat-method">'));
     } else assert.doesNotMatch(card, /instructor-seat-method|ARCHIVE METHOD/);
   });
-  assert.equal(a.element("instructorLessonScheduleSummary").textContent, "3개 일정 · 정규 잔여 16석 · 팀레슨 확정 2명");
+  const summary = a.element("instructorLessonScheduleSummary").textContent;
+  assert.deepEqual(summary.match(/\d+/g), ["3", "16", "2"]);
+  assert.match(summary, /16석.*2명/);
   assert.equal(JSON.stringify(a.data), before, "rendering must not mutate identities/counts");
 });
 

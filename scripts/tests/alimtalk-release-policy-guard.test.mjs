@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { missingCoreMenu } from "../validate-core-menu.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const guardUrl = new URL("../validate-live-release-rollback-guards.mjs", import.meta.url);
@@ -21,6 +22,7 @@ function validate(overrides = {}, result = { status: 0 }) {
   let exitCode = 0;
   const exit = {};
   const context = {
+    missingCoreMenu,
     fs: {
       existsSync(file) {
         const relative = path.relative(repoRoot, file);
