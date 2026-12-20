@@ -57,14 +57,14 @@ const reference = new Date("2026-09-05T12:00:00+09:00");
 
 test("home mounts the v4.1 desk and preserves operational entry points", () => {
   const html = fs.readFileSync(new URL("../../core/index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /오늘 할 일|오늘 우선순위|commandQueueStatus|commandQueueNote|command-context-card/);
-  assert.match(html, /<h1 class="core-desk-title">운영 데스크/);
+  assert.doesNotMatch(html, /commandQueueStatus|commandQueueNote|command-context-card/);
+  assert.match(html, /<h1 class="core-desk-title">\s*[^<\s]/);
   assert.match(html, /class="core-desk-inbox"/);
   assert.match(html, /id="homeDeskDate"/);
   assert.equal((html.match(/data-home-work-filter=/g) || []).length, 4);
   assert.equal((html.match(/data-external-tool=/g) || []).length, 4);
   assert.doesNotMatch(html, /17:30|실패 2건|미답변 3건|서명 대기 1건/);
-  assert.match(html, /class="home-data-toolbar" aria-label="데이터 조회 상태"/);
+  assert.match(html, /class="home-data-toolbar" aria-label="[^"]*\S[^"]*"/);
   for (const id of ["homeDecisionList", "connectionLabel", "connectionDetail", "refreshButton", "renewalPipeline", "parkingRegistrationForm", "pricingInquiryForm", "recommendedMealProgramForm"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) || []).length, 1, id);
   }
@@ -193,8 +193,10 @@ test("registration observation filter and compact count do not claim active cont
   assert.doesNotMatch(list.innerHTML, /Historical Hint/);
   assert.equal(activeCount.textContent, "1명");
   assert.equal(observationCount.textContent, "감지보류 1명");
-  assert.equal(recentLabel.textContent, "최근 기록");
-  assert.equal(historyTitle.textContent, "최근 기록");
+  const historyLabel = recentLabel.textContent.trim();
+  assert.ok(historyLabel);
+  assert.doesNotMatch(historyLabel, /진행중|처리 중|다음 단계/);
+  assert.equal(historyTitle.textContent.trim(), historyLabel);
   a.setMemberRegistrationFilter("observation");
   a.renderMemberRegistrationDashboard(dashboard);
   assert.match(list.innerHTML, /Historical Hint/);
@@ -205,8 +207,8 @@ test("registration observation filter and compact count do not claim active cont
   a.renderMemberRegistrationDashboard(dashboard);
   for (const row of dashboard.items) assert.ok(list.innerHTML.includes(row.memberName));
   a.renderMemberRegistrationDashboard({ items: dashboard.items.slice(0, 3), counts: { ...dashboard.counts, observation: 0 } });
-  assert.equal(recentLabel.textContent, "최근 기록");
-  assert.equal(historyTitle.textContent, "최근 기록");
+  assert.equal(recentLabel.textContent.trim(), historyLabel);
+  assert.equal(historyTitle.textContent.trim(), historyLabel);
   assert.equal(observationCount.textContent, "감지보류 0명");
   a.setReadState("memberRegistrationDashboard", "unavailable");
   a.renderMemberRegistrationDashboard(dashboard);
@@ -568,9 +570,11 @@ test("archived failed sends remain unresolved history and are excluded by defaul
 test("menu search resolves to the CORE root from a nested detail page", () => {
   const a = app();
   a.document.querySelector = () => ({ getAttribute: () => "../../" });
-  const item = a.commandPaletteEntries().find((row) => row.title === "재등록 관리");
-  assert.equal(item.href, "../../#renewalPipeline");
-  assert.equal(a.commandPaletteEntries().find((row) => row.title === "프라이빗 진행").href, "../../private/");
+  for (const href of ["../../#renewalPipeline", "../../private/"]) {
+    const matches = a.commandPaletteEntries().filter(row => row.href === href);
+    assert.equal(matches.length, 1, href);
+    assert.ok(matches[0].title.trim());
+  }
 });
 
 test("published-only legacy session is not delivered, and verified is explicit", () => {

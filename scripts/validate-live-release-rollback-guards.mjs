@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingCoreMenu } from "./validate-core-menu.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -215,7 +216,8 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "타 강사 수업 분석 설문",
+          'id="staff-evaluation"',
+          "11개 관찰 문항",
           "instructorObservationResponses",
           "Notion 수업 분석 페이지",
         ],
@@ -335,10 +337,11 @@ const guardGroups = [
       },
       {
         file: "core/recommended-meals/index.html",
+        menu: true,
         markers: [
-          "추천식단 검토",
+          "data-recommended-meals-dashboard",
           'id="mealGenerateButton"',
-          "검토 완료 후 리포트 공개",
+          'id="mealSendButton"',
         ],
       },
       {
@@ -519,21 +522,22 @@ const guardGroups = [
     files: [
       {
         file: "core/index.html",
+        menu: true,
         markers: [
           'id="homeDeskFilters"',
           'id="homeDecisionList"',
-          "재등록 관리",
+          'id="renewalPipeline"',
           "renewalPipelineList",
           "parkingRegistrationForm",
           "parkingOwnerNameField",
           "parkingOwnerPhoneField",
-          "수강료 문의",
+          'id="pricingInquiry"',
           "pricingInquiryForm",
           "pricingInquiryHistoryPanel",
-          "최근 발송/메모 보기",
+          'id="pricingInquiryHistoryToggle"',
           "recommendedMealProgramForm",
           "recommendedMealHistoryPanel",
-          "추천식단 프로그램",
+          'id="recommendedMealProgram"',
           "data-core-external-shortcuts",
           "https://archivepilates.imweb.me/admin",
           "https://mail.google.com/mail/?authuser=home@archivepilates.com",
@@ -541,7 +545,6 @@ const guardGroups = [
           "https://arcpilates.studiomate.kr/",
           'target="_blank"',
           'rel="noopener noreferrer"',
-          "새 창에서 열기",
         ],
       },
       {
@@ -563,8 +566,8 @@ const guardGroups = [
           "groupRenewalRows",
           "renderRenewalCaseDetail",
           "isCurrentCommunicationFailure",
-          "이전·테스트 실패 이력",
-          "재등록 의사 없음",
+          "previousFailures.map(",
+          'workflowStatus === "excluded" && !window.confirm(',
           "ALIMTALK_TEMPLATE_LABELS_BY_CODE",
           "alimtalkTemplateTitle",
           "humanizeAlimtalkTemplateText",
@@ -626,16 +629,19 @@ const guardGroups = [
       },
       {
         file: "core/business/index.html",
+        menu: true,
         markers: [
-          "1:1 프라이빗 평균 회당가격",
+          "ticketLiabilityPrivateAverage",
           "ticketLiabilityDuetAverage",
           "ticketLiabilityDuetAverageBasis",
-          "잔여금액 비율",
+          "ticketLiabilityTableBody",
         ],
       },
       {
         file: "core/assets/app.js",
         markers: [
+          "row.residualValueShare",
+          "(share * 100).toFixed(1)",
           "ticketLiabilityDuetAverage",
           "ticketLiabilityDuetAverageBasis",
         ],
@@ -881,7 +887,7 @@ const guardGroups = [
         file: "core/assets/app.js",
         markers: [
           'item.operatorAlertStatus === "failed"',
-          "확인메일 실패:",
+          "item.operatorAlertLastError",
         ],
       },
     ],
@@ -957,7 +963,8 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "강사레슨 주차 사전등록",
+          'id="parking"',
+          "instructorLessonParkingPreRegistrations",
           "해당 수업일에만 유효",
           "수업 시작 20분 후 닫고",
           "저장되지 않는 전용 프리뷰 링크",
@@ -1507,7 +1514,7 @@ const guardGroups = [
         file: "core/assets/app.js",
         markers: [
           "confirmInstructorLessonBookingAndQueueAlimtalk",
-          "안내 재처리",
+          "data-confirm-instructor-lesson",
           "수강권 발급 증거와 캘린더를 다시 확인",
         ],
       },
@@ -1635,10 +1642,10 @@ const guardGroups = [
     files: [
       {
         file: "core/refunds/index.html",
+        menu: true,
         markers: [
           "refundMemberCandidates",
-          "StudioMate 이용 횟수",
-          "StudioMate 남은 기간",
+          'id="refundTicketKind"',
           "refundCountUsage",
           "refundPeriodRange",
           "refundPeriodRemaining",
@@ -1709,8 +1716,9 @@ const guardGroups = [
       {
         file: "core/rules/index.html",
         markers: [
-          "운영규칙",
-          "수강료 문의 즉시발송",
+          'id="alimtalk"',
+          "pricingInquiryAlimtalkRequests.note",
+          "7일 안에 중복 발송하지 않습니다",
           "Notion은 읽기 전용 표시·열람용입니다. Private Session Records DB, 웹훅 승인, 예약 스케줄러는 사용하지 않습니다.",
           "업로드는 16MB 청크 기준",
           "기능 브랜치만 라이브에 배포되고 main으로 승격되지 않은 상태는 rollback",
@@ -1755,6 +1763,11 @@ for (const group of guardGroups) {
         missing: "__file__",
       });
       continue;
+    }
+    if (item.menu) {
+      for (const missing of missingCoreMenu(item.file, content)) {
+        failures.push({ group: group.id, reason: group.reason, file: item.file, missing });
+      }
     }
     for (const marker of item.markers) {
       if (!content.includes(marker)) {

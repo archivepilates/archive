@@ -215,16 +215,18 @@ try {
         });
       }
       if (route.name === "video-analytics") {
-        const studentShareButton = page.getByRole("button", { name: "수강생 공유", exact: true });
-        const paidButton = page.getByRole("button", { name: "판매영상", exact: true });
-        await studentShareButton.click();
-        await page.waitForFunction(
-          () => document.querySelector("#videoWatchViewTitle")?.textContent?.trim() === "수강생 공유영상 조회",
-        );
-        await paidButton.click();
-        await page.waitForFunction(
-          () => document.querySelector("#videoWatchViewTitle")?.textContent?.trim() === "판매영상 조회",
-        );
+        const group = page.locator("#videoWatchContentType");
+        const heading = page.locator("#videoWatchViewTitle");
+        for (const type of ["student_share", "paid"]) {
+          const previous = (await heading.innerText()).trim();
+          const button = group.locator('[data-video-content-type="' + type + '"]');
+          await button.and(page.getByRole("button", { name: /\S/, pressed: false })).click();
+          await button.and(page.getByRole("button", { name: /\S/, pressed: true })).waitFor();
+          const current = (await heading.innerText()).trim();
+          if (!previous || !current || previous === current || await group.getByRole("button", { pressed: true }).count() !== 1) {
+            throw new Error("Video content tab did not switch: " + type);
+          }
+        }
         await page.evaluate(() => {
           const text = {
             videoWatchActiveBuyers: "18명",

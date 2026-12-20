@@ -189,14 +189,20 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
             return { width: innerWidth, bounds, sectionClientWidth: node.clientWidth,
               sectionScrollWidth: node.scrollWidth, documentWidth: document.documentElement.scrollWidth,
               heading: node.querySelector('h2')?.textContent, labels: [...node.querySelectorAll('.rule-note > strong')].map(e => e.textContent),
+              topics: [...node.querySelectorAll('.rule-note > span')].map(e => e.textContent),
               textLines: textRects.length, issues, outside, stylesheetRules: [...document.styleSheets].map(sheet => sheet.cssRules.length) };
           });
           reports.push(report);
           // Capture before assertions so any layout regression leaves inspectable evidence.
           await page.screenshot({ path: new URL(`viewport-${width}.png`, output).pathname });
           await section.screenshot({ path: new URL(`section-${width}.png`, output).pathname });
-          assert.match(report.heading, /CORE MCP 업무 연결/);
-          assert.deepEqual(report.labels, ['목적·범위', '수정 원칙', '조회 경량화 · 2026.10.30', '차단·개인정보', '원천·반영 상태']);
+          assert.ok(report.heading.trim());
+          assert.equal(report.labels.length, 5);
+          assert.equal(new Set(report.labels.map(label => label.trim()).filter(Boolean)).size, 5);
+          assert.equal(report.topics.length, 5);
+          for (const [i, evidence] of [/archivepilates-mcp/, /10분.*사용자 승인/, /ID·필터/, /InBody.*전체 연락처/, /staffs.*Firebase Auth/].entries()) {
+            assert.match(report.topics[i], evidence);
+          }
           assert.ok(report.stylesheetRules[0] > 100 && report.stylesheetRules[2] > 100, 'both full rules stylesheets must be parsed');
           assert.ok(report.stylesheetRules[1] >= 1, 'the new screen token stylesheet must be parsed');
           assert.ok(report.bounds.width > 0 && report.bounds.height > 100);

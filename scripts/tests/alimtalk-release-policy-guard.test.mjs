@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { missingCoreMenu } from "../validate-core-menu.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const guardUrl = new URL("../validate-live-release-rollback-guards.mjs", import.meta.url);
@@ -21,6 +22,7 @@ function validate(overrides = {}, result = { status: 0 }) {
   let exitCode = 0;
   const exit = {};
   const context = {
+    missingCoreMenu,
     fs: {
       existsSync(file) {
         const relative = path.relative(repoRoot, file);
@@ -81,6 +83,23 @@ test("current policy passes markers and mandates offline semantic suites without
   assert.equal(call.options.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
   assert.equal(call.options.env.NODE_OPTIONS, undefined);
   assert.equal(call.options.timeout, 60_000);
+});
+
+test("CORE release accepts new captions but not a missing meal form or duplicate-send rule", () => {
+  const home = "core/index.html";
+  const rules = "core/rules/index.html";
+  const read = file => fs.readFileSync(path.join(repoRoot, file), "utf8");
+  const renamed = {
+    [home]: read(home).replace(/(<summary>\s*<span><strong>)[^<]+/g, "$1다른 메뉴명"),
+    [rules]: read(rules).replace(/<h3>[^<]+<\/h3>/g, "<h3>새 소제목</h3>"),
+  };
+  assert.notEqual(renamed[home], read(home));
+  assert.notEqual(renamed[rules], read(rules));
+  assert.equal(validate(renamed).exitCode, 0);
+  for (const [file, marker] of [[home, 'id="recommendedMealProgramForm"'], [rules, "7일 안에 중복 발송하지 않습니다"]]) {
+    const result = validate({ ...renamed, [file]: renamed[file].replaceAll(marker, "") });
+    assert.equal(result.exitCode, 1);
+  }
 });
 
 test("meal privacy, free-billing and one-time test safety contracts cannot disappear", () => {

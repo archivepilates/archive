@@ -348,7 +348,9 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
             qa.render();
           }, staffOnlyDate);
           assert.equal(await page.locator(".instructor-seat-item").count(), 1);
-          assert.equal(await page.getByRole("region", { name: "대기만 있는 일정" }).getByRole("button").count(), 1);
+          const waiting = page.locator('[aria-labelledby="instructorWaitlistOnlyHeading"]');
+          assert.ok((await waiting.locator("#instructorWaitlistOnlyHeading").innerText()).trim());
+          assert.equal(await waiting.getByRole("button").count(), 1);
           if (width <= 390) await staffButton.tap(); else {
             await staffButton.focus();
             await page.keyboard.press("Enter");
@@ -357,7 +359,10 @@ test("offline browser: fitting waitlist form, counts, roster, filters and submis
           assert.equal(await staffButton.getAttribute("aria-expanded"), "true");
           assert.match(await page.locator("#instructorLessonScheduleDetail h3").innerText(), /수강대기$/);
           assert.equal(await page.locator(".instructor-lesson-roster-row").count(), 0);
-          assert.equal(await page.getByRole("button", { name: /합성 대기 전용.*예약 확정/ }).count(), 1);
+          const promotion = page.locator('[data-instructor-promote-id="ilr_000000000000000000000001"]');
+          assert.equal(await promotion.count(), 1);
+          assert.match(await promotion.getAttribute("aria-label"), /합성 대기 전용/);
+          assert.ok((await promotion.innerText()).trim());
           assert.deepEqual((await page.evaluate(layout)).issues, []);
           await page.evaluate(date => {
             const schedule = qa.state.instructorLessonRegistrationDashboard.schedule.items.find(row => row.date === date);
