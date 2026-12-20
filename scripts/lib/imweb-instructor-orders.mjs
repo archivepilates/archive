@@ -10,6 +10,7 @@ import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
 import { imwebRequestFailure, isTransientReadFailure, sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
 import { observeAutomationRun, sendAutomationHealthEmail } from './automation-failure-notifications.mjs';
 import { formatOperationsReport } from './operations-email-format.mjs';
+import { classifyCompletedInstructorRefunds } from './instructor-order-refund-reporting.mjs';
 import { classifyInstructorOrderHealthHolds } from './instructor-order-health-holds.mjs';
 import { freshInstructorRoundCorrection, hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim,
   verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
@@ -373,15 +374,19 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
       }
     }
     const observedDisplay = [];
-    const { actionableIssues, historicalHolds } = orderNo
+    const { actionableIssues: remainingIssues, historicalHolds } = orderNo
       ? { actionableIssues: issues, historicalHolds: {} }
       : await classifyInstructorOrderHealthHolds(db, { issues, fingerprints, watch,
         scannedOrderNos: new Set(orders.map(order => String(order.orderNo))), readOrder: no => readImwebOrder(no, read),
         ...(displayAttemptAt ? { onDisplayVerified: proof => observedDisplay.push(proof) } : {}) });
+    const { actionableIssues, completedRefunds } = await classifyCompletedInstructorRefunds(db, {
+      issues: remainingIssues, readOrder: no => readImwebOrder(no, read),
+    });
+    const completedRefundCount = Object.keys(completedRefunds).length;
     const historicalHoldCount = Object.keys(historicalHolds).length;
     const historicalMemoReviewCount = Object.values(historicalHolds).reduce((count, hold) => count + hold.memoReviews, 0);
     const result = { ok: Object.keys(actionableIssues).length === 0, mode: 'apply', scanned: orders.length, items,
-      issues, actionableIssues, historicalHolds, historicalHoldCount, historicalMemoReviewCount, finishedAt: new Date().toISOString() };
+      issues, actionableIssues, completedRefunds, completedRefundCount, historicalHolds, historicalHoldCount, historicalMemoReviewCount, finishedAt: new Date().toISOString() };
     const next = { attemptedAt: Date.now(), fingerprints, watch, issues,
       ...(Object.keys(corrections).length ? { corrections } : {}), result };
     await writeFile(`${file}.tmp`, JSON.stringify(next), { mode: 0o600 });
@@ -392,6 +397,7 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     await recordStatus(db, { automationId: 'imweb-instructor-lesson-orders', title: '홈페이지 강사레슨 자동접수', ownerArea: 'instructor-lessons',
       status: warnings.length ? 'warning' : 'healthy',
       lastResult: `최근 30일 주문 ${orders.length}건 확인 / 변경 처리 ${items.length}건 / 과거 공동 보류 ${historicalHoldCount}건`
+        + (completedRefundCount ? ` / 환불·취소 완료 ${completedRefundCount}건` : '')
         + (historicalMemoReviewCount ? ` / 별도 회원 메모 확인필요 ${historicalMemoReviewCount}건` : ''),
       warnings });
     if (!orderNo) await observeAutomationRun(stateDir, { ok: result.ok, blocked: !result.ok }, notify);
