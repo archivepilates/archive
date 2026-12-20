@@ -29,3 +29,14 @@ html[data-core-navigation-page] .core-instructor-access--sequence [data-sequence
 @media (min-width: 1041px) {
   .core-navigation-active .shell { grid-template-rows: minmax(0, 1fr); }
 }
+
+/* A saved sequence is a separate reading screen, not a dialog inside the menu. */
+body:has(iframe[data-sequence-reading][src]:not([hidden])) .sidebar,
+body:has(iframe[data-sequence-reading][src]:not([hidden])) .core-account-bar {
+  display: none !important;
+}
+body:has(iframe[data-sequence-reading][src]:not([hidden])) .shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+}

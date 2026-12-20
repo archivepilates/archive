@@ -88,8 +88,10 @@ try {
       assert.equal(await card.getByRole('button', { name: '삭제', exact: true }).count(), 0);
       const draft = await f.page.evaluate(() => document.querySelector('iframe').contentWindow.ARCHIVE_TEST.getState());
       await card.getByRole('button', { name: '보기', exact: true }).click();
-      await f.frame.getByRole('dialog', { name: '시퀀스 읽기 전용' }).waitFor();
-      await f.frame.getByRole('button', { name: '시퀀스 보기 닫기', exact: true }).click();
+      const reader = f.frame.getByRole(width <= 760 ? 'main' : 'dialog', { name: '시퀀스 읽기 전용' });
+      await reader.locator('.finished-sheet').waitFor();
+      await reader.getByRole('button', { name: width <= 760 ? '목록으로' : '시퀀스 보기 닫기', exact: true }).click();
+      await reader.waitFor({ state: 'hidden' });
       assert.deepEqual(await f.page.evaluate(() => document.querySelector('iframe').contentWindow.ARCHIVE_TEST.getState()), draft);
       const downloading = f.page.waitForEvent('download');
       await card.getByRole('button', { name: 'PDF 저장', exact: true }).click();

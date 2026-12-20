@@ -55,6 +55,46 @@
   .finished-proof { margin-top: 12px; }
   .finished-proof > summary { min-height: 44px; padding: 10px 12px; background: #f2ede3; color: #201e19; border-radius: 4px; font-size: 14px; font-weight: 750; cursor: pointer; }
   .sequence-readonly .finished-sheet { margin: 12px; }
+  body:has(> #sequenceReader:not([hidden])) > :is(.top, .tabs, .mainwrap, .bottombar, #cloudRecovery) {
+    display: none !important;
+  }
+  #sequenceReader { min-height: 100dvh; background: var(--paper); padding-bottom: env(safe-area-inset-bottom); }
+  .reader-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 16px 4px 8px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  #readerBack {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    min-height: 44px;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  #readerBack:focus-visible { outline: 2px solid var(--focus); }
+  #readerBack .note-icon { display: block; width: 20px; height: 20px; transform: rotate(90deg); }
+  #readerStatus { margin: 0; padding: 24px 16px; }
+  #readerStatus:empty { display: none; }
+  #readerContent .finished-sheet { border: 0; border-radius: 0; padding: 16px; }
+  #readerContent .finished-intro h2 { font-size: 26px; letter-spacing: 0; }
+  #readerContent .finished-eyebrow { letter-spacing: 0; }
+  #readerContent .finished-stage > h3 { scroll-margin-top: 64px; }
+  #readerContent .finished-move summary { font-size: 15px; min-height: 48px; scroll-margin-top: 64px; }
+  #readerContent .finished-move dl { font-size: 14px; }
   @media (max-width: 760px) {
     .finished-sheet { padding: 15px 12px 12px; }
     .finished-grid,.finished-notes,.finished-goal { grid-template-columns: 1fr; }
