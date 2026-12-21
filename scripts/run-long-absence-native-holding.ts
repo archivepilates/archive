@@ -4,6 +4,9 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { db } from "../firebase/kangsain-functions/functions/src/config/firebase";
 import { closeStaleLongAbsenceCandidate, processLongAbsenceWithNativeHolding } from "../firebase/kangsain-functions/functions/src/alimtalk/processAlimtalkQueue";
+import { LONG_ABSENCE_APPROVAL_EVIDENCE, longAbsenceApprovalEvidenceKey } from "../firebase/kangsain-functions/functions/src/alimtalk/longAbsenceApprovalEvidence";
+import { longAbsenceApprovalIssue } from "../firebase/kangsain-functions/functions/src/alimtalk/longAbsenceApprovalGuard";
+import type { AlimtalkCandidateDoc } from "../firebase/kangsain-functions/functions/src/types/models";
 import { longAbsenceQueuePreflight } from "../firebase/kangsain-functions/functions/src/alimtalk/longAbsenceLifecycle";
 import { ALIMTALK_TEMPLATES } from "../firebase/kangsain-functions/functions/src/alimtalk/templates";
 import { memberDispatchWindow } from "../firebase/kangsain-functions/functions/src/memberSignup/memberDispatchWindow";
@@ -32,8 +35,9 @@ async function assertOperator() {
 async function main() {
   const args = process.argv.slice(2);
   const inspect = args.length === 2 && args[0] === "--inspect-candidate" && candidateKey.test(args[1]);
+  const prepare = args.length === 2 && args[0] === "--prepare-approval" && candidateKey.test(args[1]);
   const cutover = args.length === 1 && args[0] === "--scheduled-apply" ? longAbsenceHoldingCutover() : null;
-  if (!inspect && cutover == null) throw new Error("explicit_scoped_read_or_enabled_schedule_required");
+  if (!inspect && !prepare && cutover == null) throw new Error("explicit_scoped_read_or_enabled_schedule_required");
   await assertOperator();
   const lifetime = new AbortController();
   const timer = setTimeout(() => lifetime.abort(), 240_000);
@@ -71,12 +75,40 @@ async function main() {
     }
   };
   const candidates = db.collection("alimtalkCandidates");
+  async function prepareEvidence(row: AlimtalkCandidateDoc) {
+    const id = row.candidateId;
+    if (row.studioId !== "5330" || row.type !== "long_absence"
+      || row.templateCode !== ALIMTALK_TEMPLATES.long_absence.code
+      || !candidateKey.test(id) || row.sourceDate !== todayKst()
+      || !["candidate", "reviewed", "failed"].includes(row.status)
+      || await longAbsenceApprovalIssue(row)) return "not_eligible";
+    const result = await readNative({ memberId: row.memberId, memberName: row.memberName,
+      memberPhone: row.memberPhone, studioId: row.studioId });
+    const binding = longAbsenceApprovalEvidenceKey(row);
+    const saved = await db.runTransaction(async tx => {
+      const current = (await tx.get(candidates.doc(id))).data() as AlimtalkCandidateDoc | undefined;
+      const ref = db.collection(LONG_ABSENCE_APPROVAL_EVIDENCE).doc(id);
+      const previous = (await tx.get(ref)).data();
+      if (!current || current.sourceDate !== todayKst() || current.templateCode !== row.templateCode
+        || !["candidate", "reviewed", "failed"].includes(current.status)
+        || binding !== longAbsenceApprovalEvidenceKey(current)
+        || Date.parse(String(previous?.observedAt || "")) >= Date.parse(result.observedAt)) return false;
+      tx.set(ref, { version: 1, binding, status: result.status, observedAt: result.observedAt });
+      return true;
+    });
+    return saved ? result.status : "not_saved";
+  }
   try {
-    if (inspect) {
+    if (inspect || prepare) {
       const row = (await candidates.doc(args[1]).get()).data();
       if (!row || row.type !== "long_absence" || row.templateCode !== ALIMTALK_TEMPLATES.long_absence.code
         || row.studioId !== "5330" || row.candidateId !== args[1]
         || row.candidateId !== `long_absence_${row.memberId}_${row.sourceDate}`) throw new Error("exact_candidate_not_verified");
+      if (prepare) {
+        const status = await prepareEvidence(row as AlimtalkCandidateDoc);
+        console.log(JSON.stringify({ ok: status === "clear", mode: "prepare_approval", status, dispatches: 0 }));
+        return;
+      }
       const result = await readNative({ memberId: row.memberId, memberName: row.memberName,
         memberPhone: row.memberPhone, studioId: row.studioId });
       console.log(JSON.stringify({ ok: result.status !== "unverified", mode: "inspect", ...result, dispatches: 0 }));
@@ -105,6 +137,24 @@ async function main() {
       console.log(JSON.stringify({ ok: true, status: "outside_dispatch_window", maintenanceMode, maintenance }));
       return;
     }
+    // Best-effort trusted observations only; never enqueue before approved cloud selection.
+    // Do not spend transport time on unrelated rows when the shared reader is busy.
+    const approvalPreparation: Record<string, number> = {};
+    const prepareScheduledEvidence = async () => {
+      try {
+        const drafts = await candidates.where("sourceDate", "==", today).where("type", "==", "long_absence")
+          .where("status", "==", "candidate").limit(BATCH_LIMIT).get();
+        for (const doc of drafts.docs) {
+          if (lifetime.signal.aborted || longAbsenceHoldingCutover() !== cutover) break;
+          const row = doc.data() as AlimtalkCandidateDoc;
+          if (doc.id !== row.candidateId) continue;
+          const status = await prepareEvidence(row);
+          approvalPreparation[status] = (approvalPreparation[status] || 0) + 1;
+        }
+      } catch {
+        approvalPreparation.scan_failed = 1;
+      }
+    };
     const pending = candidates.where("sourceDate", "==", today).where("type", "==", "long_absence")
       .where("status", "==", "queued");
     const { picked, excludedBeforeCutover, preflight, backlog } = await selectLongAbsenceAfterCutover(pending, {
@@ -117,7 +167,8 @@ async function main() {
       },
     });
     if (!picked.length || lifetime.signal.aborted) {
-      console.log(JSON.stringify({ ok: true, processed: 0, maintenanceMode, maintenance, preflight, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
+      if (!lifetime.signal.aborted) await prepareScheduledEvidence();
+      console.log(JSON.stringify({ ok: true, processed: 0, maintenanceMode, maintenance, approvalPreparation, preflight, nativeChecks, sent: 0, excludedBeforeCutover, backlog,
         deadlineReached: lifetime.signal.aborted }));
       return;
     }
@@ -152,7 +203,8 @@ async function main() {
         else process.env[name] = value;
       }
     }
-    console.log(JSON.stringify({ ok: !totals.failed, maintenanceMode, maintenance, preflight, notClaimedReasons, totals, nativeChecks, backlog, excludedBeforeCutover,
+    if (!lifetime.signal.aborted) await prepareScheduledEvidence();
+    console.log(JSON.stringify({ ok: !totals.failed, maintenanceMode, maintenance, approvalPreparation, preflight, notClaimedReasons, totals, nativeChecks, backlog, excludedBeforeCutover,
       deadlineReached: lifetime.signal.aborted }));
   } finally {
     clearTimeout(timer);

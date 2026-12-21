@@ -243,7 +243,10 @@ function harness(options = {}) {
     "./privateSurveySendGuard": guards,
     "./renewalSendGuard": guards,
     "./longAbsenceSendGuard": guards,
-    "./longAbsenceApprovalGuard": { longAbsenceApprovalIssue: guards.longAbsenceCandidateSendabilityIssue },
+    "./longAbsenceApprovalGuard": {
+      longAbsenceApprovalIssue: guards.longAbsenceCandidateSendabilityIssue,
+      longAbsencePreApprovalIssue: guards.longAbsenceCandidateSendabilityIssue,
+    },
     "./processAlimtalkQueue": {
       processAlimtalkQueue: async () => {
         processCalls++;

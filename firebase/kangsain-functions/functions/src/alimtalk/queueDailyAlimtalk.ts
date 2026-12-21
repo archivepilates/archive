@@ -7,7 +7,7 @@ import { nowTimestamp, todayKst } from "../utils/date";
 import { autoSendabilityIssue } from "./eligibility";
 import { isUnattemptedTicketFactDraft, rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
 import { approvalQueueEligibilityIssue, requireApprovalForLargeAlimtalkBatch } from "./approvalGate";
-import { longAbsenceApprovalIssue } from "./longAbsenceApprovalGuard";
+import { longAbsencePreApprovalIssue } from "./longAbsenceApprovalGuard";
 import { alimtalkApprovalSnapshotKey, usesAlimtalkBatchApproval } from "./approvalPolicy";
 import { alimtalkApprovalClaimIssue, approvalCandidateBinding } from "./approvalStore";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
@@ -102,7 +102,7 @@ export async function queueDailyAlimtalkCandidates(
   const screened: AlimtalkCandidateDoc[] = [];
   for (const candidate of sendable) {
     const issue = candidate.type === "long_absence"
-      ? await longAbsenceApprovalIssue(candidate)
+      ? await longAbsencePreApprovalIssue(candidate)
         .catch(() => "장기 미출석 원천 조회 실패")
       : "";
     if (issue) {
