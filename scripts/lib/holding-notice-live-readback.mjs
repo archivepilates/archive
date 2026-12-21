@@ -137,11 +137,12 @@ export function assertHoldingExpansionEligible(raw, proof, config) {
       item.nativeIdentity === raw.holdingDetailIdentity), "holding_prior_review_no_backfill");
   }
   // Readback is allowed before activation. Never turn a previously held registration into a new send.
-  if (raw.blueGradeVerified) {
+  // Both grade paths roll out together. A later period edit cannot renew eligibility.
+  if (raw.blueGradeVerified || raw.gradeProductHash) {
     const from = config?.blueNoticeFrom;
     requireEvidence(typeof from === "string" && from.length === 24 && Number.isFinite(Date.parse(from)) &&
       new Date(from).toISOString() === from && from >= "2026-12-21T15:00:00.000Z",
-    "holding_blue_activation_required");
+    raw.blueGradeVerified ? "holding_blue_activation_required" : "holding_unassigned_activation_required");
     requireEvidence(proof.selected.registeredAt > from, "holding_prior_review_no_backfill");
   }
   if (proof.selected.replacesCancelled) {

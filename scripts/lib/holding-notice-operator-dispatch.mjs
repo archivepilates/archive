@@ -137,7 +137,8 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
     if (issue) throw new Error(issue);
     const verified = verifiedOperatorHoldingPlan(plan.sourceEvidence, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
     if (holdingFingerprint(verified) !== holdingFingerprint(plan)) throw new Error("operator_plan_changed_after_approval");
-    if (!automatic && (plan.summary.overageDays || plan.bindingHash || plan.sourceEvidence.blueGradeVerified))
+    if (!automatic && (plan.summary.overageDays || plan.bindingHash ||
+        plan.sourceEvidence.blueGradeVerified || plan.sourceEvidence.gradeProductHash))
       throw new Error("holding_manual_expansion_not_authorized");
     // The whole holding-template family is audited, not just this version or this execution date.
     const params = new URLSearchParams({ to: plan.memberPhone, type: "ATA", dateType: "CREATED", limit: "500",
@@ -187,6 +188,8 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
         if (issue) throw new Error(issue);
       } else if (plan.noticePurpose === "holding_period_change") {
         throw new Error("holding_period_change_requires_automatic_policy");
+      } else if (config?.blueNoticeFrom != null && !plan.sourceEvidence.holdingDetailIdentity) {
+        throw new Error("holding_manual_native_verification_required");
       } else if (config?.autoSendEnabled !== false || config?.canonicalSourcePromoted !== false || config?.templateId !== HOLDING_NOTICE_TEMPLATE_ID)
         throw new Error("operator_dispatch_requires_separate_inactive_automation");
       const profile = await readHoldingMemberProfile({ db, memberId: plan.memberId, reader: tx });
