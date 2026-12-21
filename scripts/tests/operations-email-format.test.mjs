@@ -76,7 +76,7 @@ test('the two inline holding notification keys satisfy the sender contract and a
 test('the third holding notification path uses a shared sender-compatible key and dedupes reimports', async () => {
   const source = readFileSync(new URL('../run-automatic-holding-notices.ts', import.meta.url), 'utf8');
   assert.match(source, /import \{[^}]*\breportHoldingReviewOnce\b[^}]*\} from "\.\/lib\/holding-review-notifications\.mjs"/);
-  assert.match(source, /await reportHoldingReviewOnce\(\{ db, job, reason, observationFingerprint, send: async \(fingerprint: string\) => JSON\.parse\([\s\S]*?AUTOMATION_REPORT_EVENT_ID: fingerprint,/);
+  assert.match(source, /await reportHoldingReviewOnce\(\{ db, job, reason, observationFingerprint, incident, send: async \(fingerprint: string\) => JSON\.parse\([\s\S]*?AUTOMATION_REPORT_EVENT_ID: fingerprint,/);
 
   const job = { jobId: 'a'.repeat(64), memberId: 'synthetic-member', ticketRevision: 'synthetic-revision' };
   const reason = 'synthetic_review', observationFingerprint = 'b'.repeat(64);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finishedHoldingDiscovery, reportHoldingReviewOnce, holdingDiscoveryReviewWarnings } from "../lib/holding-review-notifications.mjs";
+import { finishedHoldingDiscovery, reportHoldingReviewOnce, resolveHoldingReview, holdingDiscoveryReviewWarnings } from "../lib/holding-review-notifications.mjs";
+import { holdingDetailEvidence } from "../lib/holding-native-binding.mjs";
 import { HOLDING_SOURCE } from "../lib/studiomate-holding-source.mjs";
 
 const NOW = new Date("2026-10-26T04:00:00.000Z");
@@ -86,6 +87,51 @@ test("changed source or reason can report once without clearing a previous claim
   await reportHoldingReviewOnce({ ...input, reason: "second" });
   assert.equal(mails, 3);
   assert.equal(db.docs.size, 3);
+});
+
+test("one native incident survives job/import and observation changes; new cause, return, resolution and new hold are distinct", async () => {
+  const db = new Store(); let mails = 0;
+  const raw = evidence(), ticket = { id: 15, member: { id: 901 }, studio_id: 5330,
+    holdings: [{ id: 23, start_on: "2026-10-17", end_on: "2026-10-25" }] };
+  const identify = (t = ticket, data = raw) => holdingDetailEvidence(data, t, "/v2/staff/userTickets/" + t.id, "2026-10-18")?.incident;
+  const incident = identify();
+  assert.match(incident, /^[a-f0-9]{64}$/);
+  assert.equal(identify(ticket, { ...raw, history: [...raw.history].reverse() }), incident);
+  assert.notEqual(identify({ ...ticket, id: 16 }), incident);
+  assert.equal(identify({ ...ticket, member: { id: 902 } }), undefined);
+  assert.equal(identify({ ...ticket, holdings: [...ticket.holdings, ...ticket.holdings] }), undefined);
+  assert.equal(identify({ ...ticket, holdings: [{ ...ticket.holdings[0], end_on: "2026-10-24" }] }), undefined);
+  const input = { db, job, incident, reason: "ambiguous_live_hold_identity",
+    send: async () => ({ ok: true, messageId: "synthetic-" + ++mails }), now: () => NOW };
+  await Promise.all([reportHoldingReviewOnce(input), reportHoldingReviewOnce({ ...input,
+    observationFingerprint: "f".repeat(64), job: { ...job, jobId: "e".repeat(64), sourceImportId: "later" } })]);
+  assert.equal(mails, 1);
+  const grade = { ...input, reason: "holding_native_grade_unverified" };
+  await reportHoldingReviewOnce(grade);
+  assert.equal((await reportHoldingReviewOnce(grade)).duplicateBlocked, true);
+  await reportHoldingReviewOnce(input);
+  assert.equal(mails, 3);
+  await db.runTransaction(tx => resolveHoldingReview(tx, db, incident));
+  await reportHoldingReviewOnce(input);
+  assert.equal(mails, 4);
+  const different = identify({ ...ticket, holdings: [{ ...ticket.holdings[0], id: 24 }] });
+  assert.notEqual(different, incident);
+  await reportHoldingReviewOnce({ ...input, incident: different });
+  assert.equal(mails, 5);
+  assert.equal([...db.docs.values()].filter(row => row.status === "sent").length, 5);
+});
+
+test("an exact legacy alert is not replayed; an unknown new transport stays claimed", async () => {
+  const db = new Store(); let mails = 0;
+  const input = { db, job, reason: "blocked", observationFingerprint: "a".repeat(64),
+    send: async () => ({ ok: true, messageId: "synthetic-" + ++mails }) };
+  await reportHoldingReviewOnce(input);
+  const upgraded = { ...input, incident: "e".repeat(64) };
+  assert.equal((await reportHoldingReviewOnce(upgraded)).duplicateBlocked, true);
+  const changed = { ...upgraded, reason: "grade", send: async () => { mails++; throw new Error("timeout"); } };
+  await assert.rejects(reportHoldingReviewOnce(changed), /timeout/);
+  assert.equal((await reportHoldingReviewOnce(changed)).duplicateBlocked, true);
+  assert.equal(mails, 2);
 });
 
 test("ambiguous child result or transport error stays claimed and cannot resend", async () => {

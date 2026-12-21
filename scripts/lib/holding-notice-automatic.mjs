@@ -8,6 +8,15 @@ export const HOLDING_AUTO_POLICY = "holding_new_registrations_20261008";
 export const HOLDING_AUTO_CUTOVER = "2026-10-07T15:00:00.000Z";
 
 export function holdingAutomaticConfigIssue(config, now = new Date()) {
+  if (config?.replacementNoticeFrom != null || config?.replacementExclusions != null) {
+    const rows = config.replacementExclusions;
+    if (!Array.isArray(rows) || rows.length < 2 ||
+        !rows.every(row => /^holding_operator_notice_[a-f0-9]{64}$/.test(row?.original) &&
+          /^[a-f0-9]{64}$/.test(row?.nativeIdentity)) ||
+        new Set(rows.map(row => row.original)).size !== rows.length ||
+        new Set(rows.map(row => row.nativeIdentity)).size !== rows.length)
+      return "holding_replacement_exclusions_required";
+  }
   if (config?.mode !== HOLDING_AUTO_MODE || config.autoSendEnabled !== true || config.canonicalSourcePromoted !== true ||
       config.calculationMode !== "live_studiomate_readback" || config.sourceScanEnabled !== true ||
       config.rosterDiscoveryEnabled !== true || config.studioId !== "5330" ||
@@ -48,7 +57,7 @@ export function automaticHoldingReadback(raw, config, now = new Date()) {
 /** Only receipt matching may precede this age gate; every new send still requires it. */
 export function automaticHoldingEvidence(raw, config, now = new Date()) {
   const proof = automaticHoldingReadback(raw, config, now);
-  assertHoldingExpansionEligible(raw, proof);
+  assertHoldingExpansionEligible(raw, proof, config);
   if (now.getTime() - Date.parse(proof.selected.registeredAt) > 48 * 3600_000)
     throw new Error("holding_registration_too_old_review_required");
   return proof;

@@ -2,10 +2,10 @@ import { createStudioMateBrowserSession } from "./studiomate-browser-session.mjs
 import { ensureStudioMateLoggedIn } from "./studiomate-login.mjs";
 import { readOpenHoldingTicket } from "./studiomate-holding-reader.mjs";
 import { captureStudioMateNativeApiClient } from "./studiomate-native-contract-source.mjs";
-import { readHoldingBinding } from "./holding-native-binding.mjs";
+import { holdingDetailEvidence, readEligibleHoldingMember, readHoldingBinding } from "./holding-native-binding.mjs";
 import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
 
-export async function readHoldingTicketPage(page, { memberId, ticketName, profile, requireBinding = false }) {
+export async function readHoldingTicketPage(page, { memberId, ticketName, profile, requireBinding = false, onReviewEvidence }) {
   if (!/^[1-9]\d*$/.test(memberId) || typeof ticketName !== "string" || !ticketName.trim())
     throw new Error("holding_readback_scope_required");
   await page.goto(`https://arcpilates.studiomate.kr/users/detail?id=${memberId}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
@@ -27,17 +27,41 @@ export async function readHoldingTicketPage(page, { memberId, ticketName, profil
   const raw = await readOpenHoldingTicket(page, { studioId: "5330", memberId, memberName });
   if (raw.memberId !== memberId || raw.ticketName !== ticketName || raw.studioId !== "5330")
     throw new Error("automatic_live_readback_scope_mismatch");
-  if (profile && (requireBinding || memberName !== profile.name || calculateLiveHolding(raw).summary.overageDays)) {
+  if (!profile) return raw;
+  const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+  let ambiguous = false, live;
+  try { live = calculateLiveHolding(raw); }
+  catch (error) {
+    if (error.message !== "ambiguous_live_hold_identity") throw error;
+    ambiguous = true;
+  }
+  const bind = ambiguous || requireBinding || memberName !== profile.name || live.summary.overageDays > 0;
+  if (bind || live.holds.some(hold => !hold.cancelledAt && hold.end >= today)) {
     const response = await detail;
     if (!response?.ok()) throw new Error("holding_native_detail_missing");
     const body = await response.json(), ticket = body.data ?? body;
+    const evidence = holdingDetailEvidence(raw, ticket, new URL(response.url()).pathname, today);
+    if (evidence) onReviewEvidence?.(evidence.incident, evidence.nativeIdentity);
     const client = await captureStudioMateNativeApiClient(page);
-    const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+    if (!bind) {
+      // Retain legacy claim keys for ordinary sends, but never skip the live grade check.
+      if (!evidence) throw new Error("holding_native_period_ambiguous");
+      const native = await readEligibleHoldingMember(client, profile);
+      if (native.name !== memberName) throw new Error("holding_native_member_mismatch");
+      raw.holdingDetailIdentity = evidence.nativeIdentity;
+      return raw;
+    }
     const proof = await readHoldingBinding(client, profile, ticketName, today);
     if (new URL(response.url()).pathname !== "/v2/staff/userTickets/" + proof.userTicketId ||
       String(ticket.id) !== proof.userTicketId || String(ticket.member?.id) !== memberId ||
       String(ticket.studio_id) !== "5330" || ticket.deleted_at || proof.nativeName !== memberName)
       throw new Error("holding_native_detail_mismatch");
+    if (ambiguous || proof.holdId) {
+      if (!evidence || evidence.holdId !== proof.holdId || evidence.start !== proof.start || evidence.end !== proof.end)
+        throw new Error(ambiguous ? "ambiguous_live_hold_identity" : "holding_native_detail_mismatch");
+      if (ambiguous) proof.detailHoldId = evidence.holdId;
+      raw.holdingDetailIdentity = evidence.nativeIdentity;
+    }
     raw.nativeBinding = proof;
   }
   return raw;
