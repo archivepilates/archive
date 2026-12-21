@@ -190,7 +190,7 @@ export async function captureStudioMateNativeApiClient(page, input = {}) {
   });
 }
 
-export async function readExactStudioMateMember(api, phone, { displayName, requireComplete = false } = {}) {
+export async function readExactStudioMateMember(api, phone, { displayName, requireComplete = false, allowExplicitNotDeletedForGroupSurvey = false } = {}) {
   const normalizedPhone = normalizeMembershipPhone(phone);
   if (!normalizedPhone) throw new Error("Invalid member phone");
   const body = await api.get(
@@ -232,8 +232,16 @@ export async function readExactStudioMateMember(api, phone, { displayName, requi
       Object.keys(body).length === 3 && rows === body.members &&
       rows.every(item => nativeId(item?.id) && normalizeMembershipPhone(item.mobile) &&
         (item.studio_id == null || String(item.studio_id) === "5330"));
+    // The native group-survey lookup can omit inactiveMember in both responses.
+    // For this memo-only path, accept explicit non-deletion at the exact studio
+    // only when the full-phone list and detail already agree with the exact survey name.
+    const verifiedGroupSurveyState = allowExplicitNotDeletedForGroupSurvey === true &&
+      typeof displayName === "string" && displayName.length > 0 &&
+      cleanText(detail.name) === displayName && String(detail.studio_id) === "5330" &&
+      Object.hasOwn(detail, "deleted_at") && detail.deleted_at === null &&
+      !Object.hasOwn(detail, "inactiveMember") && !Object.hasOwn(row, "inactiveMember");
     if (!complete || (detail.studio_id != null && String(detail.studio_id) !== "5330") ||
-        (detail.inactiveMember !== false && row.inactiveMember !== false) ||
+        (!verifiedGroupSurveyState && detail.inactiveMember !== false && row.inactiveMember !== false) ||
         (detail.inactiveMember != null && detail.inactiveMember !== false) ||
         (row.inactiveMember != null && row.inactiveMember !== false)) {
       return Object.freeze({ status: "review", reason: "member_scope_unverified", member: null });

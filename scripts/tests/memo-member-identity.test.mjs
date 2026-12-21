@@ -38,3 +38,27 @@ test("no native pointer: no partial name, last-eight or shared phone fallback", 
   await assert.rejects(check(unbound, { name: job.memberName }, { matchCount: 2 }), /identity_unverified/);
   assert.equal((await check(unbound, { name: job.memberName })).memberId, "101");
 });
+
+test("group survey memo accepts exact active-studio detail with explicit non-deletion when both inactive flags are absent", async () => {
+  const row = { id: 101, mobile: job.memberPhone, name: job.memberName };
+  const detail = { ...row, studio_id: 5330, deleted_at: null };
+  const read = (opts = { allowExplicitNotDeletedForGroupSurvey: true }, r = row, d = detail, patch = {}) =>
+    readExactStudioMateMember({
+      get: async path => path.startsWith("/staff/member/") ? { member: d }
+        : { members: [r], can_view_members: true, can_view_phone: true, ...patch },
+    }, job.memberPhone, { displayName: job.memberName, requireComplete: true, ...opts });
+  assert.equal((await read()).status, "verified");
+  assert.equal((await read({})).status, "review");
+  for (const d of [
+    { ...detail, studio_id: 999 }, { ...detail, studio_id: undefined },
+    { ...detail, deleted_at: undefined }, { ...detail, deleted_at: "2026-01-01" },
+    { ...detail, inactiveMember: true }, { ...detail, inactiveMember: null },
+    { ...detail, mobile: "01000000001" },
+  ]) assert.equal((await read(undefined, row, d)).status, "review");
+  assert.equal((await read(undefined, { ...row, inactiveMember: true })).status, "review");
+  assert.equal((await read(undefined, row, detail, { next: 2 })).status, "review");
+  assert.equal((await read(undefined, row, detail, { can_view_phone: false })).status, "review");
+  assert.equal((await read(undefined, row, detail, { members: [row, { ...row, id: 102 }] })).status, "review");
+  const otherLabel = { ...row, name: job.memberName + "2" };
+  assert.equal((await read(undefined, otherLabel, { ...detail, name: otherLabel.name })).status, "review");
+});
