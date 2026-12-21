@@ -137,6 +137,13 @@ export function assertHoldingExpansionEligible(raw, proof, config) {
       item.nativeIdentity === raw.holdingDetailIdentity), "holding_prior_review_no_backfill");
   }
   // Readback is allowed before activation. Never turn a previously held registration into a new send.
+  if (raw.blueGradeVerified) {
+    const from = config?.blueNoticeFrom;
+    requireEvidence(typeof from === "string" && from.length === 24 && Number.isFinite(Date.parse(from)) &&
+      new Date(from).toISOString() === from && from >= "2026-12-21T15:00:00.000Z",
+    "holding_blue_activation_required");
+    requireEvidence(proof.selected.registeredAt > from, "holding_prior_review_no_backfill");
+  }
   if (proof.selected.replacesCancelled) {
     const from = config?.replacementNoticeFrom;
     requireEvidence(proof.selected.registeredAt >= REPLACEMENT_EARLIEST, "holding_prior_review_no_backfill");
@@ -159,6 +166,7 @@ export async function verifyHoldingAtDispatch(plan, readLatest, calculatePlan, n
   requireEvidence(Date.parse(raw.observedAt) >= started, "post_request_live_readback_required");
   const fresh = calculatePlan(raw, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
   requireEvidence(fresh.sourceEvidence.holdingDetailIdentity === plan.sourceEvidence.holdingDetailIdentity &&
+    fresh.sourceEvidence.blueGradeVerified === plan.sourceEvidence.blueGradeVerified &&
     fresh.sourceEvidence.gradeProductHash === plan.sourceEvidence.gradeProductHash,
     "live_ticket_changed_reapproval_required");
   requireEvidence(fresh.id === plan.id && fresh.bindingHash === plan.bindingHash && fresh.observationFingerprint === plan.observationFingerprint &&

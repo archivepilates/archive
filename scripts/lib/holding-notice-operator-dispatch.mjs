@@ -137,7 +137,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
     if (issue) throw new Error(issue);
     const verified = verifiedOperatorHoldingPlan(plan.sourceEvidence, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
     if (holdingFingerprint(verified) !== holdingFingerprint(plan)) throw new Error("operator_plan_changed_after_approval");
-    if (!automatic && (plan.summary.overageDays || plan.bindingHash))
+    if (!automatic && (plan.summary.overageDays || plan.bindingHash || plan.sourceEvidence.blueGradeVerified))
       throw new Error("holding_manual_expansion_not_authorized");
     // The whole holding-template family is audited, not just this version or this execution date.
     const params = new URLSearchParams({ to: plan.memberPhone, type: "ATA", dateType: "CREATED", limit: "500",

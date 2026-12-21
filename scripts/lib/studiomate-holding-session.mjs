@@ -43,11 +43,12 @@ export async function readHoldingTicketPage(page, { memberId, ticketName, profil
     const evidence = holdingDetailEvidence(raw, ticket, new URL(response.url()).pathname, today);
     if (evidence) onReviewEvidence?.(evidence.incident, evidence.nativeIdentity);
     const client = await captureStudioMateNativeApiClient(page);
-    const { gradeProductHash, ...proof } = await readHoldingBinding(client, profile, ticketName, today, {
+    const { gradeProductHash, blueGradeVerified, ...proof } = await readHoldingBinding(client, profile, ticketName, today, {
       requireBinding: bind, detail: ticket, evidence, readRegularProducts,
     });
     // Compare this transient proof at dispatch without changing existing claim keys or binding hashes.
     if (gradeProductHash) raw.gradeProductHash = gradeProductHash;
+    if (blueGradeVerified) raw.blueGradeVerified = true;
     if (!bind) {
       // Retain legacy claim keys for ordinary sends, but never skip the live grade check.
       if (!evidence) throw new Error("holding_native_period_ambiguous");

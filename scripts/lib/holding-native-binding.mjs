@@ -111,7 +111,8 @@ async function regularProductEvidence(ticket, row, proof, today, { detail, evide
       String(entry.ticket_id) === ticket.productId && String(product?.id) === ticket.productId &&
       !product.deleted_at && product.title === ticket.title && product.type === ticket.type &&
       product.available_class_type === ticket.availableClassType &&
-      (ticket.type !== "T" || (Number.isSafeInteger(product.max_coupon) && product.max_coupon > 1)), reason);
+      (ticket.type !== "T" || (Number.isSafeInteger(entry.max_coupon) && entry.max_coupon > 1 &&
+        entry.max_coupon === product.max_coupon && entry.max_coupon === ticket.maxCoupon)), reason);
   }
   if (!blueId) {
     check(typeof readRegularProducts === "function", reason);
@@ -169,6 +170,7 @@ export async function readHoldingBinding(api, profile, ticketName, today, option
   } else if (!native.memberGrade || blueId) {
     const index = list.tickets.findIndex(ticket => ticket.userTicketId === proof.userTicketId);
     proof.gradeProductHash = await regularProductEvidence(list.tickets[index], source[index], proof, today, options, blueId);
+    if (blueId) proof.blueGradeVerified = true;
   }
   return proof;
 }

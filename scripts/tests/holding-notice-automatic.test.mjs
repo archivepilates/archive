@@ -599,6 +599,34 @@ function scheduledAutomaticEvidence(now = NOW) {
   return raw;
 }
 
+test("Blue readback does not activate sending, replay a recent review or bypass the claim-time cutoff", async () => {
+  const now = new Date("2026-12-22T11:00:00.000Z");
+  const raw = scheduledAutomaticEvidence(now);
+  raw.activeHolds = [{ start: "2027-01-11", end: "2027-01-15" }];
+  raw.history[2] = creation("2026. 12. 22. 18:36", "2027-01-11", "2027-01-15");
+  raw.gradeProductHash = "d".repeat(64);
+  raw.blueGradeVerified = true;
+  const at = automaticHoldingReadback(raw, config(), now).selected.registeredAt;
+  for (const blueNoticeFrom of [undefined, "broken", "2026-10-08T00:00:00.000Z", at, now.toISOString()]) {
+    assert.throws(() => automaticHoldingEvidence(raw, { ...config(), blueNoticeFrom }, now),
+      /holding_blue_activation_required|holding_prior_review_no_backfill/);
+  }
+  const active = { ...config(), blueNoticeFrom: new Date(Date.parse(at) - 1).toISOString() };
+  const plan = planFor(raw, active, now), h = harness({ raw, plan });
+  await assert.rejects(h.run({ automatic: false, now: () => now }), /manual_expansion_not_authorized/);
+  await assert.rejects(h.run({ now: () => now }), /holding_blue_activation_required/);
+  assertUnclaimed(h);
+  h.db.docs.set("settings/holdingNotice", active);
+  await assert.rejects(h.run({ now: () => now, readLatest: async () => ({ ...raw, blueGradeVerified: false }) }),
+    /live_ticket_changed/);
+  assertUnclaimed(h);
+  assert.equal((await h.run({ now: () => now })).deliveryComplete, true);
+  h.db.docs.set("settings/holdingNotice", config());
+  const prior = await reconcileExistingHoldingAttempt({ db: h.db, plan, request: h.request });
+  assert.equal(prior.duplicateBlocked, true);
+  assert.equal(h.posts.length, 1);
+});
+
 function replacementConfig(from = "2026-12-21T15:00:00.000Z") {
   return { ...config(), replacementNoticeFrom: from, replacementExclusions: ["a", "b"].map(char => ({
     original: "holding_operator_notice_" + char.repeat(64), nativeIdentity: char.repeat(64) })) };

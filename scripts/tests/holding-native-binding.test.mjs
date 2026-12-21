@@ -59,7 +59,7 @@ test("explicit special grades, conflicting aliases and missing details cannot us
 
 function unassignedFixture() {
   const unassigned = { ...member, user_grade: null, user_grade_id: null };
-  const pass = { ...structuredClone(ticket), is_shared: false, ticket: { ...ticket.ticket, max_coupon: 20 },
+  const pass = { ...structuredClone(ticket), is_shared: false, max_coupon: 20, ticket: { ...ticket.ticket, max_coupon: 20 },
     payments: [{ id: 500, created_at: ticket.created_at, unpaid_amount: 0, card_amount: 100000,
       cash_amount: 0, wiretransfer_amount: 0, transfer_amount: 0 }] };
   return { members: [unassigned], detail: unassigned, tickets: [pass], title: pass.ticket.title,
@@ -103,6 +103,7 @@ test("verified Blue works with blank search grade and retired paid products with
     const proof = await read(input);
     assert.equal(proof.userTicketId, "201");
     assert.equal(proof.holdId, "901");
+    assert.equal(proof.blueGradeVerified, true);
     assert.match(proof.gradeProductHash, /^[a-f0-9]{64}$/);
     assert.equal(input.owner.memberGrade, "Blue");
     assert.equal(input.detail.user_grade.name, "Blue");
@@ -130,6 +131,10 @@ test("Blue requires native detail and a matching live grade, issue and hold, not
     row => { row.tickets[0].member.grade = "강사회원"; },
     row => { row.options.detail.member.user_grade = null; },
     row => { row.options.detail.id = 204; },
+    row => { row.tickets[0].max_coupon = 1; },
+    row => { row.options.detail.max_coupon = 1; },
+    row => { delete row.options.detail.max_coupon; },
+    row => { row.options.detail.max_coupon = 30; },
     row => { row.options.evidence.holdId = "902"; },
     row => { row.tickets[0].now_holding = null; row.tickets[0].is_holding = false; row.tickets[0].holdings = []; },
     row => { row.options.detail.ticket.available_class_type = "I"; },
