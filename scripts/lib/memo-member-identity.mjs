@@ -6,6 +6,8 @@ export async function verifiedMemoMember(page, job, baseUrl, read = async phone 
   const api = await captureStudioMateNativeApiClient(page);
   return readExactStudioMateMember(api, phone, {
     displayName: job.memberName, requireComplete: !job.studiomateMemberId,
+    allowExplicitNotDeletedForGroupSurvey: job.source === "group_survey" &&
+      !job.profileUpdate && !job.studiomateMemberId && /^excel_[A-Za-z0-9_-]+$/.test(job.memberId),
   });
 }) {
   const reject = () => { throw Object.assign(new Error("memo_member_identity_unverified"), { nonRetryable: true }); };

@@ -487,7 +487,9 @@ async function sendMemoWriteFailureEmailOnce(ref, job, message) {
     message,
     "",
     "조치:",
-    "StudioMate 로그인/회원 상세 화면의 메모 버튼 상태를 확인한 뒤 작업을 retry 상태로 되돌려 재시도하세요.",
+    message === "memo_member_identity_unverified"
+      ? "로그인 실패가 아니라 회원 연결 확인이 끝나지 않아 저장을 보류했습니다. 원본 회원의 이름·전체 연락처·지점·삭제 상태를 대조한 뒤 해당 작업만 다시 확인하세요."
+      : "StudioMate 로그인/회원 상세 화면의 메모 버튼 상태를 확인한 뒤 작업을 retry 상태로 되돌려 재시도하세요.",
   ].join("\n");
   await sendGmail({
     to: config.operatorEmail,
