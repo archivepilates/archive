@@ -8,8 +8,8 @@ import { autoSendabilityIssue } from "./eligibility";
 import { isUnattemptedTicketFactDraft, rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
 import { approvalQueueEligibilityIssue, requireApprovalForLargeAlimtalkBatch } from "./approvalGate";
 import { longAbsencePreApprovalIssue } from "./longAbsenceApprovalGuard";
-import { alimtalkApprovalSnapshotKey, usesAlimtalkBatchApproval } from "./approvalPolicy";
-import { alimtalkApprovalClaimIssue, approvalCandidateBinding } from "./approvalStore";
+import { alimtalkApprovalId, alimtalkApprovalSnapshotKey, usesAlimtalkBatchApproval } from "./approvalPolicy";
+import { alimtalkApprovalClaimIssue, approvalCandidateBinding, readApprovalBatches } from "./approvalStore";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
 import { isTicketFactNotice } from "./ticketNoticePolicy";
@@ -19,6 +19,43 @@ import {
   splitInstructorLessonCandidates,
   type InstructorLessonSampleApprovalSummary,
 } from "./instructorLessonSampleApproval";
+
+// The Mac reader runs hourly, so its verified receipt may follow the 11:30
+// roster. Reuse the existing queue tick to create a *pending* approval only.
+export function lateLongAbsenceApprovalWindow(now: Date): boolean {
+  const kst = new Date(now.getTime() + 9 * 60 * 60_000);
+  const minute = kst.getUTCHours() * 60 + kst.getUTCMinutes();
+  return minute >= 11 * 60 + 40 && minute < 19 * 60;
+}
+
+export async function prepareLateVerifiedLongAbsenceApprovals(): Promise<void> {
+  if (!lateLongAbsenceApprovalWindow(new Date())) return;
+  const today = todayKst(), studioId = DEFAULT_STUDIO_ID;
+  const known = await db.runTransaction(tx => readApprovalBatches(tx, alimtalkApprovalId(studioId, today)),
+    { readOnly: true });
+  const handled = new Set(known.flatMap(batch => (batch.targets || []).map(target => target.candidateId)));
+  const rows = await refs.alimtalkCandidates().where("sourceDate", "==", today)
+    .where("type", "==", "long_absence").where("status", "==", "candidate").limit(20).get();
+  const eligible: AlimtalkCandidateDoc[] = [];
+  for (const doc of rows.docs) {
+    const row = doc.data();
+    if (handled.has(doc.id) || row.studioId !== studioId || row.candidateId !== doc.id || row.attempts || row.sentAt
+      || await longAbsencePreApprovalIssue(row).catch(() => "source_unavailable")
+      || await autoSendabilityIssue(row, today)) continue;
+    const competing = await refs.alimtalkCandidates().where("memberId", "==", row.memberId)
+      .where("sourceDate", "==", today).limit(21).get();
+    // Late preparation must not overtake any existing same-day renewal notice.
+    if (competing.size >= 21 || competing.docs.some(d => {
+      const c = d.data();
+      return c.studioId === studioId && isTicketFactNotice(c.type)
+        && ["candidate", "reviewed", "queued", "processing", "sent", "failed"].includes(c.status);
+    })) continue;
+    eligible.push(row);
+  }
+  if (!eligible.length || !lateLongAbsenceApprovalWindow(new Date())) return;
+  await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates: eligible,
+    approvalScope: "daily", preScreenApprovalCount: 10 });
+}
 
 export async function queueDailyAlimtalkCandidates(
   input: {
