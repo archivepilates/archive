@@ -83,6 +83,68 @@ test("detail grade controls even when search is blank; explicit general retains 
   }
 });
 
+function blueFixture() {
+  const input = unassignedFixture();
+  const grade = { id: 8, studio_id: 5330, name: "Blue", deleted_at: null };
+  input.owner = { ...profile, memberGrade: "Blue" };
+  input.detail = { ...member, user_grade_id: 8, user_grade: grade };
+  for (const pass of [input.tickets[0], input.options.detail]) {
+    pass.member = { id: member.id, grade: "Blue", user_grade: { id: 8, name: "Blue" } };
+    pass.is_shared = 0;
+  }
+  input.options.readRegularProducts = async () => assert.fail("Blue is not a missing grade");
+  return input;
+}
+
+test("verified Blue works with blank search grade and retired paid products without the unassigned catalogue", async () => {
+  for (const requireBinding of [false, true]) {
+    const input = blueFixture();
+    input.options.requireBinding = requireBinding;
+    const proof = await read(input);
+    assert.equal(proof.userTicketId, "201");
+    assert.equal(proof.holdId, "901");
+    assert.match(proof.gradeProductHash, /^[a-f0-9]{64}$/);
+    assert.equal(input.owner.memberGrade, "Blue");
+    assert.equal(input.detail.user_grade.name, "Blue");
+    input.members = [input.detail];
+    assert.deepEqual(await read(input), proof);
+    input.detail.user_grade_id = input.detail.user_grade.id = 9;
+    for (const pass of [input.tickets[0], input.options.detail]) pass.member.user_grade.id = 9;
+    assert.notEqual((await read(input)).gradeProductHash, proof.gradeProductHash);
+  }
+});
+
+test("Blue requires native detail and a matching live grade, issue and hold, not a label alone", async () => {
+  for (const change of [
+    row => { delete row.detail.user_grade_id; },
+    row => { row.detail.user_grade.id = 9; },
+    row => { row.detail.user_grade.studio_id = 5331; },
+    row => { row.detail.user_grade.deleted_at = "2026-12-15"; },
+    row => { row.detail.user_grade.name = "Blue VIP"; },
+    row => { row.detail.member_grade = "체험회원"; },
+    row => { row.detail = { ...member, user_grade: null, grade: "Blue" }; },
+    row => { row.members = [{ ...member, grade: "강사회원" }]; },
+    row => { row.owner.memberGrade = "체험회원"; },
+    row => { row.owner.memberGrade = "스텝"; },
+    row => { row.tickets[0].member.user_grade.id = 9; },
+    row => { row.tickets[0].member.grade = "강사회원"; },
+    row => { row.options.detail.member.user_grade = null; },
+    row => { row.options.detail.id = 204; },
+    row => { row.options.evidence.holdId = "902"; },
+    row => { row.tickets[0].now_holding = null; row.tickets[0].is_holding = false; row.tickets[0].holdings = []; },
+    row => { row.options.detail.ticket.available_class_type = "I"; },
+    row => { row.tickets.push({ ...row.tickets[0], id: 208 }); },
+    ...["팀 강사레슨", "그룹 체험권", "강사 교육"].map(title => row => {
+      row.title = row.options.detail.ticket.title = row.tickets[0].ticket.title = title;
+    }),
+  ]) {
+    const input = blueFixture();
+    input.options.requireBinding = false;
+    change(input);
+    await assert.rejects(read(input), /holding_native_/, String(change));
+  }
+});
+
 test("unassigned grade requires the exact paid regular issuance for ordinary and strict holds", async () => {
   for (const requireBinding of [false, true]) for (const [available_class_type, type] of [["G", "T"], ["P", "T"], ["G", "P"]]) {
     const input = unassignedFixture();
