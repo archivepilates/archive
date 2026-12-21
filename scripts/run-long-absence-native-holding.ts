@@ -143,12 +143,21 @@ async function main() {
     const prepareScheduledEvidence = async () => {
       try {
         const drafts = await candidates.where("sourceDate", "==", today).where("type", "==", "long_absence")
-          .where("status", "==", "candidate").limit(BATCH_LIMIT).get();
-        for (const doc of drafts.docs) {
+          .where("status", "==", "candidate").limit(41).get();
+        if (drafts.size > 40) throw new Error("long_absence_approval_roster_limit");
+        const valid = drafts.docs.filter(doc => candidateKey.test(doc.id) && doc.id === doc.get("candidateId"));
+        if (!valid.length) return;
+        const receipts = await db.getAll(...valid.map(doc => db.collection(LONG_ABSENCE_APPROVAL_EVIDENCE).doc(doc.id)));
+        const last = new Map(receipts.map(doc => [doc.id, Date.parse(String(doc.get("observedAt") || "")) || 0]));
+        const order = valid.slice().sort((a, b) => (last.get(a.id) || 0) - (last.get(b.id) || 0) || a.id.localeCompare(b.id));
+        let observations = 0;
+        for (const doc of order) {
+          if (observations >= BATCH_LIMIT) break;
           if (lifetime.signal.aborted || longAbsenceHoldingCutover() !== cutover) break;
           const row = doc.data() as AlimtalkCandidateDoc;
           if (doc.id !== row.candidateId) continue;
           const status = await prepareEvidence(row);
+          if (status !== "not_eligible") observations++;
           approvalPreparation[status] = (approvalPreparation[status] || 0) + 1;
         }
       } catch {

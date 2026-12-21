@@ -33,7 +33,8 @@ export async function prepareLateVerifiedLongAbsenceApprovals(): Promise<void> {
   const today = todayKst(), studioId = DEFAULT_STUDIO_ID;
   const known = await db.runTransaction(tx => readApprovalBatches(tx, alimtalkApprovalId(studioId, today)),
     { readOnly: true });
-  const handled = new Set(known.flatMap(batch => (batch.targets || []).map(target => target.candidateId)));
+  const handled = new Set(known.flatMap(batch => (batch.targets || []).filter(target =>
+    batch.status !== "pending" || batch.emailSentAt || target.status !== "included").map(target => target.candidateId)));
   const rows = await refs.alimtalkCandidates().where("sourceDate", "==", today)
     .where("type", "==", "long_absence").where("status", "==", "candidate").limit(20).get();
   const eligible: AlimtalkCandidateDoc[] = [];

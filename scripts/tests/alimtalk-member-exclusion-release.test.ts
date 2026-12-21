@@ -61,7 +61,11 @@ try {
 } catch (error) {
   if (!revision) throw error;
 }
-const guard = pure("alimtalk/renewalSendGuard.ts", [
+const guardFile = "alimtalk/renewalSendGuard.ts";
+const hasSuccessorGuard = !revision || execFileSync("git", ["show", `${revision}:${src}${guardFile}`],
+  { cwd: fileURLToPath(repo), encoding: "utf8" }).includes("function hasPurchasedSameProductSuccessor(");
+const guard = pure(guardFile, [
+  ...(hasSuccessorGuard ? ["hasPurchasedSameProductSuccessor"] : []),
   "RENEWAL_TYPES", "renewalCandidateProfileIssue", "sameTicket", "currentTicket", "daysUntil", "dateText",
 ], { ...renewal, ...ticketNotice });
 let instructorBookingPolicy: Record<string, any> = {};
