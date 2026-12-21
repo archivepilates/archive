@@ -21,6 +21,37 @@ export async function renewalCandidateSendabilityIssue(candidate: AlimtalkCandid
   return renewalCandidateProfileIssue(candidate, profile);
 }
 
+type ProfileTicket = NonNullable<MemberProfileDoc["activeTickets"]>[number];
+
+export function hasPurchasedSameProductSuccessor(
+  tickets: ProfileTicket[], target: ProfileTicket, sourceDate: string,
+): boolean {
+  const starts = target.availableFrom?.toDate?.();
+  const purchase = (target.paymentAt || target.purchasedAt)?.toDate?.();
+  const classType = target.classType?.trim();
+  const maxCount = target.maxCount;
+  if (!starts || !purchase || !Number.isFinite(starts.getTime()) || !Number.isFinite(purchase.getTime())
+    || !classType || maxCount == null || !Number.isSafeInteger(maxCount) || maxCount <= 0) return false;
+  return tickets.some(ticket => {
+    if (ticket === target || ticket.name.trim() !== target.name.trim() || ticket.classType?.trim() !== classType
+      || ticket.maxCount !== maxCount || ticket.expiryLevel === "expired") return false;
+    const originalId = String(target.userTicketId || target.ticketId || "").trim();
+    const newId = String(ticket.userTicketId || ticket.ticketId || "").trim();
+    if (originalId && newId && originalId === newId) return false;
+    const status = String(ticket.status || "").trim();
+    if (!/^(?:사용중(?:\s*\([^)]*\))?|사용예정|active|scheduled|purchase)$/i.test(status)) return false;
+    const bought = (ticket.paymentAt || ticket.purchasedAt)?.toDate?.();
+    const start = ticket.availableFrom?.toDate?.();
+    const end = ticket.expiresAt?.toDate?.();
+    const amount = ticket.paymentAmount ?? ticket.amountTotal ?? ticket.price;
+    const remaining = ticket.remainingCount;
+    return !!bought && !!start && !!end && [bought, start, end].every(d => Number.isFinite(d.getTime()))
+      && bought > purchase && dateText(bought) <= sourceDate && start > starts && end >= start
+      && dateText(end) >= sourceDate && typeof amount === "number" && Number.isFinite(amount) && amount > 0
+      && typeof remaining === "number" && Number.isSafeInteger(remaining) && remaining > 0;
+  });
+}
+
 export function renewalCandidateProfileIssue(
   candidate: AlimtalkCandidateDoc,
   profile: MemberProfileDoc,
@@ -56,6 +87,9 @@ export function renewalCandidateProfileIssue(
     if (privateTicket || !Number.isFinite(expiryDays) || expiryDays < 0 || expiryDays > 14)
       return "최신 그룹 만료일 기준에서 안내 대상 아님";
   }
+  if ((candidate.type === "private_count_low" || candidate.type === "remaining_low")
+    && hasPurchasedSameProductSuccessor(profile.activeTickets || [], target, candidate.sourceDate))
+    return "동일 상품 추가 수강권 구매 완료: 횟수 부족 안내 제외";
   if (isTicketFactReplacementCode(candidate.templateCode)) {
     const expiry = ticketFactExpiry(target, candidate.sourceDate);
     const payload = candidate.payload || {};

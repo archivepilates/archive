@@ -35,6 +35,7 @@ export interface ApprovalBatchSnapshot {
   status: string;
   snapshotVersion?: number;
   cancellationReason?: string;
+  emailSentAt?: unknown;
   targets?: ApprovalTargetSnapshot[];
   deltaApprovalIds?: string[];
 }

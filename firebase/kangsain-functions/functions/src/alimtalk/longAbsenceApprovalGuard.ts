@@ -5,6 +5,16 @@ import { hasLongAbsenceTransportEvidence, longAbsencePriorCandidateIds } from ".
 import { normalizeRecipientPhone } from "./testRecipients";
 import { longAbsenceCandidateSendabilityIssue } from "./longAbsenceSendGuard";
 
+import { LONG_ABSENCE_APPROVAL_EVIDENCE, verifiedLongAbsenceApprovalEvidence } from "./longAbsenceApprovalEvidence";
+
+export async function longAbsencePreApprovalIssue(candidate: AlimtalkCandidateDoc): Promise<string> {
+  const issue = await longAbsenceApprovalIssue(candidate);
+  if (issue || candidate.type !== "long_absence") return issue;
+  const evidence = await db.collection(LONG_ABSENCE_APPROVAL_EVIDENCE).doc(candidate.candidateId).get();
+  return verifiedLongAbsenceApprovalEvidence(candidate, evidence.data())
+    ? "" : "장기 미출석 스튜디오메이트 정지 원본 미확인";
+}
+
 export async function longAbsenceApprovalIssue(candidate: AlimtalkCandidateDoc): Promise<string> {
   if (candidate.type !== "long_absence") return "";
   const ids = longAbsencePriorCandidateIds(candidate.memberId, candidate.sourceDate);
