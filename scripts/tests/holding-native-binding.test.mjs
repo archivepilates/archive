@@ -96,6 +96,34 @@ function blueFixture() {
   return input;
 }
 
+test("only exact shared or unlisted unassigned passes carry a diagnostic; neither returns a binding", async () => {
+  for (const shared of [false, true]) {
+    const input = unassignedFixture();
+    input.options.observedName = member.name;
+    input.options.readRegularProducts = async () => ({ studioId: "5330", regularProductIds: ["302"] });
+    for (const entry of [input.tickets[0], input.options.detail]) entry.is_shared = shared ? 1 : 0;
+    const reason = shared ? "holding_native_ticket_inactive" : "holding_native_regular_ticket_unverified";
+    await assert.rejects(read(input), e => e.message === reason &&
+      e.cause === (shared ? "verified_shared_ticket" : "unlisted_regular_product"));
+    for (const key of ["member", "hold", "catalog", "inactive", "mismatch", "grade"]) {
+      const sample = unassignedFixture();
+      sample.options.observedName = member.name;
+      sample.options.readRegularProducts = input.options.readRegularProducts;
+      for (const entry of [sample.tickets[0], sample.options.detail]) entry.is_shared = shared ? 1 : 0;
+      if (key === "member") sample.options.observedName = "Other";
+      if (key === "hold") sample.options.evidence.holdId = "902";
+      if (key === "inactive") sample.tickets[0].active = false;
+      if (key === "mismatch") sample.options.detail.id = 211;
+      if (key === "grade") sample.detail = { ...member, user_grade: { name: "체험회원" } };
+      if (key === "catalog") {
+        if (shared) sample.options.detail.is_shared = 0;
+        else sample.options.readRegularProducts = async () => ({ studioId: "5330", regularProductIds: [] });
+      }
+      await assert.rejects(read(sample), e => !e.cause, key);
+    }
+  }
+});
+
 test("verified Blue works with blank search grade and retired paid products without the unassigned catalogue", async () => {
   for (const requireBinding of [false, true]) {
     const input = blueFixture();

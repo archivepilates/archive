@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finishedHoldingDiscovery, reportHoldingReviewOnce, resolveHoldingReview, holdingDiscoveryReviewWarnings } from "../lib/holding-review-notifications.mjs";
+import { finishedHoldingDiscovery, reportHoldingReviewOnce, resolveHoldingReview, holdingDiscoveryReviewWarnings,
+  historicalReviewEvidence, previousHoldingReview } from "../lib/holding-review-notifications.mjs";
+import { holdingOperatorNoticeId } from "../lib/holding-notice-identity.mjs";
+import { holdingRosterMemberKey } from "../lib/studiomate-holding-roster.mjs";
+import { HOLDING_NOTICE_TEMPLATE_ID } from "../lib/holding-allowance-notice.mjs";
+import { HOLDING_AUTO_CUTOVER } from "../lib/holding-notice-automatic.mjs";
 import { holdingDetailEvidence } from "../lib/holding-native-binding.mjs";
 import { HOLDING_SOURCE } from "../lib/studiomate-holding-source.mjs";
 
@@ -51,7 +56,8 @@ test("incomplete, stale, or mismatched source cannot establish a finished discov
 class Store {
   docs = new Map();
   tail = Promise.resolve();
-  doc(path) { return { path }; }
+  doc(path) { return { path, get: async () => ({ data: () => structuredClone(this.docs.get(path)) }) }; }
+  getAll(...refs) { return Promise.all(refs.map(ref => ref.get())); }
   async runTransaction(fn) {
     const prior = this.tail;
     let release; this.tail = new Promise(resolve => { release = resolve; }); await prior;
@@ -65,6 +71,108 @@ class Store {
     } finally { release(); }
   }
 }
+
+function continuedFixture({ shared = false, historical = false } = {}) {
+  const raw = evidence(), range = { start: "2026-10-17", end: "2026-10-29" };
+  raw.currentHold = range;
+  raw.activeHolds = [range];
+  raw.history[1].at = historical ? "2026. 10. 07. 11:45" : "2026. 10. 16. 11:45";
+  raw.history[1].changes[1].after = range.end;
+  const detail = holdingDetailEvidence(raw, { id: 15, member: { id: 901 }, studio_id: 5330,
+    holdings: [{ id: 42, start_on: range.start, end_on: range.end }] }, "/v2/staff/userTickets/15", "2026-10-26");
+  const error = shared ? new Error("holding_native_ticket_inactive", { cause: "verified_shared_ticket" })
+    : new Error("holding_native_regular_ticket_unverified", { cause: "unlisted_regular_product" });
+  error.holdingReview = historicalReviewEvidence(error, raw, detail, NOW);
+  assert.ok(error.holdingReview);
+  const memberPhone = "01000000901", { incident } = detail, db = new Store();
+  const config = { cutoverAt: HOLDING_AUTO_CUTOVER, blueNoticeFrom: "2026-12-21T16:05:59.999Z" };
+  const target = { ...job, transition: "continued", nativeReview: true, memberKey: holdingRosterMemberKey(memberPhone), status: "pending" };
+  const args = { db, job: target, incident, error, config, now: new Date("2026-12-21T18:00:00Z") };
+  const alert = () => reportHoldingReviewOnce({ db, job: target, reason: error.message, incident,
+    send: async () => ({ ok: true, messageId: "synthetic" }) });
+  const id = holdingOperatorNoticeId(error.holdingReview);
+  const { memberId, studioId, issuanceFingerprint, creationEvidenceFingerprint, registeredAt } = error.holdingReview;
+  const base = { memberId, memberPhone, issuanceFingerprint, creationEvidenceFingerprint };
+  const binding = shared ? {} : { bindingHash: "d".repeat(64), nativeIdentity: detail.nativeIdentity };
+  const common = { ...base, ...binding, studioId, id, candidateId: id, isTest: false,
+    payload: { deliveryMode: "automatic_live_readback", holdingEventId: id } };
+  const provider = { solapiMessageId: "fixture", solapiGroupId: "group" };
+  const receipt = () => {
+    db.docs.set("holdingNoticeEvents/" + id, { ...base, id, studioId, registeredAt, bindingHash: binding.bindingHash,
+      source: "studiomate_live_ticket_readback", cutoverAt: HOLDING_AUTO_CUTOVER,
+      ticketName: job.ticketName, canonical: true, status: "delivered" });
+    db.docs.set("alimtalkSends/" + id, { ...common, ...provider, sendId: id, status: "done", templateCode: HOLDING_NOTICE_TEMPLATE_ID,
+      providerStatus: "COMPLETE", providerStatusCode: "4000",
+      variables: { "#{홀딩시작일}": range.start, "#{홀딩종료일}": range.end } });
+    db.docs.set("holdingNoticeClaims/" + id, { ...base, ...binding, ...provider, candidateId: id, status: "delivered" });
+    db.docs.set("alimtalkCandidates/" + id, { ...common, status: "sent" });
+  };
+  return { raw, detail, args, alert, receipt, id };
+}
+
+test("a repeated confirmed warning can only become a no-send disposition with exact delivery or pre-policy absence", async () => {
+  for (const shared of [true, false]) {
+    const { args, receipt, alert, id } = continuedFixture({ shared });
+    receipt();
+    assert.equal(await previousHoldingReview(args), null, "first warning");
+    await alert();
+    const before = structuredClone(args.db.docs);
+    assert.equal(await previousHoldingReview(args), "holding_prior_attempt_no_resend");
+    assert.deepEqual(args.db.docs, before);
+    for (const [collection, patch] of [
+      ["holdingNoticeEvents", { status: "ready" }], ["alimtalkSends", { memberId: "902" }],
+      ["alimtalkSends", { memberPhone: "01000000902" }], ["alimtalkSends", { providerStatusCode: "2000" }],
+      ["alimtalkSends", { variables: {} }], ["holdingNoticeClaims", { solapiMessageId: "other" }],
+      ["alimtalkSends", { solapiGroupId: "other" }], ["holdingNoticeEvents", { studioId: "9001" }],
+      ["alimtalkCandidates", { isTest: true }], ["holdingNoticeClaims", { bindingHash: "f".repeat(64) }],
+      ["alimtalkCandidates", { issuanceFingerprint: "f".repeat(64) }],
+    ]) {
+      const key = collection + "/" + id;
+      args.db.docs.set(key, { ...before.get(key), ...patch });
+      assert.equal(await previousHoldingReview(args), null, collection);
+      args.db.docs = structuredClone(before);
+    }
+    const old = continuedFixture({ shared, historical: true });
+    await old.alert();
+    assert.equal(await previousHoldingReview(old.args), "holding_historical_registration_excluded");
+    old.args.db.docs.set("holdingNoticeClaims/" + old.id, { status: "claimed" });
+    assert.equal(await previousHoldingReview(old.args), null);
+  }
+});
+
+test("an Excel continuation cannot mask a new registration, changed cause, edit, cancellation or uncertain alert", async () => {
+  const { args, alert, receipt, raw, detail } = continuedFixture();
+  await alert();
+  assert.equal(await previousHoldingReview(args), null, "no receipt after policy start");
+  receipt();
+  const { error, config } = args;
+  const prior = error.holdingReview;
+  for (const registeredAt of [config.blueNoticeFrom, "2026-12-21T16:06:00.000Z"]) {
+    error.holdingReview = { ...prior, registeredAt };
+    args.db.docs.get("holdingNoticeEvents/" + holdingOperatorNoticeId(prior)).registeredAt = registeredAt;
+    assert.equal(await previousHoldingReview(args), registeredAt === config.blueNoticeFrom ? "holding_prior_attempt_no_resend" : null);
+  }
+  error.holdingReview = prior;
+  receipt();
+  assert.equal(await previousHoldingReview({ ...args, incident: "f".repeat(64) }), null);
+  assert.equal(await previousHoldingReview({ ...args, config: { ...config, blueNoticeFrom: undefined } }), null);
+  assert.equal(await previousHoldingReview({ ...args, now: new Date("2026-12-20T00:00:00Z") }), null);
+  assert.equal(await previousHoldingReview({ ...args, job: { ...args.job, transition: "changed" } }), null);
+  assert.equal(await previousHoldingReview({ ...args, error: { ...error, message: "new_reason" } }), null);
+  const alertRef = [...args.db.docs.keys()].find(k => k.includes("/reviewAlerts/"));
+  args.db.docs.get(alertRef).status = "claimed_no_retry";
+  assert.equal(await previousHoldingReview(args), null);
+  assert.equal(historicalReviewEvidence(new Error(error.message), raw, detail, NOW), null);
+  assert.equal(historicalReviewEvidence(error, raw, { ...detail, start: "2026-10-18" }, NOW), null);
+  const changed = structuredClone(raw);
+  changed.history.push({ at: "2026. 10. 21. 10:00", type: "수강권정지수정", staff: "Synthetic",
+    changes: [delta("정지종료일", "2026-10-29", "2026-10-30")] });
+  changed.currentHold.end = changed.activeHolds[0].end = "2026-10-30";
+  assert.equal(historicalReviewEvidence(error, changed, { ...detail, end: "2026-10-30" }, NOW), null);
+  raw.history.push({ at: "2026. 10. 16. 12:00", type: "수강권정지취소", staff: "Synthetic", changes: [] },
+    { ...raw.history[1], at: "2026. 10. 16. 12:30" });
+  assert.equal(historicalReviewEvidence(error, raw, detail, NOW), null);
+});
 
 test("concurrent and hourly reimports report an unchanged native issue exactly once", async () => {
   const db = new Store(); let mails = 0;

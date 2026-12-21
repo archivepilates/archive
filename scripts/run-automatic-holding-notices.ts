@@ -7,7 +7,7 @@ import { normalizeRecipientPhone } from "../firebase/kangsain-functions/function
 import { HOLDING_NOTICE_TEMPLATE_ID, holdingTemplateIssue } from "./lib/holding-allowance-notice.mjs";
 import { readHoldingMemberProfile } from "./lib/holding-member-identity.mjs";
 import { holdingFingerprint, normalizeHoldingObservation } from "./lib/studiomate-holding-source.mjs";
-import { finishedHoldingDiscovery, reportHoldingReviewOnce, resolveHoldingReview, holdingDiscoveryReviewWarnings } from "./lib/holding-review-notifications.mjs";
+import { finishedHoldingDiscovery, reportHoldingReviewOnce, resolveHoldingReview, holdingDiscoveryReviewWarnings, previousHoldingReview } from "./lib/holding-review-notifications.mjs";
 import { HOLDING_ROSTER_JOBS, HOLDING_ROSTER_STATE, duplicateHoldingReadAllowed, holdingRosterReadbackIssue, holdingRosterReadbackIsCurrent } from "./lib/studiomate-holding-roster.mjs";
 import { HOLDING_AUTO_EVENTS, holdingAutomaticConfigIssue, automaticHoldingSourceReadback, automaticHoldingEvidence, automaticHoldingEvent } from "./lib/holding-notice-automatic.mjs";
 import { dispatchVerifiedOperatorHolding, reconcileVerifiedOperatorHolding, reconcileExistingHoldingAttempt, verifiedOperatorHoldingPlan } from "./lib/holding-notice-operator-dispatch.mjs";
@@ -291,6 +291,15 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
           results.push({ id: eventId, status: "review", reason: "holding_worker_stopped_after_claim_reconciliation_required" });
         await mark(job, "pending", "holding_worker_deadline_deferred");
         break;
+      }
+      if (!eventId && error.holdingReview) {
+        const previous = await previousHoldingReview({ db, job, error, incident, config }).catch(() => null);
+        if (previous) {
+          await mark(job, "observed", previous);
+          results.push({ memberId: job.memberId, status: previous === "holding_prior_attempt_no_resend"
+            ? "duplicate_blocked" : "excluded", reason: previous });
+          continue;
+        }
       }
       const historical = reason === "holding_historical_registration_excluded";
       await mark(job, historical ? "observed" : "review", reason);

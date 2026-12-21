@@ -86,7 +86,7 @@ async function readHoldingMember(api, profile) {
 
 // A G/T code can also be an instructor lesson. Never infer the grade from a
 // different pass, a historical purchase or the absence of a blocked keyword.
-async function regularProductEvidence(ticket, row, proof, today, { detail, evidence, readRegularProducts }, blueId) {
+async function regularProductEvidence(ticket, row, proof, today, { detail, evidence, readRegularProducts, observedName }, blueId) {
   const reason = "holding_native_regular_ticket_unverified";
   check(proof.holdId && evidence?.holdId === proof.holdId && evidence.start === proof.start &&
     evidence.end === proof.end && String(detail?.id) === proof.userTicketId, reason);
@@ -118,9 +118,11 @@ async function regularProductEvidence(ticket, row, proof, today, { detail, evide
     check(typeof readRegularProducts === "function", reason);
     const catalog = await readRegularProducts();
     const products = catalog?.regularProductIds;
-    check(catalog?.studioId === proof.studioId && Array.isArray(products) &&
+    check(catalog?.studioId === proof.studioId && Array.isArray(products) && products.length > 0 &&
       products.every(value => typeof value === "string" && id(value)) &&
-      new Set(products).size === products.length && products.includes(ticket.productId), reason);
+      new Set(products).size === products.length, reason);
+    if (!products.includes(ticket.productId))
+      throw new Error(reason, { cause: observedName === proof.nativeName ? "unlisted_regular_product" : undefined });
   }
   return holdingFingerprint([blueId ? "blue_regular_v1:" + blueId : "unassigned_regular_v1", ticket.userTicketId, ticket.productId,
     ticket.title, ticket.availableClassType, ticket.type, proof.holdId]);
@@ -147,6 +149,19 @@ export async function readHoldingBinding(api, profile, ticketName, today, option
     "holding_native_period_incomplete");
     const ranges = row.holdings.filter(h => h.end_on >= today);
     if (!ranges.length && !row.now_holding && !row.is_holding && ticket.expireAt && ticket.expireAt < today) continue;
+    // A shared ticket still fails verification. Distinguish it from an inactive ticket only for review.
+    if (ticket.isShared && options.observedName === native.name && !native.memberGrade && ticket.active && ticket.usable && !ticket.cancelled && !ticket.refunded &&
+        list.tickets.filter(t => t.title === ticketName).length === 1 && ranges.length === 1 &&
+        ticket.userTicketId === String(options.detail?.id) && [row, options.detail].every(entry =>
+          [true, 1].includes(entry.is_shared) && entry.active === true && entry.ticket_usable === true &&
+          !entry.deleted_at && !/cancel|refund|return/i.test([entry.status, entry.inactive_reason].join(" ")) &&
+          String(entry.member?.id) === memberId && noGradeConflict(entry.member) && String(entry.studio_id) === studioId &&
+          String(entry.ticket_id) === ticket.productId && String(entry.ticket?.id) === ticket.productId &&
+          entry.ticket.title === ticketName && !entry.ticket.deleted_at && entry.is_holding === true &&
+          [ranges[0], entry.now_holding].every(h => h && !h.deleted_at && String(h.id) === options.evidence?.holdId &&
+            h.start_on === options.evidence.start && h.end_on === options.evidence.end))) {
+      throw new Error("holding_native_ticket_inactive", { cause: "verified_shared_ticket" });
+    }
     check(!ticket.cancelled && !ticket.refunded && ticket.active && ticket.usable && !ticket.isShared,
       "holding_native_ticket_inactive");
     if (!ranges.length && !row.now_holding && row.is_holding === false) {
