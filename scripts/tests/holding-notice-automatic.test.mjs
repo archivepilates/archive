@@ -584,6 +584,134 @@ function scheduledAutomaticEvidence(now = NOW) {
   return raw;
 }
 
+function replacementConfig(from = "2026-12-21T15:00:00.000Z") {
+  return { ...config(), replacementNoticeFrom: from, replacementExclusions: ["a", "b"].map(char => ({
+    original: "holding_operator_notice_" + char.repeat(64), nativeIdentity: char.repeat(64) })) };
+}
+
+function replacement(now, day = "21") {
+  const raw = scheduledAutomaticEvidence(now);
+  const range = { start: "2027-01-11", end: "2027-01-31" };
+  raw.activeHolds = [range];
+  raw.history[2] = creation("2026. 12. " + day + ". 18:26", range.start, "2027-02-01");
+  raw.history.push({ at: "2026. 12. " + day + ". 18:35", staff: "Synthetic Operator", type: "수강권 정지취소", changes: [] },
+    creation("2026. 12. " + day + ". 18:36", range.start, range.end));
+  raw.nativeBinding = { memberId: MEMBER.memberId, studioId: MEMBER.studioId, nativeName: MEMBER.name,
+    userTicketId: "801", ticketName: raw.ticketName, holdId: "701", detailHoldId: "701", ...range,
+    profileHash: holdingFingerprint([MEMBER.memberId, MEMBER.name, MEMBER.phone]) };
+  return raw;
+}
+
+test("a verified pre-start cancellation uses only the replacement, without backfilling old reviews", async () => {
+  const now = new Date("2026-12-21T11:00:00.000Z"), raw = replacement(now);
+  const proof = automaticHoldingReadback(raw, config(), now);
+  assert.equal(proof.live.holds.length, 1);
+  assert.equal(proof.live.summary.usedDays, 21);
+  assert.equal(proof.selected.id, proof.live.observation.history[4].fingerprint);
+  assert.notEqual(proof.selected.id, proof.live.observation.history[2].fingerprint);
+  const plan = verifiedOperatorHoldingPlan(raw, MEMBER, { ...proof.approval, memberPhone: MEMBER.phone }, now);
+  const h = harness({ raw, plan });
+  for (const from of [undefined, "invalid", "2026-12-20T15:00:00.000Z", "2026-12-21T15:00:00.000Z"]) {
+    assert.throws(() => automaticHoldingEvidence(raw, replacementConfig(from), now), /prior_review_no_backfill/);
+  }
+  await assert.rejects(h.run({ now: () => now }), /prior_review_no_backfill/);
+  assertUnclaimed(h);
+});
+
+test("same-minute, overlapping, incomplete and already-started cancellations cannot identify a replacement", () => {
+  const now = new Date("2026-12-21T11:00:00.000Z");
+  for (const mutate of [
+    raw => { raw.history[4].at = raw.history[3].at; },
+    raw => { raw.history.splice(3, 1); },
+    raw => { delete raw.nativeBinding; },
+    raw => { raw.nativeBinding.detailHoldId = "702"; },
+    raw => { raw.nativeBinding.memberId = "902"; },
+    raw => { raw.nativeBinding.end = "2027-02-01"; },
+    raw => { raw.historyComplete = false; },
+    raw => { raw.activeHolds.push({ ...raw.activeHolds[0], end: "2027-01-12" }); },
+    raw => { raw.history[3].at = "2027. 01. 11. 00:00"; raw.history[4].at = "2027. 01. 11. 00:01";
+      raw.observedAt = "2027-01-10T15:02:00.000Z"; raw.currentHold = raw.activeHolds[0]; },
+  ]) {
+    const raw = replacement(now); mutate(raw);
+    assert.throws(() => automaticHoldingReadback(raw, config(), new Date(raw.observedAt)));
+  }
+});
+
+test("future activation still checks an exact replacement twice and creates a single simulated claim", async () => {
+  const now = new Date("2026-12-22T11:00:00.000Z"), raw = replacement(now, "22");
+  const settings = replacementConfig();
+  const proof = automaticHoldingEvidence(raw, settings, now), plan = planFor(raw, settings, now);
+  const h = harness({ raw, plan });
+  h.db.docs.set("settings/holdingNotice", settings);
+  h.db.docs.set(h.eventPath, automaticHoldingEvent(plan, proof.selected, settings));
+  const changed = structuredClone(raw);
+  changed.nativeBinding.holdId = changed.nativeBinding.detailHoldId = "702";
+  await assert.rejects(h.run({ now: () => now, readLatest: async () => changed }), /live_ticket_changed/);
+  assertUnclaimed(h);
+  assert.equal((await h.run({ now: () => now })).deliveryComplete, true);
+  await assert.rejects(h.run({ now: () => now }), /prior_holding/);
+  assert.equal(h.posts.length, 1);
+});
+
+test("a longer re-registration and subsequent date edits cannot bypass the no-backfill guard", () => {
+  const now = new Date("2026-12-21T11:00:00.000Z"), raw = replacement(now);
+  raw.history[2].changes[1].after = "2027-01-19";
+  assert.throws(() => automaticHoldingEvidence(raw, config(), now), /prior_review_no_backfill/);
+  for (const [key, field, after] of [["start", "정지시작일", "2027-01-12"], ["end", "정지종료일", "2027-02-02"]]) {
+    const edited = replacement(now);
+    edited.history.push({ at: "2026. 12. 21. 18:50", staff: "Synthetic", type: "수강권정지수정",
+      changes: [change(field, edited.activeHolds[0][key], after)] });
+    edited.activeHolds[0][key] = edited.nativeBinding[key] = after;
+    assert.throws(() => automaticHoldingEvidence(edited, config(), now), /ambiguous_live_hold_identity/);
+  }
+});
+
+test("a new replacement without valid activation remains reportable, not a silent historical exclusion", () => {
+  const now = new Date("2026-12-22T11:00:00.000Z"), raw = replacement(now, "22");
+  for (const from of [undefined, "invalid", "2026-12-20T15:00:00.000Z"]) {
+    assert.throws(() => automaticHoldingEvidence(raw, from === undefined ? config() : replacementConfig(from), now),
+      /holding_replacement_activation_required/);
+  }
+  const cutoff = sourceInstant(raw.history[4].at);
+  assert.throws(() => automaticHoldingEvidence(raw, replacementConfig(cutoff), now),
+    /prior_review_no_backfill/);
+});
+
+test("both preserved cases stay excluded by original or native identity even after history shortens", async () => {
+  const now = new Date("2026-12-22T11:00:00.000Z"), raw = replacement(now, "22");
+  raw.history.splice(2, 2);
+  const plan = planFor(raw, config(), now);
+  for (const index of [0, 1]) {
+    const settings = replacementConfig();
+    settings.replacementExclusions[index].original = plan.id;
+    const h = harness({ raw, plan });
+    h.db.docs.set("settings/holdingNotice", settings);
+    await assert.rejects(h.run({ now: () => now }), /prior_review_no_backfill/);
+    assertUnclaimed(h);
+    const changed = structuredClone(raw);
+    changed.history[2].at = "2026. 12. 22. 18:38";
+    changed.holdingDetailIdentity = settings.replacementExclusions[index].nativeIdentity;
+    assert.throws(() => automaticHoldingEvidence(changed, settings, now), /prior_review_no_backfill/);
+    changed.holdingDetailIdentity = "c".repeat(64);
+    assert.ok(automaticHoldingEvidence(changed, settings, now).selected);
+  }
+  const missing = replacementConfig();
+  missing.replacementExclusions.pop();
+  assert.throws(() => automaticHoldingEvidence(raw, missing, now), /replacement_exclusions_required/);
+});
+
+test("an ended replacement contributes its actual days but cannot supply a later hold identity", () => {
+  const now = new Date("2027-02-03T05:00:00.000Z"), raw = replacement(now);
+  const range = { start: "2027-02-11", end: "2027-02-12" };
+  raw.activeHolds.push(range);
+  raw.history.push(creation("2027. 02. 03. 11:00", range.start, range.end));
+  raw.nativeBinding = { ...raw.nativeBinding, ...range, holdId: "705", detailHoldId: "705" };
+  const proof = automaticHoldingEvidence(raw, replacementConfig(), now);
+  assert.equal(proof.live.summary.usedDays, 23);
+  assert.equal(proof.selected.start, range.start);
+  assert.equal(proof.selected.replacesCancelled, undefined);
+});
+
 function editScheduledPeriod(raw) {
   raw.history.push({ at: "2026. 10. 08. 10:00", staff: "Synthetic Operator", type: "수강권정지수정",
     changes: [change("정지종료일", "2026-10-26", "2026-10-28")] });

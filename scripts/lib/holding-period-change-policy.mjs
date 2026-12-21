@@ -134,7 +134,7 @@ export function automaticHoldingPeriodChangeReadback(raw, config, originalSend, 
 /** Receipt reconciliation may precede this gate; a new transport may never bypass it. */
 export function automaticHoldingPeriodChangeEvidence(raw, config, originalSend, now = new Date(), completedChanges = []) {
   const proof = automaticHoldingPeriodChangeReadback(raw, config, originalSend, now, completedChanges);
-  if (proof) assertHoldingExpansionEligible(raw, proof);
+  if (proof) assertHoldingExpansionEligible(raw, proof, config);
   if (proof) requireEvidence(now.getTime() - Date.parse(proof.change.changedAt) <= 48 * 3600_000,
     "holding_period_change_too_old_review_required");
   return proof;

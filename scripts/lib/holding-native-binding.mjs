@@ -1,12 +1,33 @@
 import { sameMemberDisplayName } from "./member-display-name.mjs";
-import { holdingFingerprint } from "./studiomate-holding-source.mjs";
+import { holdingFingerprint, normalizeHoldingObservation } from "./studiomate-holding-source.mjs";
 import { readExactStudioMateMember, readStudioMateUserTickets } from "./studiomate-native-contract-source.mjs";
 
 const id = value => (typeof value === "string" || Number.isSafeInteger(value)) && /^[1-9]\d*$/.test(String(value));
 const check = (ok, reason) => { if (!ok) throw new Error(reason); };
 
+// This evidence identifies an operator incident, never a recipient or permission to send.
+export function holdingDetailEvidence(raw, ticket, path, today) {
+  if (!id(ticket?.id) || path !== "/v2/staff/userTickets/" + ticket.id || ticket.deleted_at ||
+    String(ticket.member?.id) !== raw.memberId || String(ticket.studio_id) !== raw.studioId ||
+    !Array.isArray(ticket.holdings)) return null;
+  const obs = normalizeHoldingObservation(raw);
+  const live = obs.activeHolds.filter(h => h.end >= today);
+  const ranges = ticket.holdings.filter(h => h?.end_on >= today);
+  if (live.length !== 1 || ranges.length !== 1) return null;
+  const [hold] = ranges;
+  if (!id(hold.id) || hold.deleted_at || hold.start_on !== live[0].start || hold.end_on !== live[0].end ||
+    ticket.holdings.filter(h => String(h?.id) === String(hold.id)).length !== 1) return null;
+  const history = obs.history.filter(row => /정지|홀딩/.test(row.type) ||
+    row.changes.some(c => /정지|홀딩/.test(c.field))).map(row => row.fingerprint).sort();
+  const incident = holdingFingerprint(["holding_review_v2", obs.studioId, obs.memberId, String(ticket.id),
+    String(hold.id), hold.start_on, hold.end_on, obs.issuanceFingerprint, history]);
+  const nativeIdentity = holdingNativeIdentity({ studioId: obs.studioId, memberId: obs.memberId,
+    userTicketId: String(ticket.id), holdId: String(hold.id) });
+  return { incident, nativeIdentity, holdId: String(hold.id), start: hold.start_on, end: hold.end_on };
+}
+
 // Only the existing authenticated, read-only member search, detail and full ticket list.
-export async function readHoldingBinding(api, profile, ticketName, today) {
+export async function readEligibleHoldingMember(api, profile) {
   const { memberId, studioId, phone, name } = profile;
   check(studioId === "5330" && id(memberId) && /^01[016789]\d{7,8}$/.test(phone) &&
     profile.externalActionEligible !== false && profile.status !== "merged" &&
@@ -31,9 +52,15 @@ export async function readHoldingBinding(api, profile, ticketName, today) {
   check(match.status === "verified" && match.matchCount === 1 && !native.inactive &&
     native.memberId === memberId && native.phone === phone && sameMemberDisplayName(native.name, name),
   "holding_native_member_mismatch");
-  check(native.memberGradeReadback?.status !== "unverified" &&
+  check(!/체험/.test(profile.memberGrade || "") && native.memberGradeReadback?.status !== "unverified" &&
     (native.memberGrade === "일반회원" || (!native.memberGrade && native.memberGradeReadback?.status === "unassigned")),
   "holding_native_grade_unverified");
+  return native;
+}
+
+export async function readHoldingBinding(api, profile, ticketName, today) {
+  const { memberId, studioId, phone, name } = profile;
+  const native = await readEligibleHoldingMember(api, profile);
   let source;
   const list = await readStudioMateUserTickets({ async get(path) {
     source = await api.get(path);

@@ -44,6 +44,18 @@ test("a sole non-held issuance is a no-send observation, not a holding proof", a
   await assert.rejects(read({ tickets: [noHold, { ...ticket, id: 202 }] }), /issuance_ambiguous/);
 });
 
+test("only explicit unassigned or verified general grade may bind, including future replacements", async () => {
+  const future = { ...ticket, is_holding: false, now_holding: null };
+  const match = await read({ detail: { ...member, user_grade: null, user_grade_id: null } });
+  assert.equal(match.holdId, "901");
+  await assert.rejects(read({ owner: { ...profile, memberGrade: "체험회원" } }), /holding_native_grade_unverified/);
+  for (const detail of [
+    { ...member, user_grade: null, user_grade_id: 12 },
+    { ...member, user_grade: undefined },
+    ...["체험회원", "스텝", "강사회원"].map(name => ({ ...member, user_grade: { name } })),
+  ]) await assert.rejects(read({ detail, tickets: [future] }), /holding_native_grade_unverified/);
+});
+
 test("same base name cannot resolve three members sharing a phone", async () => {
   const names = ["테스트회원", "테스트회원2", "테스트회원3"];
   const members = names.map((name, index) => ({ ...member, id: member.id + index, name }));
