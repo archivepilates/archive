@@ -22,7 +22,13 @@ const apply = process.argv.includes("--apply");
 const settingsRef = db.doc("settings/holdingNotice");
 async function main() {
   const deadline = createHoldingWorkerDeadline();
-  const readback = createHoldingReadbackSession({ signal: deadline.signal });
+  const readback = createHoldingReadbackSession({
+    signal: deadline.signal,
+    readRegularProducts: async () => {
+      const catalog = (await db.doc("systemSettings/membershipContractAutomation").get()).data();
+      return { studioId: catalog?.studioId, regularProductIds: catalog?.regularProductIds };
+    },
+  });
   const stop = () => deadline.stop(new Error("holding_worker_stopped"));
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);

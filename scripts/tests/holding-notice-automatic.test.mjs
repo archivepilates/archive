@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID } from "../lib/holding-allowance-notice.mjs";
 import { holdingOperatorNoticeId } from "../lib/holding-notice-identity.mjs";
+import { assertHoldingExpansionEligible } from "../lib/holding-notice-live-readback.mjs";
 import { HOLDING_SOURCE, holdingFingerprint, normalizeHoldingObservation, sourceInstant } from "../lib/studiomate-holding-source.mjs";
 import {
   HOLDING_AUTO_MODE, HOLDING_AUTO_EVENTS, HOLDING_AUTO_POLICY, HOLDING_AUTO_CUTOVER,
@@ -544,6 +545,7 @@ test("fresh native source must be read after provider preflight and must remain 
   const readers = [
     ["missing reader", undefined],
     ["reader failure", async () => { throw new Error("synthetic_reader_unavailable"); }],
+    ["grade fallback changed", async () => ({ ...evidence(), gradeProductHash: "d".repeat(64) })],
     ["pre-request snapshot", async () => ({ ...evidence(), observedAt: new Date(NOW.getTime() - 1).toISOString() })],
     ["new source history", async () => {
       const raw = evidence();
@@ -583,6 +585,54 @@ function scheduledAutomaticEvidence(now = NOW) {
   raw.history[2] = creation("2026. 10. 08. 09:00", "2026-10-20", "2026-10-26");
   return raw;
 }
+
+test("profile-less manual collection cannot bypass the grade rollout even if automation stops", async () => {
+  const h = harness();
+  h.db.docs.set("settings/holdingNotice", { ...config(), autoSendEnabled: false, canonicalSourcePromoted: false,
+    blueNoticeFrom: "2026-12-21T15:00:00.000Z" });
+  await assert.rejects(h.run({ automatic: false }), /holding_manual_native_verification_required/);
+  assertUnclaimed(h);
+});
+
+for (const grade of ["Blue", "unassigned"]) test(`${grade} requires a new registration and fresh proof at claim`, async () => {
+  const now = new Date("2026-12-22T11:00:00.000Z");
+  const raw = scheduledAutomaticEvidence(now);
+  raw.activeHolds = [{ start: "2027-01-11", end: "2027-01-15" }];
+  raw.history[2] = creation("2026. 12. 22. 18:36", "2027-01-11", "2027-01-15");
+  raw.gradeProductHash = "d".repeat(64);
+  const ordinary = structuredClone(raw);
+  delete ordinary.gradeProductHash;
+  if (grade === "Blue") raw.blueGradeVerified = true;
+  const activationIssue = grade === "Blue" ? /holding_blue_activation_required/ : /holding_unassigned_activation_required/;
+  const proof = automaticHoldingReadback(raw, config(), now);
+  const at = proof.selected.registeredAt;
+  for (const blueNoticeFrom of [undefined, "broken", "2026-10-08T00:00:00.000Z"]) {
+    assert.throws(() => automaticHoldingEvidence(raw, { ...config(), blueNoticeFrom }, now), activationIssue);
+  }
+  for (const blueNoticeFrom of [at, now.toISOString()]) {
+    assert.throws(() => automaticHoldingEvidence(raw, { ...config(), blueNoticeFrom }, now), /holding_prior_review_no_backfill/);
+  }
+  assert.throws(() => assertHoldingExpansionEligible(raw, { ...proof, change: { changedAt: now.toISOString() } },
+    { ...config(), blueNoticeFrom: at }), /holding_prior_review_no_backfill/);
+  const active = { ...config(), blueNoticeFrom: new Date(Date.parse(at) - 1).toISOString() };
+  const plan = planFor(raw, active, now), h = harness({ raw, plan });
+  assert.equal(plan.id, planFor(ordinary, config(), now).id);
+  await assert.rejects(h.run({ automatic: false, now: () => now }), /manual_expansion_not_authorized/);
+  await assert.rejects(h.run({ now: () => now }), activationIssue);
+  assertUnclaimed(h);
+  h.db.docs.set("settings/holdingNotice", active);
+  for (const patch of [{ blueGradeVerified: !raw.blueGradeVerified }, { gradeProductHash: undefined },
+    { gradeProductHash: "b".repeat(64) }]) {
+    await assert.rejects(h.run({ now: () => now, readLatest: async () => ({ ...raw, ...patch }) }), /live_ticket_changed/);
+  }
+  assertUnclaimed(h);
+  assert.equal((await h.run({ now: () => now })).deliveryComplete, true);
+  await assert.rejects(h.run({ now: () => now }), /prior_holding/);
+  h.db.docs.set("settings/holdingNotice", config());
+  const prior = await reconcileExistingHoldingAttempt({ db: h.db, plan, request: h.request });
+  assert.equal(prior.duplicateBlocked, true);
+  assert.equal(h.posts.length, 1);
+});
 
 function replacementConfig(from = "2026-12-21T15:00:00.000Z") {
   return { ...config(), replacementNoticeFrom: from, replacementExclusions: ["a", "b"].map(char => ({

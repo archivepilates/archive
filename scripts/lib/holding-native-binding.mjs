@@ -1,9 +1,22 @@
 import { sameMemberDisplayName } from "./member-display-name.mjs";
 import { holdingFingerprint, normalizeHoldingObservation } from "./studiomate-holding-source.mjs";
 import { readExactStudioMateMember, readStudioMateUserTickets } from "./studiomate-native-contract-source.mjs";
+import { isExcludedMembershipContractProductTitle } from "./studiomate-membership-contract-policy.mjs";
 
 const id = value => (typeof value === "string" || Number.isSafeInteger(value)) && /^[1-9]\d*$/.test(String(value));
 const check = (ok, reason) => { if (!ok) throw new Error(reason); };
+const gradeAliases = ["grade", "member_grade", "memberGrade", "member_type", "memberType", "등급", "회원구분"];
+const noGradeConflict = row => row && row.user_grade == null && row.user_grade_id == null &&
+  gradeAliases.every(key => row[key] == null || row[key] === "");
+
+// A search row can omit the grade. Only the native member detail establishes Blue.
+function matchesBlue(row, gradeId) {
+  const grade = row?.user_grade;
+  return id(gradeId) && grade?.name === "Blue" && id(grade.id) && String(grade.id) === gradeId &&
+    !grade.deleted_at && (grade.studio_id == null || String(grade.studio_id) === "5330") &&
+    (row.user_grade_id == null || String(row.user_grade_id) === gradeId) &&
+    gradeAliases.every(key => row[key] == null || row[key] === "" || row[key] === "Blue");
+}
 
 // This evidence identifies an operator incident, never a recipient or permission to send.
 export function holdingDetailEvidence(raw, ticket, path, today) {
@@ -27,17 +40,24 @@ export function holdingDetailEvidence(raw, ticket, path, today) {
 }
 
 // Only the existing authenticated, read-only member search, detail and full ticket list.
-export async function readEligibleHoldingMember(api, profile) {
+async function readHoldingMember(api, profile) {
   const { memberId, studioId, phone, name } = profile;
   check(studioId === "5330" && id(memberId) && /^01[016789]\d{7,8}$/.test(phone) &&
     profile.externalActionEligible !== false && profile.status !== "merged" &&
     (!profile.canonicalMemberId || profile.canonicalMemberId === memberId) &&
     (!profile.mergedInto || profile.mergedInto === memberId), "holding_native_profile_ineligible");
+  let searchMember, blueId;
   const match = await readExactStudioMateMember({ async get(path) {
     if (path === "/staff/member/" + memberId) {
       const body = await api.get(path);
       check(body.member && (body.member.studio_id == null || String(body.member.studio_id) === studioId),
         "holding_native_member_mismatch");
+      const grade = body.member.user_grade;
+      if (id(body.member.user_grade_id) && String(body.member.studio_id) === studioId &&
+          String(grade?.studio_id) === studioId && grade.deleted_at === null &&
+          matchesBlue(body.member, String(body.member.user_grade_id))) {
+        blueId = String(body.member.user_grade_id);
+      }
       return body;
     }
     check(path === "/v2/staff/contract/member-list?search_word=" + phone, "holding_native_member_mismatch");
@@ -46,21 +66,70 @@ export async function readEligibleHoldingMember(api, profile) {
       Array.isArray(body.members) && body.members.every(row => (row.studio_id == null || String(row.studio_id) === studioId) &&
         /^01[016789]\d{7,8}$/.test(String(row.mobile).replace(/[ .-]/g, ""))),
     "holding_native_phone_incomplete");
+    const exact = body.members.filter(row => String(row.id) === memberId);
+    if (exact.length === 1) searchMember = exact[0];
     return body.members;
   } }, phone);
   const native = match.member;
   check(match.status === "verified" && match.matchCount === 1 && !native.inactive &&
     native.memberId === memberId && native.phone === phone && sameMemberDisplayName(native.name, name),
   "holding_native_member_mismatch");
+  const ordinaryProfile = !profile.memberGrade || ["일반회원", "선택안함"].includes(profile.memberGrade);
+  const unassigned = !native.memberGrade && native.memberGradeReadback?.source === "native_member_detail_user_grade_v1" &&
+    native.memberGradeReadback.status === "unassigned" && noGradeConflict(searchMember) && ordinaryProfile;
+  const blue = native.memberGrade === "Blue" && blueId && (ordinaryProfile || profile.memberGrade === "Blue") &&
+    (noGradeConflict(searchMember) || matchesBlue(searchMember, blueId));
   check(!/체험/.test(profile.memberGrade || "") && native.memberGradeReadback?.status !== "unverified" &&
-    (native.memberGrade === "일반회원" || (!native.memberGrade && native.memberGradeReadback?.status === "unassigned")),
-  "holding_native_grade_unverified");
-  return native;
+    (native.memberGrade === "일반회원" || blue || unassigned), "holding_native_grade_unverified");
+  return { native, blueId };
 }
 
-export async function readHoldingBinding(api, profile, ticketName, today) {
+// A G/T code can also be an instructor lesson. Never infer the grade from a
+// different pass, a historical purchase or the absence of a blocked keyword.
+async function regularProductEvidence(ticket, row, proof, today, { detail, evidence, readRegularProducts }, blueId) {
+  const reason = "holding_native_regular_ticket_unverified";
+  check(proof.holdId && evidence?.holdId === proof.holdId && evidence.start === proof.start &&
+    evidence.end === proof.end && String(detail?.id) === proof.userTicketId, reason);
+  const title = ticket.title.normalize("NFKC").replace(/\s+/g, "");
+  check(!isExcludedMembershipContractProductTitle(title) &&
+    !/강사|체험|직원|스텝|스태프|테스트|무료|증정|상품권|쿠폰|보상|워크[숍샵]|오티|instructor|trial|staff|test|(?:^|[^a-z])OT(?:$|[^a-z])/i.test(title) &&
+    ["G", "P"].includes(ticket.availableClassType) && ["T", "P"].includes(ticket.type) &&
+    ticket.payment.verified && ticket.payment.paidAmount > 0, reason);
+  const exactHold = hold => hold && !hold.deleted_at && String(hold.id) === proof.holdId &&
+    hold.start_on === proof.start && hold.end_on === proof.end;
+  for (const entry of [row, detail]) {
+    const product = entry.ticket;
+    const matches = entry.holdings?.filter(h => h.end_on >= today);
+    check(matches?.length === 1 && exactHold(matches[0]) &&
+      (proof.start <= today ? entry.is_holding === true && exactHold(entry.now_holding) :
+        entry.is_holding === false && !entry.now_holding), reason);
+    check(entry.active === true && entry.ticket_usable === true && !entry.deleted_at &&
+      (entry.is_shared === false || entry.is_shared === 0) &&
+      !/cancel|refund|return/i.test([entry.status, entry.inactive_reason].join(" ")) &&
+      String(entry.member?.id) === proof.memberId && String(entry.studio_id) === proof.studioId &&
+      (blueId ? matchesBlue(entry.member, blueId) : noGradeConflict(entry.member)) &&
+      String(entry.ticket_id) === ticket.productId && String(product?.id) === ticket.productId &&
+      !product.deleted_at && product.title === ticket.title && product.type === ticket.type &&
+      product.available_class_type === ticket.availableClassType &&
+      (ticket.type !== "T" || (Number.isSafeInteger(entry.max_coupon) && entry.max_coupon > 1 &&
+        entry.max_coupon === product.max_coupon && entry.max_coupon === ticket.maxCoupon)), reason);
+  }
+  if (!blueId) {
+    check(typeof readRegularProducts === "function", reason);
+    const catalog = await readRegularProducts();
+    const products = catalog?.regularProductIds;
+    check(catalog?.studioId === proof.studioId && Array.isArray(products) &&
+      products.every(value => typeof value === "string" && id(value)) &&
+      new Set(products).size === products.length && products.includes(ticket.productId), reason);
+  }
+  return holdingFingerprint([blueId ? "blue_regular_v1:" + blueId : "unassigned_regular_v1", ticket.userTicketId, ticket.productId,
+    ticket.title, ticket.availableClassType, ticket.type, proof.holdId]);
+}
+
+export async function readHoldingBinding(api, profile, ticketName, today, options = {}) {
   const { memberId, studioId, phone, name } = profile;
-  const native = await readEligibleHoldingMember(api, profile);
+  const { native, blueId } = await readHoldingMember(api, profile);
+  if (native.memberGrade === "일반회원" && options.requireBinding === false) return { nativeName: native.name };
   let source;
   const list = await readStudioMateUserTickets({ async get(path) {
     source = await api.get(path);
@@ -95,7 +164,15 @@ export async function readHoldingBinding(api, profile, ticketName, today) {
       profileHash: holdingFingerprint([memberId, name, phone]) });
   }
   check(candidates.length === 1, "holding_native_issuance_ambiguous");
-  return candidates[0];
+  const [proof] = candidates;
+  if (proof.noCurrentOrFuture) {
+    check(!options.evidence && options.requireBinding !== false, "holding_native_period_mismatch");
+  } else if (!native.memberGrade || blueId) {
+    const index = list.tickets.findIndex(ticket => ticket.userTicketId === proof.userTicketId);
+    proof.gradeProductHash = await regularProductEvidence(list.tickets[index], source[index], proof, today, options, blueId);
+    if (blueId) proof.blueGradeVerified = true;
+  }
+  return proof;
 }
 
 export function holdingNativeIdentity(proof) {

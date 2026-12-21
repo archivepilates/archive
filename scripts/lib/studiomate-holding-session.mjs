@@ -2,10 +2,10 @@ import { createStudioMateBrowserSession } from "./studiomate-browser-session.mjs
 import { ensureStudioMateLoggedIn } from "./studiomate-login.mjs";
 import { readOpenHoldingTicket } from "./studiomate-holding-reader.mjs";
 import { captureStudioMateNativeApiClient } from "./studiomate-native-contract-source.mjs";
-import { holdingDetailEvidence, readEligibleHoldingMember, readHoldingBinding } from "./holding-native-binding.mjs";
+import { holdingDetailEvidence, readHoldingBinding } from "./holding-native-binding.mjs";
 import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
 
-export async function readHoldingTicketPage(page, { memberId, ticketName, profile, requireBinding = false, onReviewEvidence }) {
+export async function readHoldingTicketPage(page, { memberId, ticketName, profile, requireBinding = false, onReviewEvidence, readRegularProducts }) {
   if (!/^[1-9]\d*$/.test(memberId) || typeof ticketName !== "string" || !ticketName.trim())
     throw new Error("holding_readback_scope_required");
   await page.goto(`https://arcpilates.studiomate.kr/users/detail?id=${memberId}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
@@ -43,15 +43,19 @@ export async function readHoldingTicketPage(page, { memberId, ticketName, profil
     const evidence = holdingDetailEvidence(raw, ticket, new URL(response.url()).pathname, today);
     if (evidence) onReviewEvidence?.(evidence.incident, evidence.nativeIdentity);
     const client = await captureStudioMateNativeApiClient(page);
+    const { gradeProductHash, blueGradeVerified, ...proof } = await readHoldingBinding(client, profile, ticketName, today, {
+      requireBinding: bind, detail: ticket, evidence, readRegularProducts,
+    });
+    // Compare this transient proof at dispatch without changing existing claim keys or binding hashes.
+    if (gradeProductHash) raw.gradeProductHash = gradeProductHash;
+    if (blueGradeVerified) raw.blueGradeVerified = true;
     if (!bind) {
       // Retain legacy claim keys for ordinary sends, but never skip the live grade check.
       if (!evidence) throw new Error("holding_native_period_ambiguous");
-      const native = await readEligibleHoldingMember(client, profile);
-      if (native.name !== memberName) throw new Error("holding_native_member_mismatch");
+      if (proof.nativeName !== memberName) throw new Error("holding_native_member_mismatch");
       raw.holdingDetailIdentity = evidence.nativeIdentity;
       return raw;
     }
-    const proof = await readHoldingBinding(client, profile, ticketName, today);
     if (new URL(response.url()).pathname !== "/v2/staff/userTickets/" + proof.userTicketId ||
       String(ticket.id) !== proof.userTicketId || String(ticket.member?.id) !== memberId ||
       String(ticket.studio_id) !== "5330" || ticket.deleted_at || proof.nativeName !== memberName)
@@ -68,9 +72,10 @@ export async function readHoldingTicketPage(page, { memberId, ticketName, profil
 }
 
 export function createHoldingReadbackSession(options = {}) {
-  const session = options.session || createStudioMateBrowserSession(options);
+  const { readRegularProducts, ...browserOptions } = options;
+  const session = options.session || createStudioMateBrowserSession(browserOptions);
   return {
-    readLatest: (target, input) => session.run(page => readHoldingTicketPage(page, target), input),
+    readLatest: (target, input) => session.run(page => readHoldingTicketPage(page, { ...target, readRegularProducts }), input),
     close: () => session.close(),
   };
 }
