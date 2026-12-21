@@ -158,7 +158,8 @@ export async function verifyHoldingAtDispatch(plan, readLatest, calculatePlan, n
     ...(plan.bindingHash ? { requireBinding: true } : {}) });
   requireEvidence(Date.parse(raw.observedAt) >= started, "post_request_live_readback_required");
   const fresh = calculatePlan(raw, { memberId: plan.memberId, name: plan.memberName, phone: plan.memberPhone, studioId: plan.studioId }, plan.approval, now());
-  requireEvidence(fresh.sourceEvidence.holdingDetailIdentity === plan.sourceEvidence.holdingDetailIdentity,
+  requireEvidence(fresh.sourceEvidence.holdingDetailIdentity === plan.sourceEvidence.holdingDetailIdentity &&
+    fresh.sourceEvidence.gradeProductHash === plan.sourceEvidence.gradeProductHash,
     "live_ticket_changed_reapproval_required");
   requireEvidence(fresh.id === plan.id && fresh.bindingHash === plan.bindingHash && fresh.observationFingerprint === plan.observationFingerprint &&
     JSON.stringify(fresh.variables) === JSON.stringify(plan.variables), "live_ticket_changed_reapproval_required");

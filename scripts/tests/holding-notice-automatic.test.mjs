@@ -544,6 +544,7 @@ test("fresh native source must be read after provider preflight and must remain 
   const readers = [
     ["missing reader", undefined],
     ["reader failure", async () => { throw new Error("synthetic_reader_unavailable"); }],
+    ["grade fallback changed", async () => ({ ...evidence(), gradeProductHash: "d".repeat(64) })],
     ["pre-request snapshot", async () => ({ ...evidence(), observedAt: new Date(NOW.getTime() - 1).toISOString() })],
     ["new source history", async () => {
       const raw = evidence();
@@ -573,6 +574,20 @@ test("fresh native source must be read after provider preflight and must remain 
     assert.deepEqual(h.db.creates, []);
     return evidence();
   } });
+  assert.equal(h.posts.length, 1);
+});
+
+test("unassigned grade proof is checked again before claim without changing the original notice key", async () => {
+  const raw = { ...evidence(), gradeProductHash: "a".repeat(64) };
+  assert.equal(planFor(raw).id, planFor(evidence()).id);
+  for (const gradeProductHash of [undefined, "b".repeat(64)]) {
+    const h = harness({ raw, plan: planFor(raw) });
+    await assert.rejects(h.run({ readLatest: async () => ({ ...raw, gradeProductHash }) }), /live_ticket_changed/);
+    assertUnclaimed(h);
+  }
+  const h = harness({ raw, plan: planFor(raw) });
+  await h.run({ readLatest: async () => structuredClone(raw) });
+  await assert.rejects(h.run(), /prior_holding/);
   assert.equal(h.posts.length, 1);
 });
 
