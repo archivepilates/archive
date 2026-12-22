@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
+import { passRounds, verifiedPass } from "./lib/private-pass-progress.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -49,6 +50,23 @@ main().catch((err) => {
 });
 
 async function main() {
+  if (args["pass-display-only"]) {
+    if (!config.memberIds.length || config.all || config.pruneStale ||
+        config.memberIds.some(id => !/^[1-9]\d*$/.test(id))) throw Error("invalid private display scope");
+    let writes = 0;
+    for (const id of config.memberIds) {
+      writes += await db.runTransaction(async tx => {
+        const bookings = await tx.get(db.collection("bookings").where("memberId", "==", id));
+        const ledger = await tx.get(db.collection("privateSessionLedger").where("memberId", "==", id));
+        const updates = displayUpdates(id, bookings.docs, ledger.docs);
+        if (writes + updates.length > config.writeLimit || updates.length > 400) throw Error("private display write limit");
+        if (config.apply) for (const { ref, patch } of updates) tx.update(ref, patch);
+        return updates.length;
+      });
+    }
+    console.log(JSON.stringify({ ok: true, mode: config.apply ? "apply" : "dry-run", displayWrites: writes }));
+    return;
+  }
   if (!config.all && !config.memberId && !config.memberIds.length && !config.memberName && !config.memberPhone) {
     throw new Error("Set --member-id, --member-ids, --name, --phone, or --all.");
   }
@@ -63,6 +81,21 @@ async function main() {
   }
   if (plannedWrites > config.writeLimit) {
     throw new Error(`Planned writes ${plannedWrites} exceed --write-limit=${config.writeLimit}.`);
+  }
+  // Include all pass projections in the budget before the first member is written.
+  if (config.apply) {
+    for (const [index, row] of rows.entries()) {
+      await applyMemberPlan({
+        member: members[index],
+        ledgerEntries: row.ledgerUpserts,
+        totalLedgerEntries: row.ledgerEntries.length,
+        staleLedgerDeletes: row.staleLedgerDeletes,
+        bookingPatches: row.bookingPatches,
+        requestPatches: row.requestPatches,
+        versions: row.versions,
+      });
+      row.applied = true;
+    }
   }
   const summary = {
     ok: true,
@@ -112,6 +145,40 @@ async function loadMembers() {
   return snap.docs.map((doc) => ({ memberId: doc.id, ...(doc.data() || {}) }));
 }
 
+// No request/record reads, status changes, ledger creation or notification
+// paths are allowed when an otherwise unchanged row gains display evidence.
+function displayUpdates(memberId, bookingDocs, ledgerDocs) {
+  const bookings = new Map();
+  const timeline = new Map();
+  for (const doc of bookingDocs) {
+    const booking = doc.data();
+    if (booking.memberId !== memberId || booking.studioId !== STUDIO_ID || !isCountablePrivateBooking(booking)) continue;
+    if (doc.id === booking.bookingId) bookings.set(doc.id, doc);
+    mergeTimelineRow(timeline, timelineRowFromBooking(booking));
+  }
+  const rows = [...timeline.values()].sort(compareTimelineRows);
+  const rounds = passRounds(rows);
+  const updates = [];
+  for (const doc of ledgerDocs) {
+    const entry = doc.data();
+    const source = bookings.get(entry.bookingId);
+    if (!source || entry.studioId !== STUDIO_ID || entry.memberId !== memberId) continue;
+    const booking = source.data();
+    const row = timeline.get(occurrenceKey(timelineRowFromBooking(booking)));
+    if (!row || row.bookingId !== entry.bookingId || row.status !== entry.status ||
+        row.startsAt !== timestampMillisFromValue(entry.startsAt) || row.staffName !== entry.staffName ||
+        booking.sessionOrder?.counted !== true || (!row.pass && !entry.privatePassKey)) continue;
+    const round = rounds.get(entry.bookingId) ?? null;
+    const patch = passFields(row, round);
+    if (Object.keys(patch).some(key => entry[key] !== patch[key])) updates.push({ ref: doc.ref, patch });
+    if (round !== (booking.privatePassRound?.round ?? null) ||
+        (round && booking.privatePassRound?.source !== booking.emergencyImportHash)) {
+      updates.push({ ref: source.ref, patch: { privatePassRound: round ? { round, source: booking.emergencyImportHash } : null } });
+    }
+  }
+  return updates;
+}
+
 async function recomputeMember(member) {
   const [bookingSnap, ledgerSnap, requestSnap] = await Promise.all([
     db.collection("bookings").where("memberId", "==", member.memberId).get(),
@@ -126,7 +193,8 @@ async function recomputeMember(member) {
   }
 
   const ordered = [...timeline.values()].sort(compareTimelineRows);
-  const ledgerEntries = ordered.map((row, index) => ledgerEntryFromTimeline(member, row, index + 1));
+  const rounds = passRounds(ordered);
+  const ledgerEntries = ordered.map((row, index) => ledgerEntryFromTimeline(member, row, index + 1, rounds.get(row.bookingId)));
   const currentLedgerById = new Map(
     ledgerSnap.docs.map((doc) => [doc.id, { ledgerId: doc.id, ...(doc.data() || {}) }]),
   );
@@ -134,26 +202,18 @@ async function recomputeMember(member) {
   const ledgerByKey = new Map(ledgerEntries.map((entry) => [entry.occurrenceKey, entry]));
   const ledgerByBookingId = new Map(ledgerEntries.filter((entry) => entry.bookingId).map((entry) => [entry.bookingId, entry]));
   const bookingPatches = buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId);
-  const recordsById = await loadChartRecordsByRequestId(requestSnap.docs);
+  const versions = new Map([...bookingSnap.docs, ...ledgerSnap.docs, ...requestSnap.docs]
+    .map(doc => [doc.ref.path, doc.updateTime]));
+  const recordsById = await loadChartRecordsByRequestId(requestSnap.docs, versions);
   const requestPatches = await buildRequestPatches(requestSnap.docs, recordsById, bookings, ledgerByKey, ledgerByBookingId);
   const expectedLedgerIds = new Set(ledgerEntries.map((entry) => entry.ledgerId));
   const staleLedgerDeletes = config.pruneStale
     ? ledgerSnap.docs.filter((doc) => !expectedLedgerIds.has(doc.id)).map((doc) => doc.id)
     : [];
-  const plannedWrites = ledgerUpserts.length + staleLedgerDeletes.length + bookingPatches.length * 2 + requestPatches.length * 2;
-
-  if (config.apply) {
-    await applyMemberPlan({
-      member,
-      ledgerEntries: ledgerUpserts,
-      totalLedgerEntries: ledgerEntries.length,
-      staleLedgerDeletes,
-      bookingPatches,
-      requestPatches,
-    });
-  }
+  const plannedWrites = ledgerUpserts.length + staleLedgerDeletes.length + bookingPatches.length * 2 + requestPatches.length * 2 + 1;
 
   return {
+    versions,
     memberId: member.memberId,
     memberName: member.name || ordered[0]?.memberName || "",
     sourceCounts: {
@@ -168,7 +228,7 @@ async function recomputeMember(member) {
     bookingPatches,
     requestPatches,
     plannedWrites,
-    applied: config.apply,
+    applied: false,
   };
 }
 
@@ -182,6 +242,12 @@ function buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId) {
     const expectedByKey = ledgerByKey.get(key);
     const duplicateOfLedger = Boolean(expectedByKey?.bookingId && expectedByKey.bookingId !== bookingId);
     const expected = expectedByBooking || (duplicateOfLedger ? null : expectedByKey);
+    const displayRound = expectedByBooking?.currentTicketRound ?? null;
+    const displayChanged = displayRound !== (booking.privatePassRound?.round ?? null) ||
+      (displayRound && booking.privatePassRound?.source !== booking.emergencyImportHash);
+    const displayPatch = displayRound ? { round: displayRound, source: booking.emergencyImportHash } : null;
+    const displayOnly = { bookingId, reason: "private_pass_display_only",
+      before: { round: booking.privatePassRound?.round ?? null }, patch: { privatePassRound: displayPatch } };
     if (expected) {
       const currentRound = positiveNumber(booking.sessionOrder?.privateCumulativeRound);
       const currentCounted = booking.sessionOrder?.counted;
@@ -191,6 +257,7 @@ function buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId) {
           reason: "sync_private_session_order_from_ledger",
           before: sessionOrderSnapshot(booking),
           patch: {
+            ...(displayChanged ? displayOnly.patch : {}),
             sessionOrder: {
               ...(booking.sessionOrder || {}),
               category: "private",
@@ -212,7 +279,7 @@ function buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId) {
             updatedAt: now,
           },
         });
-      }
+      } else if (displayChanged) patches.push(displayOnly);
       continue;
     }
     if (booking.sessionOrder?.counted === true || positiveNumber(booking.sessionOrder?.privateCumulativeRound)) {
@@ -222,6 +289,7 @@ function buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId) {
         reason,
         before: sessionOrderSnapshot(booking),
         patch: {
+          ...(displayChanged ? displayOnly.patch : {}),
           sessionOrder: {
             ...(booking.sessionOrder || {}),
             category: isPrivateBooking(booking) ? "private" : "group",
@@ -243,7 +311,7 @@ function buildBookingPatches(bookings, ledgerByKey, ledgerByBookingId) {
           updatedAt: now,
         },
       });
-    }
+    } else if (displayChanged) patches.push(displayOnly);
   }
   return patches;
 }
@@ -443,13 +511,14 @@ async function buildRequestPatches(requestDocs, recordsById, bookings, ledgerByK
   return patches;
 }
 
-async function loadChartRecordsByRequestId(requestDocs) {
+async function loadChartRecordsByRequestId(requestDocs, versions) {
   const records = new Map();
   for (let offset = 0; offset < requestDocs.length; offset += 100) {
     const refs = requestDocs.slice(offset, offset + 100)
       .map((doc) => db.collection("privateLessonChartRecords").doc(doc.id));
     const snapshots = refs.length ? await db.getAll(...refs) : [];
     for (const snap of snapshots) {
+      if (snap.exists) versions.set(snap.ref.path, snap.updateTime);
       if (snap.exists) records.set(snap.id, { recordId: snap.id, ...(snap.data() || {}) });
     }
   }
@@ -488,7 +557,20 @@ function replacementBookingForRequest(request, bookings, ledgerByKey, ledgerByBo
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+// update() supports version preconditions. Keep set(..., {merge:true})
+// semantics for nested maps without expanding timestamps or FieldValues.
+function mergePaths(data, prefix = "", fields = {}) {
+  for (const [key, value] of Object.entries(data)) {
+    const field = prefix + key;
+    if (value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length) {
+      mergePaths(value, field + ".", fields);
+    } else fields[field] = value;
+  }
+  return fields;
+}
+
 async function applyMemberPlan({
+  versions,
   member,
   ledgerEntries,
   totalLedgerEntries,
@@ -496,26 +578,32 @@ async function applyMemberPlan({
   bookingPatches,
   requestPatches,
 }) {
+  const guarded = (batch, ref, patch, create = false) => {
+    const lastUpdateTime = versions.get(ref.path);
+    if (!lastUpdateTime && create) return batch.create(ref, patch);
+    if (!lastUpdateTime) throw Error("private session source changed");
+    batch.update(ref, mergePaths(patch), { lastUpdateTime });
+  };
   const chunks = [];
   const ledgerBatch = [];
   for (const id of staleLedgerDeletes) {
-    ledgerBatch.push((batch) => batch.delete(db.collection("privateSessionLedger").doc(id)));
+    const ref = db.collection("privateSessionLedger").doc(id);
+    ledgerBatch.push((batch) => batch.delete(ref, { lastUpdateTime: versions.get(ref.path) }));
   }
   for (const entry of ledgerEntries) {
     const { occurrenceKey: _occurrenceKey, ...data } = entry;
-    ledgerBatch.push((batch) => batch.set(db.collection("privateSessionLedger").doc(entry.ledgerId), removeUndefined(data), { merge: true }));
+    ledgerBatch.push((batch) => guarded(batch, db.collection("privateSessionLedger").doc(entry.ledgerId), removeUndefined(data), true));
   }
   chunks.push(...ledgerBatch);
   for (const item of bookingPatches) {
-    chunks.push((batch) => batch.set(db.collection("bookings").doc(item.bookingId), item.patch, { merge: true }));
+    chunks.push((batch) => guarded(batch, db.collection("bookings").doc(item.bookingId), item.patch));
   }
   for (const item of requestPatches) {
-    chunks.push((batch) => batch.set(db.collection("privateLessonChartRequests").doc(item.requestId), item.requestPatch, { merge: true }));
+    chunks.push((batch) => guarded(batch, db.collection("privateLessonChartRequests").doc(item.requestId), item.requestPatch));
     chunks.push((batch) => {
       const recordRef = db.collection("privateLessonChartRecords").doc(item.recordId);
       const deletePatch = Object.fromEntries((item.recordDeleteFields || []).map((field) => [field, admin.firestore.FieldValue.delete()]));
-      if (Object.keys(deletePatch).length) batch.update(recordRef, { ...item.recordPatch, ...deletePatch });
-      else batch.set(recordRef, item.recordPatch, { merge: true });
+      guarded(batch, recordRef, { ...item.recordPatch, ...deletePatch }, !Object.keys(deletePatch).length);
     });
   }
   for (let index = 0; index < chunks.length; index += 400) {
@@ -556,10 +644,18 @@ function pendingNotionSync(record) {
   };
 }
 
-function ledgerEntryFromTimeline(member, row, round) {
+function passFields(row, passRound) {
+  return {
+    currentTicketRound: passRound ?? null,
+    currentTicketTotalRounds: row.pass?.total ?? null,
+    currentTicketRemaining: row.pass?.remaining ?? null,
+    privatePassKey: row.pass?.key ?? null,
+  };
+}
+
+function ledgerEntryFromTimeline(member, row, round, passRound) {
   const ledgerId = `private_ledger_${hash(`${row.memberId}|${row.startsAt}|${row.staffName}|${row.bookingId || row.usageEventId || ""}`).slice(0, 24)}`;
   const occurrence = occurrenceKey(row);
-  const ticketTotal = roundFromText(row.ticketName);
   return removeUndefined({
     ledgerId,
     occurrenceKey: occurrence,
@@ -573,8 +669,7 @@ function ledgerEntryFromTimeline(member, row, round) {
     staffName: row.staffName || "",
     ticketName: row.ticketName || "",
     cumulativePrivateRound: round,
-    currentTicketRound: ticketTotal ? ((round - 1) % ticketTotal) + 1 : undefined,
-    currentTicketTotalRounds: ticketTotal || undefined,
+    ...passFields(row, passRound),
     status: row.status || "reserved",
     computation: {
       computedAt: new Date().toISOString(),
@@ -599,6 +694,11 @@ function mergeTimelineRow(timeline, next) {
   timeline.set(key, {
     ...current,
     ...next,
+    pass: preferred.pass,
+    syncedAt: preferred.syncedAt,
+    passConflict: current.passConflict || next.passConflict ||
+      (current.pass && next.pass && current.pass.key !== next.pass.key) ||
+      (preferred.status !== betterStatus(current.status, next.status)),
     status: betterStatus(current.status, next.status),
     bookingId: preferred.bookingId || fallback.bookingId || "",
     usageEventId: current.usageEventId || next.usageEventId,
@@ -617,6 +717,8 @@ function preferredTimelineSource(a, b) {
 
 function timelineRowFromBooking(booking) {
   return {
+    pass: verifiedPass(booking),
+    syncedAt: timestampMillisFromValue(booking.privatePassObservedAt || booking.syncedAt),
     memberId: String(booking.memberId || ""),
     memberName: String(booking.memberName || ""),
     bookingId: String(booking.bookingId || booking.id || ""),
@@ -651,6 +753,8 @@ function isCountablePrivateBooking(booking) {
 function ledgerNeedsUpsert(next, current) {
   if (!current) return true;
   return [
+    ...(next.privatePassKey || current.privatePassKey ?
+      ["privatePassKey", "currentTicketRound", "currentTicketTotalRounds", "currentTicketRemaining"] : []),
     "bookingId",
     "memberId",
     "staffName",
@@ -708,11 +812,6 @@ function positiveNumber(value) {
 
 function staffOccurrenceIdentity(staffId, staffName) {
   return normalizeName(staffName || "") || String(staffId || "");
-}
-
-function roundFromText(value) {
-  const match = String(value || "").match(/(\d{1,3})\s*회/);
-  return match ? Number(match[1]) : 0;
 }
 
 function normalizeName(value) {

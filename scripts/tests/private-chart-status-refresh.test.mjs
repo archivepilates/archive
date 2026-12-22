@@ -634,6 +634,7 @@ for (const width of [320, 390, 768, 1440]) {
     const model = await fixture(page, { collapsed: true,
       chart: {
         memberName: "예시 회원", sessionNumber: 8, staffName: "예시 강사", lessonTime: "12월 17일(목) 11:00",
+        passProgress: { total: 10, round: 3, remaining: 7, planned: false, observedAt: "2026-12-17T02:35:00Z" },
         existingAnswers: { post: { focusAreas: ["흉곽", "어깨"], equipment: ["리포머"], changes: ["호흡 연결 개선"], nextDirection: "합성 기록" } },
       },
       report: { summary: "흉곽과 어깨 움직임을 연결해 호흡이 한결 편안해졌어요.",
@@ -647,7 +648,9 @@ for (const width of [320, 390, 768, 1440]) {
     const review = page.locator("[data-approve-report]");
     const link = page.locator("#editionLink");
     assert.equal(await page.locator(".brand").innerText(), "ARCHIVE");
-    await text(page.locator("#meta"), "예시 회원님 · 8회차");
+    await text(page.locator("#meta"), "예시 회원님");
+    await text(page.locator("#meta .pass-line"), "10회권 · 3회차 · 잔여 7회");
+    await text(page.locator("#meta"), "누적 8회차");
     await text(page.locator("[aria-current=step]"), "미리보기");
     assert.equal(await page.locator("details.fold[open]").count(), 0);
     assert.equal(await link.isVisible(), false);
@@ -716,6 +719,15 @@ for (const width of [320, 390, 768, 1440]) {
     await cleanErrors(page, model);
   }, width <= 390);
 }
+
+test("legacy records are not presented as pass one, and zero is distinct from unknown", async ({ page }) => {
+  await fixture(page, { chart: { sessionNumber: 21, passProgress: null } });
+  await text(page.locator("#meta"), "누적 21회차");
+  await text(page.locator("#meta .pass-line"), "수강권 회차·잔여 확인 필요");
+  for (const [remaining, label] of [[null, "수강권 회차·잔여 확인 필요"], [0, "10회권 · 회차 확인 필요 · 잔여 0회"]]) {
+    assert.equal(await page.evaluate(value => passLine({ passProgress: { total: 10, round: null, remaining: value } }), remaining), label);
+  }
+});
 
 test("invalid chart access never exposes a report, action or correction route", async ({ page }) => {
   const model = await fixture(page, { denied: true, onGet: async (_model, route) => {

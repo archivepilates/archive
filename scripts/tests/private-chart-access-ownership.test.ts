@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { matchesPrivateChartBooking, matchesPrivateChartRecord } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChartOwnership";
 import { currentPrivateLessonReportRevision } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonReportRevision";
+import { privatePassProgress } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privatePassProgress";
+import { privatePassColumn, readPrivatePass } from "../lib/private-pass-progress.mjs";
 
 const requireFunctions = createRequire(new URL("../../firebase/kangsain-functions/functions/package.json", import.meta.url));
 const ts = requireFunctions("typescript");
@@ -44,7 +46,7 @@ function runtime(documents: Record<string, any>, previous: Record<string, any> =
     },
   };
   const api = vm.runInNewContext(`${code}\n({${names.join(",")}})`, {
-    exports: {}, refs, matchesPrivateChartBooking, matchesPrivateChartRecord, sha256: hash,
+    exports: {}, refs, matchesPrivateChartBooking, matchesPrivateChartRecord, privatePassProgress, sha256: hash,
     inactivePrivateBookingReason: (row: any) => row.appStatus === "cancelled" ? "cancelled" : "",
     cancelPrivateLessonChartRequest: () => { writes.push("cancel"); throw new Error("Unexpected write"); },
     activePrivateBookingForChartRequest: () => { writes.push("repair"); throw new Error("Unexpected repair"); },
@@ -67,15 +69,55 @@ function runtime(documents: Record<string, any>, previous: Record<string, any> =
 }
 const validDocs = () => ({ [`requests/${requestId}`]: request(), "bookings/booking-1": booking(), [`records/${requestId}`]: record() });
 
+function issued(id: number, issue: number, date: string) {
+  const row = booking({ studioId: "5330", memberId: "1", bookingId: String(id), sourceBookingId: String(id),
+    lectureDate: date, attendanceStatus: "attended", sessionOrder: { counted: true }, emergencySource: "studiomate_reservation_excel",
+    emergencyImportHash: "current", privatePassRound: { round: id === 11 ? 1 : 2, source: "current" } });
+  const column = privatePassColumn({ id, member: { id: 1 }, studio_id: 5330, lecture: { course: { type: "P" } },
+    user_ticket_id: issue, ticket_id: 800,
+    user_ticket: { id: issue, member_id: 1, ticket_id: 800, ticket: { id: 800, type: "T", available_class_type: "P" }, is_shared: 0, max_coupon: 10, remaining_coupon: 8 } });
+  return { ...row, privatePass: readPrivatePass({ 예약ID: String(id), 프라이빗발급키: column, 수강권전체횟수: 10, 수강권잔여횟수: 8 }, row) };
+}
+
+test("teacher display distinguishes verified prior pass, renewal and unverified legacy bookings without returning the key", async () => {
+  const own = { studioId: "5330", memberId: "1", bookingId: "12", sessionNumber: 32 };
+  const previous = { ...own, bookingId: "11", requestId: "plc_prior", recordId: "plc_prior", lessonDate: "2026-10-10", sessionNumber: 31 };
+  const current = issued(12, 78, "2026-10-11");
+  for (const [issue, relation] of [[78, "same"], [77, "other"], [0, "unknown"]] as const) {
+    const r = runtime({ [`requests/${requestId}`]: request(own), [`records/${requestId}`]: record(own),
+      "requests/plc_prior": request(previous), "bookings/12": current,
+      "bookings/11": issue ? issued(11, issue, previous.lessonDate) : undefined }, { plc_prior: record(previous) });
+    const authorized = await r.readChartRequest(requestId, token);
+    const view = await r.publicChartRequest(authorized.chartRequest, "post", record(own), authorized.booking);
+    assert.equal(view.sessionNumber, 32);
+    assert.equal(view.passProgress.round, 2);
+    assert.equal(view.passProgress.remaining, 8);
+    assert.equal(view.previousReport.passRelation, relation);
+    assert.equal(view.previousReport.passRound, issue ? 1 : null);
+    assert.ok(!JSON.stringify(view).includes(current.privatePass.key));
+    assert.equal((await r.publicChartRequest(request(own), "pre", record(own), current)).passProgress, null);
+    assert.deepEqual(r.writes, []);
+  }
+});
+
+test("stale projection or inconsistent owner cannot leak pass progress", () => {
+  const current = issued(12, 78, "2026-10-11");
+  assert.equal(privatePassProgress({ ...current, emergencyImportHash: "changed" } as any)?.round, null);
+  assert.equal(privatePassProgress({ ...current, memberId: "4" } as any), null);
+  assert.equal(privatePassProgress({ ...current, supersededByBookingId: "13" } as any), null);
+});
+
 test("owned chart opens with read-only exact identity checks", async () => {
   const r = runtime(validDocs());
-  assert.equal((await r.readChartRequest(requestId, token)).staffId, "staff-1");
+  const { chartRequest, booking } = await r.readChartRequest(requestId, token);
+  assert.equal(chartRequest.staffId, "staff-1");
+  assert.equal(booking.bookingId, chartRequest.bookingId);
   assert.deepEqual(r.writes, []);
 });
 for (const patch of [{ lessonType: "semi_private" }, { lessonType: undefined, ticketName: "프라이빗 20회" }, { lessonType: undefined, lectureTitle: "1:1 레슨" }]) {
   test(`supported private classification retains access: ${JSON.stringify(patch)}`, async () => {
     const r = runtime({ ...validDocs(), "bookings/booking-1": booking(patch) });
-    assert.equal((await r.readChartRequest(requestId, token)).staffId, "staff-1");
+    assert.equal((await r.readChartRequest(requestId, token)).chartRequest.staffId, "staff-1");
     assert.deepEqual(r.writes, []);
   });
 }

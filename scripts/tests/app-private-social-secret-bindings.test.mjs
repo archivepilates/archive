@@ -55,6 +55,9 @@ function exportModule(name) {
       if (id === "../runtime/functionOptions") return options;
       if (id === "../config/secrets") return secrets;
       if (id === "../config/constants") return constants;
+      if (id === "../memberInquiries/publicChatIntent") return { createHelpPublicChatHandler: () => unavailable };
+      if (id === "../memberInquiries/helpQaTranscript") return { createHelpQaTranscriptHandler: () => unavailable };
+      if (id === "../instructorLessonRegistration/instructorLessonWaitlistPublic") return { createInstructorWaitlistApi: () => unavailable };
       if (id.startsWith("firebase-functions/v2/")) return captures;
       if (id === "../social/youtubeReelApprovalGate") return { REEL_APPROVAL_COLLECTION: "test-reels", reelApprovalHandler: () => unavailable };
       return new Proxy({}, { get: (_target, key) => otherSecrets[key] || unavailable });
@@ -96,7 +99,7 @@ test("quiz submission and applicant HTTP export bind only delegated Google crede
 });
 
 test("uncertain and already scoped app bindings remain unchanged", () => {
-  assert.deepEqual(plain(app.generateRecommendedMealProgramDraft.options), plain(options.recommendedMealCallableOptions));
+  assertOptions(app.generateRecommendedMealProgramDraft, "onCall", options.callableOptions, []);
   assertOptions(app.confirmInstructorLessonBookingAndQueueAlimtalk, "onCall", options.callableOptions,
     [...options.callableOptions.secrets, N]);
   assert.deepEqual(plain(app.processParkingDiscountJob.options.secrets), plain([

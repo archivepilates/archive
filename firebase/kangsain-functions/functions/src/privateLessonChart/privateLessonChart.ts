@@ -20,6 +20,7 @@ import { errorMessage } from "../utils/errors";
 import { stableHash } from "../utils/hash";
 import { ensureShortLink, shortUrlForId } from "../utils/shortLinks";
 import { editionForView, type Edition } from "./privateReportEditionModel";
+import { privatePassProgress, type PassBooking } from "./privatePassProgress";
 import { bookingSourcePriority, isExcelBookingId } from "../utils/canonicalBooking";
 import { isPrivateChartLesson, matchesPrivateChartBooking, matchesPrivateChartRecord } from "./privateLessonChartOwnership";
 import {
@@ -107,14 +108,14 @@ export async function privateLessonChartApiHandler(request: any, response: any):
         response.status(200).json(await publicDailyChartRequest(request));
         return;
       }
-      const { chartRequest, mode } = await readChartRequestFromRequest(request);
+      const { chartRequest, booking, mode } = await readChartRequestFromRequest(request);
       const record = (await refs.privateLessonChartRecord(chartRequest.requestId).get()).data() || null;
-      response.status(200).json(await publicChartRequest(chartRequest, mode, record));
+      response.status(200).json(await publicChartRequest(chartRequest, mode, record, booking));
       return;
     }
     if (request.method === "POST") {
       const body = request.body || {};
-      const chartRequest = await readChartRequest(String(body.requestId || ""), String(body.token || ""));
+      const { chartRequest } = await readChartRequest(String(body.requestId || ""), String(body.token || ""));
       if (String(body.action || "") === "convertReport") {
         const reportInput: { summary?: unknown; nextDirection?: unknown } = {};
         if (Object.prototype.hasOwnProperty.call(body, "summary")) reportInput.summary = body.summary;
@@ -2552,12 +2553,12 @@ async function notionRequest(
 
 async function readChartRequestFromRequest(
   request: any,
-): Promise<{ chartRequest: PrivateLessonChartRequestDoc; mode: PrivateLessonChartMode }> {
+): Promise<{ chartRequest: PrivateLessonChartRequestDoc; booking: BookingDoc; mode: PrivateLessonChartMode }> {
   const requestId = String(request.query?.r || request.query?.requestId || "").trim();
   const token = String(request.query?.t || request.query?.token || "").trim();
-  const chartRequest = await readChartRequest(requestId, token);
+  const { chartRequest, booking } = await readChartRequest(requestId, token);
   const mode = chartRequest.workflowVersion === "post_only_v2" ? "post" : normalizeMode(request.query?.mode);
-  return { chartRequest, mode };
+  return { chartRequest, booking, mode };
 }
 
 async function publicDailyChartRequest(request: any): Promise<Record<string, unknown>> {
@@ -2582,18 +2583,20 @@ async function publicDailyChartRequest(request: any): Promise<Record<string, unk
   const snap = await refs.privateLessonChartRequests().where("lessonDate", "==", date).limit(500).get();
   const candidates = canonicalChartRequests(snap.docs.map((doc) => doc.data()))
     .filter((row) => dailyStaffIdentity(row) === dailyStaffIdentity(seed));
-  const active: PrivateLessonChartRequestDoc[] = [];
+  const active: { request: PrivateLessonChartRequestDoc; booking: BookingDoc }[] = [];
   for (const row of candidates) {
     const booking = await activePrivateBookingForChartRequest(row);
-    if (booking.ok) active.push(row);
+    if (booking.ok) active.push({ request: row, booking: booking.booking });
   }
-  const rows = await Promise.all(active.map(async (row) => ({
+  const rows = await Promise.all(active.map(async ({ request: row, booking }) => ({
     request: row,
+    progress: matchesPrivateChartBooking(row, row.requestId, booking, row.bookingId)
+      ? privatePassProgress(booking) : null,
     record: (await refs.privateLessonChartRecord(row.requestId).get()).data() || null,
   })));
   const items = rows
     .sort((a, b) => privateLessonOrderMillis(a.request) - privateLessonOrderMillis(b.request))
-    .map(({ request: row, record }) => {
+    .map(({ request: row, record, progress }) => {
       const sent = isPrivateLessonReportSent(record);
       const ready = isPrivateLessonReportGenerated(record);
       const postSubmitted = Boolean(record?.postSubmittedAt || row.postStatus === "submitted");
@@ -2601,6 +2604,7 @@ async function publicDailyChartRequest(request: any): Promise<Record<string, unk
         requestId: row.requestId,
         memberName: row.memberName,
         sessionNumber: row.sessionNumber,
+        passProgress: progress,
         lessonTime: lessonTimeText(row),
         postUrl: row.postShortUrl,
         status: privateReportListStatus(record, sent) || (ready ? "review" : postSubmitted ? "preparing" : "recording"),
@@ -2617,7 +2621,7 @@ async function publicDailyChartRequest(request: any): Promise<Record<string, unk
   };
 }
 
-async function readChartRequest(requestId: string, token: string): Promise<PrivateLessonChartRequestDoc> {
+async function readChartRequest(requestId: string, token: string): Promise<{ chartRequest: PrivateLessonChartRequestDoc; booking: BookingDoc }> {
   if (!/^plc_[a-zA-Z0-9_.:-]{4,120}$/.test(requestId) || !/^[a-f0-9]{16,80}$/i.test(token)) {
     throw new Error("차트 링크가 올바르지 않습니다.");
   }
@@ -2635,7 +2639,7 @@ async function readChartRequest(requestId: string, token: string): Promise<Priva
   const record = (await refs.privateLessonChartRecord(requestId).get()).data();
   if (record && !matchesPrivateChartRecord(chartRequest, requestId, record))
     throw new Error("기록의 담당자 정보가 일치하지 않습니다. 운영자에게 확인해 주세요.");
-  return chartRequest;
+  return { chartRequest, booking };
 }
 
 const reportReceiptCache = new Map<string, { until: number; outcome: Promise<PrivateReportProviderReceipt | undefined> }>();
@@ -2692,6 +2696,7 @@ async function publicChartRequest(
   chartRequest: PrivateLessonChartRequestDoc,
   mode: PrivateLessonChartMode,
   record: PrivateLessonChartRecordDoc | null = null,
+  booking?: PassBooking,
 ): Promise<Record<string, unknown>> {
   if (record && !matchesPrivateChartRecord(chartRequest, chartRequest.requestId, record))
     throw new Error("기록의 담당자 정보를 확인해 주세요.");
@@ -2706,8 +2711,10 @@ async function publicChartRequest(
     : reportReady
       ? "ready"
       : record?.gptStatus || "pending";
+  const passProgress = mode === "post" && booking && matchesPrivateChartBooking(chartRequest, chartRequest.requestId, booking, chartRequest.bookingId)
+    ? privatePassProgress(booking) : null;
   const [previousReport, latestIntake, delivery] = await Promise.all([
-    previousPrivateLessonReportSummary(chartRequest),
+    previousPrivateLessonReportSummary(chartRequest, passProgress ? booking?.privatePass?.key : undefined),
     latestPrivateSurveyForBooking({
       memberId: chartRequest.memberId,
       memberPhone: chartRequest.memberPhone,
@@ -2725,6 +2732,7 @@ async function publicChartRequest(
     lessonDate: chartRequest.lessonDate,
     lessonTime: lessonTimeText(chartRequest),
     sessionNumber: chartRequest.sessionNumber,
+    passProgress,
     preStatus: chartRequest.preStatus,
     postStatus: chartRequest.postStatus,
     intakeSummary,
@@ -2775,6 +2783,7 @@ async function publicChartRequest(
 
 async function previousPrivateLessonReportSummary(
   chartRequest: PrivateLessonChartRequestDoc,
+  currentPassKey?: string,
 ): Promise<Record<string, unknown> | null> {
   if (!chartRequest.memberId) return null;
   const currentOrder = privateLessonOrderMillis(chartRequest);
@@ -2802,10 +2811,24 @@ async function previousPrivateLessonReportSummary(
       return Number(b.sessionNumber || 0) - Number(a.sessionNumber || 0);
     });
   let previous: PrivateLessonChartRecordDoc | undefined;
+  let passRelation: "same" | "other" | "unknown" = "unknown";
+  let passRound: number | null = null;
   for (const record of candidates) {
     const source = await refs.privateLessonChartRequest(record.requestId).get();
     const sourceRequest = source.data();
     if (sourceRequest && matchesPrivateChartRecord(sourceRequest, source.id, record)) {
+      if (currentPassKey && sourceRequest.bookingId) {
+        const snap = await refs.booking(sourceRequest.bookingId).get();
+        const prior: PassBooking | undefined = snap.data();
+        if (prior && prior.attendanceStatus === "attended" && !inactivePrivateBookingReason(prior)
+            && matchesPrivateChartBooking(sourceRequest, source.id, prior, snap.id)) {
+          const progress = privatePassProgress(prior);
+          if (progress) {
+            passRelation = prior.privatePass?.key === currentPassKey ? "same" : "other";
+            passRound = progress.round;
+          }
+        }
+      }
       previous = record;
       break;
     }
@@ -2815,6 +2838,8 @@ async function previousPrivateLessonReportSummary(
   return {
     recordId: previous.recordId,
     sessionNumber: previous.sessionNumber || null,
+    passRelation,
+    passRound,
     lessonDate: previous.lessonDate || "",
     lessonTime: lessonTimeText(previous),
     summary: cleanEditableReportText(previous.gptDraftSummary || previous.publicSummary, 900),

@@ -102,6 +102,14 @@
     }
 
     .meta strong { color: var(--text); font-size: 17px; }
+    .meta strong, .pass-line {
+      min-width: 0;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+    }
+    .meta .pass-line, .daily-card .pass-line { color: var(--rust); font-weight: 700; }
+    .meta .pass-line { margin-block: 4px 2px; }
     .workflow-steps {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -294,6 +302,10 @@
     .daily-status.done {
       background: var(--accent-weak);
       color: var(--accent);
+    }
+    @media (max-width: 390px) {
+      .daily-card { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+      .daily-status { justify-self: start; white-space: normal; }
     }
 
     .choices {
@@ -817,6 +829,27 @@
       }
     }
 
+    function passLine(data) {
+      const pass = data.passProgress;
+      if (!pass || !Number.isSafeInteger(pass.total) || pass.total < 1 ||
+          !Number.isSafeInteger(pass.remaining) || pass.remaining < 0 || pass.remaining > pass.total) {
+        return "수강권 회차·잔여 확인 필요";
+      }
+      const round = Number.isSafeInteger(pass.round) && pass.round > 0 && pass.round <= pass.total
+        ? pass.round + "회차" + (pass.planned ? " 예정" : "") : "회차 확인 필요";
+      return pass.total + "회권 · " + round + " · 잔여 " + pass.remaining + "회";
+    }
+
+    function passReference(data) {
+      const at = Date.parse(data.passProgress?.observedAt || "");
+      const reference = Number.isFinite(at) ? new Intl.DateTimeFormat("ko-KR", {
+        timeZone: "Asia/Seoul", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit",
+      }).format(at) + " 동기화 기준" : "";
+      const cumulative = Number.isSafeInteger(data.sessionNumber) && data.sessionNumber > 0
+        ? "누적 " + data.sessionNumber + "회차" : "";
+      return [cumulative, reference].filter(Boolean).join(" · ");
+    }
+
     function renderDaily(data) {
       title.textContent = "오늘의 프라이빗 기록";
       meta.innerHTML = `<span>${escapeHtml(data.staffName || "강사")} · ${escapeHtml(data.date || "")}</span><span>전체 ${Number(data.total || 0)}건 · 전달 완료 ${Number(data.completed || 0)}건</span>`;
@@ -826,7 +859,7 @@
         report_queued: "발송 대기", report_processing: "발송 처리 중", report_accepted: "발송 접수 · 전달 미확인",
         report_failed: "전달 실패", report_review_needed: "결과 확인 필요" };
       dailyPanel.innerHTML = (data.items || []).length
-        ? data.items.map((item) => `<a class="daily-card" href="${escapeAttr(dailyItemUrl(item))}"><span><strong>${escapeHtml(item.memberName || "회원")} · ${Number(item.sessionNumber || 0)}회차</strong><span>${escapeHtml(item.lessonTime || "")}</span></span><span class="daily-status ${item.status === "delivered" ? "done" : ""}">${escapeHtml(labels[item.status] || "확인")}</span></a>`).join("")
+        ? data.items.map((item) => `<a class="daily-card" href="${escapeAttr(dailyItemUrl(item))}"><span><strong>${escapeHtml(item.memberName || "회원")}</strong><span class="pass-line">${escapeHtml(passLine(item))}</span><span>${escapeHtml(item.lessonTime || "")}</span></span><span class="daily-status ${item.status === "delivered" ? "done" : ""}">${escapeHtml(labels[item.status] || "확인")}</span></a>`).join("")
         : `<div class="summary"><p>오늘 작성할 프라이빗 기록이 없습니다.</p></div>`;
       dailyPanel.classList.remove("hidden");
     }
@@ -1485,7 +1518,11 @@
       if (!report) {
         return `<div class="previous-report"><h2>직전회차 리포트</h2><p>아직 연결된 직전회차 리포트가 없습니다.</p></div>`;
       }
-      const lessonText = [report.sessionNumber ? `${Number(report.sessionNumber)}회차` : "", report.lessonTime || report.lessonDate || ""].filter(Boolean).join(" · ");
+      const relation = report.passRelation === "same" ? "같은 수강권" :
+        report.passRelation === "other" ? "다른 수강권" : "수강권 미확인";
+      const round = report.passRelation !== "unknown" && Number.isSafeInteger(report.passRound) && report.passRound > 0
+        ? report.passRound + "회차" : report.sessionNumber ? "누적 " + Number(report.sessionNumber) + "회차" : "";
+      const lessonText = [relation, round, report.lessonTime || report.lessonDate || ""].filter(Boolean).join(" · ");
       const rows = [
         ["회차", lessonText || "-"],
         ["오늘의 핵심", report.summary || "-"],
@@ -1505,14 +1542,14 @@
       const activeIndex = isReportLocked() || ["queued", "approved", "processing", "submitted", "delivered", "failed", "unknown", "blocked"].includes(stage)
         ? 2 : hasSubmittedRecord(data) ? 1 : 0;
       title.textContent = activeIndex ? "프라이빗 리포트" : "프라이빗 오늘 기록";
-      const session = Number(data.sessionNumber);
-      const knownSession = Number.isInteger(session) && session > 0;
       const kicker = document.getElementById("sessionLabel");
       kicker.hidden = false;
-      kicker.textContent = knownSession ? "PRIVATE SESSION / " + String(session).padStart(2, "0") : "PRIVATE SESSION";
+      kicker.textContent = "PRIVATE SESSION";
       meta.innerHTML = [
-        `<strong>${escapeHtml(data.memberName || "회원")}님 · ${knownSession ? session + "회차" : "회차 미확인"}</strong>`,
+        `<strong>${escapeHtml(data.memberName || "회원")}님</strong>`,
         `<span>${escapeHtml(data.lessonTime || data.lessonDate || "-")} · 담당 ${escapeHtml(data.staffName || "미정")}</span>`,
+        `<span class="pass-line">${escapeHtml(passLine(data))}</span>`,
+        `<span>${escapeHtml(passReference(data))}</span>`,
       ].join("");
       const labels = ["01 오늘 기록", "02 미리보기", "03 전달 확인"];
       workflowSteps.innerHTML = labels
