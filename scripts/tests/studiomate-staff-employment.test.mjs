@@ -84,7 +84,9 @@ test("runner uses existing sync, daily gate, shared lock and web source without 
   assert.match(script, /await context\.close\(\).*finally \{ await release\(\)/s);
   assert.doesNotMatch(script, /api\.studiomate\.kr|capturedAuthorization|waitForTimeout/);
   assert.match(runner, /staffEmployment.*sync-studiomate-staffs-from-browser\.mjs.*--if-due/);
-  assert.match(runner, /const sidecars = new Set\(\["staffEmployment", "holdingSource"\]\)/);
+  const initial = JSON.parse(runner.match(/const sidecars = new Set\((\[.*?\])\)/)[1]);
+  assert.deepEqual(initial, ["staffEmployment", "holdingSource", "classCancellationCorrection"]);
+  assert.match(runner, /sidecars\.add\("fixedBookingNoticeCheck"\);\s*steps\.push\(runStep\("fixedBookingNoticeCheck", \["scripts\/connect-fixed-booking-templates\.mjs", "--check"\]\)\)/);
   assert.match(runner, /const failed = steps\.filter\(\(step\) => !sidecars\.has\(step\.name\) && step\.exitCode/);
   assert.match(runner, /sidecars\.has\(step\.name\) && step\.exitCode !== 0/);
 });
