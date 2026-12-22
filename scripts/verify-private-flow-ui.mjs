@@ -100,6 +100,9 @@ try {
     );
     await chartPage.locator("#form").waitFor({ state: "visible" });
     await assertVisibleText(chartPage, "프라이빗 오늘 기록");
+    await assertVisibleText(chartPage, "10회권 · 2회차 · 잔여 8회");
+    await assertVisibleText(chartPage, "누적 12회차");
+    assert.match(await chartPage.locator(".previous-report").textContent(), /같은 수강권 · 1회차/);
     await assertNoHorizontalOverflow(chartPage, `staff post-only ${viewport.width}px`);
     await chartPage.locator("#mediaFiles").waitFor({ state: "attached" });
     results.push({ surface: "staff-post-only", width: viewport.width, overflow: false });
@@ -112,6 +115,7 @@ try {
     );
     await dailyPage.locator("#dailyPanel").waitFor({ state: "visible" });
     await assertVisibleText(dailyPage, "오늘의 프라이빗 기록");
+    await assertVisibleText(dailyPage, "10회권 · 2회차 예정 · 잔여 9회");
     assert.match(
       await dailyPage.locator(".daily-card").getAttribute("href"),
       /[?&]focus=report(?:&|$)/,
@@ -240,6 +244,7 @@ function privateChartPayload() {
     mode: "post",
     memberName: "테스트 회원",
     sessionNumber: 12,
+    passProgress: { round: 2, total: 10, remaining: 8, planned: false, observedAt: "2026-07-30T01:54:00Z" },
     lessonTime: "2026. 7. 30. 오전 10:00",
     staffName: "테스트 강사",
     preStatus: "pending",
@@ -254,6 +259,8 @@ function privateChartPayload() {
     },
     previousReport: {
       sessionNumber: 11,
+      passRelation: "same",
+      passRound: 1,
       lessonTime: "2026. 7. 28. 오후 7:00",
       summary: "흉곽 움직임과 호흡 연결을 편안하게 확인했습니다.",
       nextDirection: "다음 수업에서는 고관절 안정성과 코어 연결을 이어갑니다.",
@@ -294,6 +301,7 @@ function dailyPrivateChartPayload() {
         requestId: "plc-ui-test",
         memberName: "테스트 회원",
         sessionNumber: 12,
+        passProgress: { round: 2, total: 10, remaining: 9, planned: true },
         lessonTime: "2026. 7. 30. 오전 10:00",
         postUrl: `${origin}/archivein/private-chart/?r=plc-ui-test&t=abcdefabcdefabcdefabcdefabcdefab&mode=post`,
         status: "review",

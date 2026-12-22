@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { readStudioMateExportPage } from "../lib/studiomate-source-get.mjs";
+import { trackPrivatePassUse } from "../lib/private-pass-progress.mjs";
 
 const stage = "reservations";
 const page = { bookings: { data: [{ id: 1 }], last_page: 2 } };
@@ -16,6 +17,7 @@ const traversal = cli.slice(cli.indexOf("async function reservationRows("), cli.
 function toExport(fetch) {
   return runInNewContext(traversal + "\n({ reservationRows, deletedClassRows })", {
     URL, fetch, capturedAuthorization: "fake", reservationRow: row => row.id, deletedClassRow: () => 1,
+    trackPrivatePassUse,
     readStudioMateExportPage: (get, options) => readStudioMateExportPage(get, { ...options, sleep() {} }),
   });
 }

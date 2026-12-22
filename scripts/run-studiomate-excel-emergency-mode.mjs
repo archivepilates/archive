@@ -79,6 +79,8 @@ const gapReadback = apply && scheduledRun && download && !notificationRefresh &&
   !memberFile && !reservationFile && !requestedStartDate && !requestedEndDate &&
   PROJECT_ID === "archive-pilates" && STUDIO_ID === "5330" ? pendingGapReadback(normalReportDir) : null;
 const verifyGap = gapReadback ? ["--verify-notification-gap"] : [];
+const readPrivatePasses = apply && download && scheduledRun && !notificationRefresh && !memberFile &&
+  !reservationFile && !requestedStartDate && !requestedEndDate && PROJECT_ID === "archive-pilates" && STUDIO_ID === "5330";
 if (download) {
   // Conservative freshness: the member export is fetched before the other files.
   const downloadStartedAt = new Date().toISOString();
@@ -91,6 +93,7 @@ if (download) {
     "--end-date",
     reservationWindow.endDate,
     ...(apply ? ["--apply"] : ["--dry-run"]),
+    ...(readPrivatePasses ? ["--private-pass-readback"] : []),
     ...(attendanceFile?["--help-attendance-out",attendanceFile]:[]),
   ]);
   steps.push(downloadStep);
@@ -148,6 +151,7 @@ if (!downloadFailedWithoutMember) {
   steps.push(
     runStep("reservations", [
       "scripts/emergency-import-studiomate-reservation-excel.mjs",
+      ...(readPrivatePasses && downloadedReservationFile ? ["--private-pass-readback"] : []),
       ...verifyGap,
       ...(reservationFile || downloadedReservationFile ? ["--file", reservationFile || downloadedReservationFile] : []),
       ...(downloadedReservationRange?.startDate ? ["--start-date", downloadedReservationRange.startDate] : []),
@@ -184,6 +188,11 @@ if (!downloadFailedWithoutMember) {
       }
     } else {
       steps.push(skippedStep("privateSessionLedgerDelta", "no changed private bookings"));
+    }
+    const displayIds = stringArray(reservationStep?.stdout?.displayOnlyPrivateMemberIds);
+    if (displayIds.length) {
+      steps.push(runStep("privatePassDisplay", ["scripts/recompute-private-session-ledger.mjs",
+        "--member-ids", displayIds.join(","), "--pass-display-only", "--apply"]));
     }
   }
 }

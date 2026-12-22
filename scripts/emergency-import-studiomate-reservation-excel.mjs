@@ -8,6 +8,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { qualityIssuesFromSummary, recordDataQualityIssues, recordSourceImport } from "./lib/archive-core-ops-logging.mjs";
 import { cleanupImportedSourceFiles } from "./lib/imported-source-retention.mjs";
+import { readPrivatePass } from "./lib/private-pass-progress.mjs";
 
 const require = createRequire(import.meta.url);
 const admin = require("../firebase/kangsain-functions/functions/node_modules/firebase-admin");
@@ -77,6 +78,10 @@ const changedLectures = lectures.filter((lecture) =>
 const changedBookings = bookings.filter((booking) =>
   importDocumentChanged(booking, existingBookingsById.get(booking.bookingId), bookingImportHash),
 );
+// Do not turn new display evidence into a business change (attendance,
+// reactivation, Notion, or a chart request). Only patch exact existing rows.
+const displayCandidates = args.has("--private-pass-readback") ? privateDisplayUpdates(bookings, existingBookingsById) : [];
+const privateDisplays = displayCandidates.filter(row => row.patch);
 const changedReservationOnlyProfiles = reservationOnlyProfiles.filter((profile) =>
   importDocumentChanged(profile, existingProfiles.byId.get(profile.memberId), reservationOnlyProfileImportHash),
 );
@@ -157,6 +162,8 @@ const summary = {
   instructorViews: staffDates.length,
   attendanceSummaries: changedMemberIds.length,
   affectedPrivateMemberIds,
+  displayOnlyPrivateMemberIds: [...new Set(displayCandidates.map(row => row.memberId))]
+    .filter(id => !affectedPrivateMemberIds.includes(id)),
   skipped,
   maxWrites,
 };
@@ -174,6 +181,9 @@ if (apply) {
   });
   await rebuildInstructorViews(staffDates);
   await rebuildAttendanceSummaries(changedMemberIds, dateBounds.endDate);
+  // A concurrent edit can block the projection, never the source import.
+  summary.privateDisplay = await applyDisplayPatches(db, privateDisplays, maxWrites - plannedWrites);
+  if (summary.privateDisplay.deferred) summary.displayOnlyPrivateMemberIds = [];
   if (args.has("--verify-notification-gap")) {
     summary.gapReadback = await compareImport(db, "bookings", bookings, "bookingId", bookingImportHash);
   }
@@ -304,6 +314,8 @@ print(json.dumps(rows, ensure_ascii=False))
 }
 
 function normalizeReservationRow(row) {
+  // Keep the extra column out of existing source hashes, including group lessons.
+  const { 프라이빗발급키: passColumn, ...raw } = row;
   const date = normalizeDate(pick(row, ["수업일", "수업일자", "일자", "날짜", "예약일", "date", "lectureDate"]));
   const startTime = normalizeTime(pick(row, ["시작시간", "수업시작", "수업시작시간", "시간", "startTime", "start_at"]));
   const endTime = normalizeTime(pick(row, ["종료시간", "수업종료", "수업종료시간", "endTime", "end_at"]));
@@ -318,7 +330,8 @@ function normalizeReservationRow(row) {
   const attendanceText = pick(row, ["출결", "출석", "출석상태", "출결상태", "attendance"]);
   const ticketName = pick(row, ["수강권명", "이용권", "회원권", "ticket"]);
   return {
-    raw: row,
+    raw,
+    ...(passColumn ? { passColumn } : {}),
     date,
     startTime,
     endTime,
@@ -391,7 +404,7 @@ async function loadExistingBookings(startDate, endDate) {
       .where("studioId", "==", STUDIO_ID)
       .where("lectureDate", "==", date)
       .get();
-    out.push(...snap.docs.map((doc) => ({ id: doc.id, data: doc.data() })));
+    out.push(...snap.docs.map((doc) => ({ id: doc.id, data: doc.data(), updateTime: doc.updateTime })));
   }
   return out;
 }
@@ -408,6 +421,7 @@ async function loadExistingStaffs() {
 }
 
 function buildPlans(rows, existingLectures, existingProfiles, existingStaffs) {
+  const observedAt = admin.firestore.Timestamp.now();
   const skipped = { rowsWithoutMember: 0, memberNoMatch: 0, memberAmbiguousName: 0 };
   const grouped = new Map();
   for (const row of rows) {
@@ -421,7 +435,7 @@ function buildPlans(rows, existingLectures, existingProfiles, existingStaffs) {
   const bookings = [];
   const reservationOnlyProfiles = new Map();
   for (const group of grouped.values()) {
-    const base = group.row;
+    const { passColumn: _passColumn, ...base } = group.row;
     const matchedLecture = matchedLectureDoc(base, existingLectures);
     const matchedStaff = existingStaffs.byName.get(normalizeName(base.staffName)) || FALLBACK_STAFF_BY_NAME.get(normalizeName(base.staffName));
     const lectureId = matchedLecture?.data?.lectureId || matchedLecture?.id || `excel_lecture_${hash(`${base.date}|${base.startTime}|${base.staffName}|${base.title}`).slice(0, 16)}`;
@@ -483,11 +497,16 @@ function buildPlans(rows, existingLectures, existingProfiles, existingStaffs) {
         lastChangedBy: "excel_emergency",
         sourceHash: hash(row.raw),
         sourceUpdatedAt: null,
-        syncedAt: admin.firestore.Timestamp.now(),
+        syncedAt: observedAt,
         updatedAt: admin.firestore.Timestamp.now(),
         emergencySource: "studiomate_reservation_excel",
         emergencySourceFile: sourceFile,
       };
+      if (row.passColumn || ["private", "semi_private"].includes(booking.lessonType)) {
+        booking.privatePass = readPrivatePass({ ...row.raw, 프라이빗발급키: row.passColumn }, booking);
+        booking.privatePassRound = null;
+        booking.privatePassObservedAt = observedAt;
+      }
       booking.emergencyImportHash = bookingImportHash(booking);
       lectureBookings.push(booking);
       bookings.push(booking);
@@ -727,6 +746,40 @@ function memberProfilePriority(item) {
   if (Array.isArray(data.activeTickets) && data.activeTickets.length) score -= 10;
   if (String(data.status || "").includes("퇴") || String(data.status || "").toLowerCase().includes("inactive")) score += 20;
   return score;
+}
+
+function privateDisplayUpdates(bookings, existing) {
+  const changes = [];
+  for (const next of bookings) {
+    const prev = existing.get(next.bookingId);
+    const old = prev?.data;
+    if (!prev?.updateTime || prev.id !== next.bookingId || next.privatePass === undefined ||
+        old.bookingId !== next.bookingId || old.memberId !== next.memberId || old.studioId !== next.studioId ||
+        old.appStatus !== "reserved" || old.supersededByBookingId ||
+        old.emergencyImportHash !== next.emergencyImportHash || bookingImportHash(old) !== next.emergencyImportHash) continue;
+    if (old.privatePass?.binding === next.privatePass?.binding && old.privatePass?.key === next.privatePass?.key) {
+      if (old.privatePassPending === true) changes.push({ memberId: next.memberId });
+      continue;
+    }
+    changes.push({ bookingId: next.bookingId, memberId: next.memberId, updateTime: prev.updateTime,
+      patch: { privatePass: next.privatePass, privatePassRound: null, privatePassObservedAt: next.syncedAt, privatePassPending: true } });
+  }
+  return changes;
+}
+
+async function applyDisplayPatches(store, rows, budget) {
+  if (!rows.length) return { deferred: 0 };
+  if (rows.length > Math.min(budget, 450)) return { deferred: rows.length, reason: "display_limit" };
+  try {
+    const batch = store.batch();
+    for (const row of rows) {
+      batch.update(store.collection("bookings").doc(row.bookingId), row.patch, { lastUpdateTime: row.updateTime });
+    }
+    await batch.commit();
+    return { deferred: 0 };
+  } catch {
+    return { deferred: rows.length, reason: "display_readback_required" };
+  }
 }
 
 async function applyPlans({ lectures, bookings, reservationOnlyProfiles, staleBookings }) {

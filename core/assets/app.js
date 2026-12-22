@@ -5044,7 +5044,7 @@ function privateProgressRows(requests, records, ledgerEntries, candidates = [], 
         ledgerEntries.find((item) => {
           const sameMember = item.memberId && item.memberId === merged.memberId;
           const sameRound =
-            String(item.cumulativePrivateRound || item.currentTicketRound || "") === String(merged.sessionNumber || "");
+            Number(merged.sessionNumber) > 0 && Number(item.cumulativePrivateRound) === Number(merged.sessionNumber);
           const sameDate = dateKey(item.startsAt) && dateKey(item.startsAt) === dateKey(merged.lessonStartAt || merged.lessonDate);
           return sameMember && (sameRound || sameDate);
         }) || null;
@@ -5166,8 +5166,21 @@ function privateSessionHref(session) {
   return coreHref(`members/detail/?id=${encodeURIComponent(session.memberId || "")}`);
 }
 
+function privateRoundLabel(session, entries = state.privateLedgerEntries || []) {
+  const cumulative = Number(session.sessionNumber);
+  const fallback = Number.isSafeInteger(cumulative) && cumulative > 0 ? `누적 ${cumulative}회차` : "회차 확인";
+  const matches = entries.filter(item => item.bookingId && item.bookingId === session.bookingId &&
+    item.studioId && item.studioId === session.studioId && item.memberId && item.memberId === session.memberId &&
+    timestampMs(item.startsAt) && timestampMs(item.startsAt) === timestampMs(session.lessonStartAt));
+  if (matches.length !== 1) return fallback;
+  const { privatePassKey, currentTicketRound: round, currentTicketTotalRounds: total, status } = matches[0];
+  if (!/^[a-f0-9]{64}$/.test(privatePassKey || "") || !["attended", "reserved"].includes(status) ||
+      !Number.isSafeInteger(round) || !Number.isSafeInteger(total) || round < 1 || round > total) return fallback;
+  return `${total}회권 · ${round}회차${status === "reserved" ? " 예정" : ""}`;
+}
+
 function privateSessionLine(session) {
-  const round = Number(session.sessionNumber || 0) > 0 ? `${session.sessionNumber}회차` : "회차 확인";
+  const round = privateRoundLabel(session);
   const ms = timestampMs(session.lessonStartAt || session.lessonDate);
   const date = new Date(ms);
   const dateText = Number.isNaN(date.getTime())
@@ -5182,7 +5195,7 @@ function renderPrivateSessionCard(session) {
       <strong><a href="${escapeHtml(privateSessionHref(session))}">${escapeHtml(privateSessionLine(session))}</a></strong>
       <p>${escapeHtml(privateSessionAction(session))}</p>
       <div class="tag-row">
-        <span class="pill ${session.roundVerified === true ? "good" : "warn"}">${session.roundVerified === true ? "회차 확인됨" : "회차 확인 필요"}</span>
+        <span class="pill ${session.roundVerified === true ? "good" : "warn"}">${session.roundVerified === true ? "누적 회차 확인됨" : "누적 회차 확인 필요"}</span>
         ${session.lastError ? `<span class="pill warn">오류 확인</span>` : ""}
       </div>
     </div>
@@ -5274,12 +5287,12 @@ function privatePendingBreakdown(rows) {
 }
 
 function formatPrivateClassLine(row) {
-  const round = row.merged.sessionNumber || row.ledger?.cumulativePrivateRound || row.ledger?.currentTicketRound || "-";
+  const round = privateRoundLabel(row.merged);
   const date = new Date(privateProgressTimeMs(row));
   const dateText = Number.isNaN(date.getTime())
     ? "-"
     : `${String(date.getFullYear()).slice(2)}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  return `${row.merged.memberName || row.merged.memberId || row.request.id} ${round}회차 ${dateText} ${row.merged.staffName || "강사 미지정"}`;
+  return `${row.merged.memberName || row.merged.memberId || row.request.id} ${round} ${dateText} ${row.merged.staffName || "강사 미지정"}`;
 }
 
 function renderPrivateStageCard(row) {

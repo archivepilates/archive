@@ -11,6 +11,8 @@ import { acquireStudioMateBrowserLock } from "./lib/studiomate-browser-lock.mjs"
 import { confirmMemberDownload, MemberDownloadError, memberResponseFailure } from "./lib/studiomate-download-outcome.mjs";
 import { ensureStudioMateLoggedIn } from "./lib/studiomate-login.mjs";
 import { readStudioMateExportPage } from "./lib/studiomate-source-get.mjs";
+import { privatePassColumn, privatePassOwners, trackPrivatePassUse } from "./lib/private-pass-progress.mjs";
+import { readNativeInventory } from "../services/archivepilates-mcp/src/native-pages.mjs";
 
 const args = new Set(process.argv.slice(2));
 const kind = valueArg("--kind") || "all";
@@ -179,7 +181,9 @@ async function downloadReservationExcel(page) {
     };
   }
 
-  const rows = await reservationRows(range);
+  const owners = args.has("--private-pass-readback") ? await readPassOwners(page) : new Map();
+  const rows = await reservationRows(range, owners);
+  result.privatePassBindings = rows.filter(row => row.프라이빗발급키).length;
   return saveGeneratedRows(rows, "reservation", `예약내역_${range.startDate}_${range.endDate}.xlsx`, range);
 }
 
@@ -384,8 +388,33 @@ function fetchAttendance(){
     fetchPage:(range,page,signal)=>apiJson(`/staff/booking?start_date=${range.startDate}&end_date=${range.endDate}&page=${page}&limit=100`,signal)});
 }
 
-async function reservationRows(range) {
+async function readPassOwners(source) {
+  let page, timer;
+  try {
+    page = await source.context().newPage();
+    const signal = AbortSignal.timeout(45_000);
+    timer = setTimeout(() => page.close().catch(() => {}), 45_000);
+    page.setDefaultTimeout(12000);
+    await page.route("**/*", route => ["GET", "HEAD", "OPTIONS"].includes(route.request().method())
+      ? route.continue() : route.abort());
+    const inventory = await readNativeInventory(page, {
+      navigate: (tab, pathname) => tab.goto(new URL(pathname, config.baseUrl).href, { waitUntil: "domcontentloaded" }),
+      checkpoint: () => signal.throwIfAborted(),
+      recheckAll: true,
+    });
+    return privatePassOwners(inventory);
+  } catch {
+    result.privatePassReadback = "unverified";
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+    await page?.close().catch(() => {});
+  }
+}
+
+async function reservationRows(range, owners) {
   const out = [];
+  const passUses = new Map();
   const ids = new Set();
   let total;
   let pageNumber = 1;
@@ -404,7 +433,9 @@ async function reservationRows(range) {
       const id = String(row.id ?? "");
       if (!/^[1-9]\d*$/.test(id) || ids.has(id)) throw new Error("reservations_get_identity");
       ids.add(id);
-      out.push(reservationRow(row));
+      const exported = reservationRow(row, owners);
+      trackPrivatePassUse(passUses, row, exported);
+      out.push(exported);
     }
     pageNumber += 1;
   } while (pageNumber <= lastPage);
@@ -428,7 +459,7 @@ async function apiJson(pathname, signal, stage) {
   return response.json();
 }
 
-function reservationRow(booking) {
+function reservationRow(booking, owners) {
   const lecture = booking.lecture || {};
   const member = booking.member || {};
   const profile = member.profile || {};
@@ -452,6 +483,7 @@ function reservationRow(booking) {
     수강권종료일: datePart(userTicket.expire_at),
     수강권상태: userTicket.is_holding ? "정지" : "",
     예약ID: booking.id || "",
+    프라이빗발급키: privatePassColumn(booking, owners),
   };
 }
 
