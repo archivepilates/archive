@@ -14,6 +14,7 @@ import { shouldRunClassCorrection } from "./run-class-cancellation-correction.mj
 import { shouldPublishHelpCurrentPasses } from "../services/archive-help-member-access/current-pass-snapshot.mjs";
 import { helpMemberSyncEnabled, helpMemberAttendanceSyncEnabled } from "./lib/help-member-sync-activation.mjs";
 import { longAbsenceHoldingCutover } from "./lib/long-absence-holding-activation.mjs";
+import { shouldCheckFixedBookings } from "./lib/fixed-booking-watch.mjs";
 import {
   isExcludedPrivateBooking,
   isPrivateBooking,
@@ -220,6 +221,13 @@ if (shouldPublishHelpCurrentPasses({enabled:helpMemberSyncEnabled(),
     "--general-scheduled-run","--source-sha256",memberDownload.sha256,
     ...(attendanceFile?["--attendance-file",attendanceFile]:[])]));
 }
+if (PROJECT_ID === "archive-pilates" && STUDIO_ID === "5330" && shouldCheckFixedBookings({
+  apply, download, scheduledRun, notificationRefresh, steps,
+  manual: Boolean(memberFile || reservationFile || requestedStartDate || requestedEndDate),
+})) {
+  sidecars.add("fixedBookingNoticeCheck");
+  steps.push(runStep("fixedBookingNoticeCheck", ["scripts/connect-fixed-booking-templates.mjs", "--check"]));
+}
 const failed = steps.filter((step) => !sidecars.has(step.name) && step.exitCode && step.exitCode !== 0);
 const warnings = steps.filter((step) => step.stdoutOk === false || step.requiredFailed ||
   (sidecars.has(step.name) && step.exitCode !== 0));
@@ -293,6 +301,7 @@ function holdingRosterReady(runSteps) {
 
 function runCommandStep(name, command) {
   const result = spawnSync(command[0], command.slice(1), {
+    ...(name === "fixedBookingNoticeCheck" ? { timeout: 20_000 } : {}),
     cwd: process.cwd(),
     encoding: "utf8",
     env: process.env,
