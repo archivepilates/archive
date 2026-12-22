@@ -167,13 +167,13 @@ function displayUpdates(memberId, bookingDocs, ledgerDocs) {
     const row = timeline.get(occurrenceKey(timelineRowFromBooking(booking)));
     if (!row || row.bookingId !== entry.bookingId || row.status !== entry.status ||
         row.startsAt !== timestampMillisFromValue(entry.startsAt) || row.staffName !== entry.staffName ||
-        booking.sessionOrder?.counted !== true || (!row.pass && !entry.privatePassKey)) continue;
+        booking.sessionOrder?.counted !== true || (!row.pass && !entry.privatePassKey && !booking.privatePassPending)) continue;
     const round = rounds.get(entry.bookingId) ?? null;
     const patch = passFields(row, round);
     if (Object.keys(patch).some(key => entry[key] !== patch[key])) updates.push({ ref: doc.ref, patch });
-    if (round !== (booking.privatePassRound?.round ?? null) ||
+    if (booking.privatePassPending || round !== (booking.privatePassRound?.round ?? null) ||
         (round && booking.privatePassRound?.source !== booking.emergencyImportHash)) {
-      updates.push({ ref: source.ref, patch: { privatePassRound: round ? { round, source: booking.emergencyImportHash } : null } });
+      updates.push({ ref: source.ref, patch: { privatePassPending: false, privatePassRound: round ? { round, source: booking.emergencyImportHash } : null } });
     }
   }
   return updates;

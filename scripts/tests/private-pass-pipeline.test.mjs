@@ -14,7 +14,7 @@ const Timestamp = {
 };
 function fixture(path, methods) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
-  const functions = [...source.matchAll(/^function (\w+)\([^]*?^\}/gm)].filter(m => methods.includes(m[1]));
+  const functions = [...source.matchAll(/^(?:async )?function (\w+)\([^]*?^\}/gm)].filter(m => methods.includes(m[1]));
   assert.equal(functions.length, methods.length);
   const sandbox = { ...hints, ...policy, STUDIO_ID: "5330", sourceFile: "fixture", createHash,
     FALLBACK_STAFF_BY_NAME: new Map(), admin: { firestore: { Timestamp } }, timestampMs: ts => ts?.toMillis() };
@@ -27,7 +27,7 @@ const importer = fixture("../emergency-import-studiomate-reservation-excel.mjs",
   ["normalizeReservationRow", "normalizeTime", "normalizeDate", "normalizeName", "normalizePhone", "normalizeHeader",
     "cleanText", "pick", "pickExact", "parseTimestamp", "nullableNumber", "attendanceStatus", "appStatus", "lessonType",
     "staffIdFor", "matchedLectureDoc", "matchedActiveTicketClassType", "buildPlans", "matchMember", "hash", "stableStringify",
-    "buildCanonicalBookingKey", "ticketExpiryLevel", "bookingImportHash", "lectureImportHash", "timestampMillis", "privateDisplayUpdates"]);
+    "buildCanonicalBookingKey", "ticketExpiryLevel", "bookingImportHash", "lectureImportHash", "timestampMillis", "privateDisplayUpdates", "applyDisplayPatches"]);
 const ledger = fixture("../recompute-private-session-ledger.mjs",
   ["timelineRowFromBooking", "ledgerEntryFromTimeline", "occurrenceKey", "normalizeName", "timestampMillisFromValue",
     "bookingSourcePriority", "removeUndefined", "hash", "buildBookingPatches", "positiveNumber", "sessionOrderSnapshot",
@@ -79,7 +79,7 @@ test("display-only migration does not reactivate requests, create ledger rows or
   const patches = importer.privateDisplayUpdates([next], existing(old));
   assert.equal(patches.length, 1);
   assert.equal(patches[0].updateTime, 105);
-  assert.deepEqual(Object.keys(patches[0].patch).sort(), ["privatePass", "privatePassObservedAt", "privatePassRound"]);
+  assert.deepEqual(Object.keys(patches[0].patch).sort(), ["privatePass", "privatePassObservedAt", "privatePassPending", "privatePassRound"]);
   for (const change of [{ memberId: "3" }, { appStatus: "cancel" }, { attendanceStatus: "absent" }, next]) {
     assert.equal(importer.privateDisplayUpdates([next], existing({ ...old, ...change })).length, 0);
   }
@@ -89,10 +89,25 @@ test("display-only migration does not reactivate requests, create ledger rows or
   const updates = ledger.displayUpdates("1", [doc(withPass, "11")], [doc(entry, "ledger")]);
   assert.equal(updates.length, 2);
   assert.deepEqual(Object.keys(updates[0].patch).sort(), ["currentTicketRemaining", "currentTicketRound", "currentTicketTotalRounds", "privatePassKey"]);
-  assert.deepEqual(Object.keys(updates[1].patch), ["privatePassRound"]);
+  assert.deepEqual(Object.keys(updates[1].patch), ["privatePassPending", "privatePassRound"]);
+  assert.equal(importer.privateDisplayUpdates([next], existing(withPass))[0].memberId, "1");
+  assert.equal(importer.privateDisplayUpdates([next], existing({ ...withPass, ...updates[1].patch })).length, 0);
   assert.equal(updates[1].patch.privatePassRound.round, 1);
   assert.equal(ledger.displayUpdates("1", [doc(withPass, "11")], []).length, 0);
   assert.equal(ledger.displayUpdates("1", [doc(withPass, "11")], [doc({ ...entry, status: "cancel" }, "ledger")]).length, 0);
+});
+
+test("display-only version collision or small budget defers without failing the reservation import", async () => {
+  const rows = [{bookingId: "11", patch: { privatePassPending: true }, updateTime: 18}];
+  let version, calls = 0;
+  const store = { collection: () => ({ doc: id => id }), batch: () => ({
+    update: (ref, patch, guard) => { version = guard.lastUpdateTime; },
+    commit: async () => { calls++; throw Error("concurrent modification"); },
+  }) };
+  assert.equal((await importer.applyDisplayPatches(store, rows, 0)).reason, "display_limit");
+  assert.equal((await importer.applyDisplayPatches(store, rows, 1)).reason, "display_readback_required");
+  assert.equal(version, 18);
+  assert.equal(calls, 1);
 });
 
 test("legacy sheet remains unverified, but blank columns do not rewrite unrelated group bookings", () => {

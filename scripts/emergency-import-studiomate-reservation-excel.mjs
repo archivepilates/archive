@@ -80,7 +80,8 @@ const changedBookings = bookings.filter((booking) =>
 );
 // Do not turn new display evidence into a business change (attendance,
 // reactivation, Notion, or a chart request). Only patch exact existing rows.
-const privateDisplays = args.has("--private-pass-readback") ? privateDisplayUpdates(bookings, existingBookingsById) : [];
+const displayCandidates = args.has("--private-pass-readback") ? privateDisplayUpdates(bookings, existingBookingsById) : [];
+const privateDisplays = displayCandidates.filter(row => row.patch);
 const changedReservationOnlyProfiles = reservationOnlyProfiles.filter((profile) =>
   importDocumentChanged(profile, existingProfiles.byId.get(profile.memberId), reservationOnlyProfileImportHash),
 );
@@ -124,7 +125,6 @@ const affectedPrivateMemberIds = [
   ),
 ];
 const plannedWrites =
-  privateDisplays.length +
   changedLectures.length +
   changedBookings.length +
   changedReservationOnlyProfiles.length +
@@ -162,7 +162,7 @@ const summary = {
   instructorViews: staffDates.length,
   attendanceSummaries: changedMemberIds.length,
   affectedPrivateMemberIds,
-  displayOnlyPrivateMemberIds: [...new Set(privateDisplays.map(row => row.memberId))]
+  displayOnlyPrivateMemberIds: [...new Set(displayCandidates.map(row => row.memberId))]
     .filter(id => !affectedPrivateMemberIds.includes(id)),
   skipped,
   maxWrites,
@@ -176,12 +176,14 @@ if (apply) {
   await applyPlans({
     lectures: changedLectures,
     bookings: changedBookings,
-    privateDisplays,
     reservationOnlyProfiles: changedReservationOnlyProfiles,
     staleBookings,
   });
   await rebuildInstructorViews(staffDates);
   await rebuildAttendanceSummaries(changedMemberIds, dateBounds.endDate);
+  // A concurrent edit can block the projection, never the source import.
+  summary.privateDisplay = await applyDisplayPatches(db, privateDisplays, maxWrites - plannedWrites);
+  if (summary.privateDisplay.deferred) summary.displayOnlyPrivateMemberIds = [];
   if (args.has("--verify-notification-gap")) {
     summary.gapReadback = await compareImport(db, "bookings", bookings, "bookingId", bookingImportHash);
   }
@@ -751,18 +753,36 @@ function privateDisplayUpdates(bookings, existing) {
   for (const next of bookings) {
     const prev = existing.get(next.bookingId);
     const old = prev?.data;
-    if (!prev?.updateTime || prev.id !== next.bookingId || (!next.privatePass && !(old?.privatePass && next.privatePass === null)) ||
+    if (!prev?.updateTime || prev.id !== next.bookingId || next.privatePass === undefined ||
         old.bookingId !== next.bookingId || old.memberId !== next.memberId || old.studioId !== next.studioId ||
         old.appStatus !== "reserved" || old.supersededByBookingId ||
-        old.emergencyImportHash !== next.emergencyImportHash || bookingImportHash(old) !== next.emergencyImportHash ||
-        (old.privatePass?.binding === next.privatePass?.binding && old.privatePass?.key === next.privatePass?.key)) continue;
+        old.emergencyImportHash !== next.emergencyImportHash || bookingImportHash(old) !== next.emergencyImportHash) continue;
+    if (old.privatePass?.binding === next.privatePass?.binding && old.privatePass?.key === next.privatePass?.key) {
+      if (old.privatePassPending === true) changes.push({ memberId: next.memberId });
+      continue;
+    }
     changes.push({ bookingId: next.bookingId, memberId: next.memberId, updateTime: prev.updateTime,
-      patch: { privatePass: next.privatePass, privatePassRound: null, privatePassObservedAt: next.syncedAt } });
+      patch: { privatePass: next.privatePass, privatePassRound: null, privatePassObservedAt: next.syncedAt, privatePassPending: true } });
   }
   return changes;
 }
 
-async function applyPlans({ lectures, bookings, privateDisplays, reservationOnlyProfiles, staleBookings }) {
+async function applyDisplayPatches(store, rows, budget) {
+  if (!rows.length) return { deferred: 0 };
+  if (rows.length > Math.min(budget, 450)) return { deferred: rows.length, reason: "display_limit" };
+  try {
+    const batch = store.batch();
+    for (const row of rows) {
+      batch.update(store.collection("bookings").doc(row.bookingId), row.patch, { lastUpdateTime: row.updateTime });
+    }
+    await batch.commit();
+    return { deferred: 0 };
+  } catch {
+    return { deferred: rows.length, reason: "display_readback_required" };
+  }
+}
+
+async function applyPlans({ lectures, bookings, reservationOnlyProfiles, staleBookings }) {
   let batch = db.batch();
   let writes = 0;
   const commit = async () => {
@@ -785,10 +805,6 @@ async function applyPlans({ lectures, bookings, privateDisplays, reservationOnly
   }
   for (const booking of staleBookings) {
     batch.set(db.collection("bookings").doc(booking.id), booking.data, { merge: true });
-    if (++writes >= 450) await commit();
-  }
-  for (const row of privateDisplays) {
-    batch.update(db.collection("bookings").doc(row.bookingId), row.patch, { lastUpdateTime: row.updateTime });
     if (++writes >= 450) await commit();
   }
   await commit();
