@@ -80,6 +80,7 @@ function fixture(providerRows, ledgerRows = [], { queryError, pages, db = fakeSt
   const module = { exports: {} };
   const imports = {
     "node:crypto": require("node:crypto"),
+    "firebase-admin/firestore": { FieldPath: { documentId: () => "__name__" } },
     "./providerReceiptLedger": receiptModule.exports,
     "firebase-functions": { logger: { info() {}, warn() {}, error() {} } },
     "../config/secrets": {
@@ -380,10 +381,14 @@ function fakeStore() {
       return { where(field, op, value) {
         return {
           limit(size) { this.size = size; return this; },
+          orderBy(field) { assert.equal(field, "__name__"); this.ordered = true; return this; },
+          startAfter(id) { assert.ok(this.ordered); this.after = id; return this; },
           select() { return this; },
           async get() {
             const docs = [...data].filter(([k,v]) => k.startsWith(path + "/") &&
+              (!this.after || k > path + "/" + this.after) &&
               (op === "in" ? value.includes(v[field]) : v[field] === value))
+              .sort(([a],[b]) => this.ordered ? (a < b ? -1 : a > b ? 1 : 0) : 0)
               .slice(0,this.size).map(([k,v]) => ({id:k.split("/")[1],data:()=>v}));
             return {docs, empty: !docs.length};
           },
@@ -395,6 +400,10 @@ function fakeStore() {
         const changes = new Map();
         const value = await fn({
           get: async path => path.get ? path.get() : ({ exists: data.has(path), data: () => data.get(path) }),
+          set(path, row) {
+            assert.equal(path, "alimtalkProviderReceiptChecks/pending");
+            changes.set(path, { ...row });
+          },
           create(path, row) {
             assert.ok(!data.has(path));
             changes.set(path, { ...row });
@@ -406,7 +415,7 @@ function fakeStore() {
         });
         if (db.fail && changes.has(db.fail)) throw Error("storage failure");
         for (const [path, row] of changes) {
-          assert.match(path, /^alimtalk(ProviderReceipts|ManualReceiptKeys)\//);
+          assert.match(path, /^alimtalk(ProviderReceipts|ManualReceiptKeys|ProviderReceiptChecks)\//);
           data.set(path, row);
           db.writes++;
         }
@@ -609,6 +618,27 @@ test("older pending receipts only use exact GET, do not affect current-day count
   assert.equal(db.data.get(receipt("unknown")).outcome, "accepted");
   assert.equal(h.urls.length, 4);
   assert.equal(h.emails.length, 1);
+});
+
+test("pending lookups rotate after unresolved IDs and past the scan limit without exceeding five GETs", async () => {
+  const db = fakeStore();
+  const createdAt = "2026-10-14T01:00:00.000Z";
+  const ids = Array.from({length: 32}, (_, i) => "late-" + String(i).padStart(2, "0"));
+  for (const id of ids) db.data.set(receipt(id), {version:1, messageId:id, route:"core", outcome:"accepted",
+    pfId:"", templateId:TEMPLATE, groupId:"group-"+id, createdAt});
+  const run = async () => {
+    const h = fixture([], [ledger(ids[31])], {db, late:[provider(ids[31], {dateCreated:createdAt})]});
+    const result = await h.scheduled();
+    assert.ok(result.followUp.review);
+    const queried = h.urls.map(url => url.searchParams.get("messageId")).filter(Boolean);
+    assert.ok(queried.length <= 5);
+    return queried;
+  };
+  const seen = [];
+  for (let i=0; i<7; i++) seen.push(...await run());
+  assert.deepEqual(seen, ids);
+  assert.equal(db.data.get(receipt(ids[31])).outcome, "delivered");
+  assert.deepEqual(await run(), ids.slice(0,5));
 });
 
 test("the claim does not authorize a late POST and the operator context is never transmitted", async () => {

@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { logger } from "firebase-functions";
+import { FieldPath } from "firebase-admin/firestore";
 import { solapiApiKey, solapiApiSecret } from "../config/secrets";
 import { refs } from "../firestore/refs";
 import { sendAlimtalkLogEmail } from "../google/driveDocsMailer";
@@ -140,10 +141,17 @@ function matchSource(
 // Only revisit pending entries produced by this ledger. No creation-date sweep, resend or new timer.
 async function recheckOlderAcceptances(start: Date) {
   const db = refs.alimtalkSends().firestore;
-  const pending = await db.collection("alimtalkProviderReceipts").where("outcome", "==", "accepted").limit(31).get();
+  const cursor = db.doc("alimtalkProviderReceiptChecks/pending");
+  const after = await db.runTransaction(async (tx) => (await tx.get(cursor)).data()?.after ?? null);
+  const query = db.collection("alimtalkProviderReceipts").where("outcome", "==", "accepted")
+    .orderBy(FieldPath.documentId());
+  const pending = await (after ? query.startAfter(after) : query).limit(31).get();
   const stats = { resolved: 0, failed: 0, review: 0 };
   let budget = 5;
-  for (const doc of pending.docs) {
+  let last: string | null = null;
+  for (const doc of pending.docs.slice(0, 30)) {
+    if (budget === 0) break;
+    last = doc.id;
     const prior = doc.data();
     const time = prior.createdAt ? Date.parse(prior.createdAt) : prior.acceptedAt?.toMillis?.();
     if (time >= start.getTime()) continue;
@@ -151,12 +159,12 @@ async function recheckOlderAcceptances(start: Date) {
       !Number.isFinite(time) ||
       prior.version !== 1 ||
       prior.messageId !== doc.id ||
-      prior.route === "core_legacy" ||
-      budget-- <= 0
+      prior.route === "core_legacy"
     ) {
       stats.review++;
       continue;
     }
+    budget--;
     try {
       const url = new URL(SOLAPI_MESSAGE_LIST_URL);
       url.searchParams.set("messageId", doc.id);
@@ -185,7 +193,15 @@ async function recheckOlderAcceptances(start: Date) {
       stats.review++;
     }
   }
-  if (pending.docs.length === 31) stats.review++;
+  // Advance past inconclusive lookups too. At the end, wrap on the next scheduled run.
+  const next = last && last !== pending.docs.at(-1)?.id ? last : null;
+  if (next) stats.review++;
+  if (next !== after) {
+    await db.runTransaction(async (tx) => {
+      if (((await tx.get(cursor)).data()?.after ?? null) !== after) throw Error("receipt_cursor_changed");
+      tx.set(cursor, { after: next });
+    });
+  }
   return stats;
 }
 
