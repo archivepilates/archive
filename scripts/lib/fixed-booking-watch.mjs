@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { archiveAutomationPath } from "./archive-automation-paths.mjs";
 import { readFixedConnection } from "./fixed-booking-templates.mjs";
+import { receiptKey } from "./manual-alimtalk-receipt.mjs";
 
 export function shouldCheckFixedBookings({ apply, download, scheduledRun, notificationRefresh, manual, steps }) {
   return apply && download && scheduledRun && !notificationRefresh && !manual &&
@@ -105,11 +106,12 @@ export async function inspectFixedBookings({ db, now = Date.now(), root = archiv
     const keys = [...counts.keys()];
     const existing = await db.getAll(...keys.flatMap(key => [
       db.doc("alimtalkCandidates/" + key), db.doc("alimtalkSends/" + key),
+      db.doc("alimtalkManualReceiptKeys/" + receiptKey(key)),
     ]));
-    if (existing.length !== keys.length * 2) throw Error("incomplete_read");
+    if (existing.length !== keys.length * 3) throw Error("incomplete_read");
     for (const [i, key] of keys.entries()) {
       const record = counts.get(key);
-      if (record.count !== 1 || existing[2*i].exists !== false || existing[2*i+1].exists !== false)
+      if (record.count !== 1 || existing.slice(3*i, 3*i+3).some(doc => doc.exists !== false))
         summary.priorOrDuplicate += record.count;
       else if (record.status === "deferred") summary.deferred++;
       else summary.review++;

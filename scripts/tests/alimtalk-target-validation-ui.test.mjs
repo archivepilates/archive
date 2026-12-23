@@ -135,11 +135,11 @@ test("controlled browser rendering, submission, access lifecycle and responsive 
   const fixtureHtml = html.replace('<script src="../firebase-config.js"></script>', "")
     .replace('<script type="module" src="../assets/app.js"></script>',
       '<script type="module">import { initCoreNavigationDocument } from "../assets/core-navigation.js"; initCoreNavigationDocument();</script>')
-    .replace('<html lang="ko">', '<html lang="ko" data-core-access="manager">')
+    .replace(/<html\s+lang="ko"(?=[\s>])/, '$& data-core-access="manager"')
     .replace(/<div id="coreAccessLoading"[^]*?<\/div>/, "");
   assets.set("/core/messages/", ["text/html", fixtureHtml]);
   assets.set("/fixture-host/", ["text/html", '<!doctype html><html><body><iframe data-testid="validation-frame" data-core-navigation-frame src="/core/messages/" title="메시지 검증"></iframe></body></html>']);
-  for (const file of ["styles.css", "interface.css", "alimtalk-catalog.css", "alimtalk-target-validation.css", "alimtalk-target-validation.js", "core-navigation.js", "core-navigation.css"]) {
+  for (const file of ["styles.css", "design-tokens.css", "core-desk-theme.css", "interface.css", "alimtalk-catalog.css", "alimtalk-target-validation.css", "alimtalk-target-validation.js", "core-navigation.js", "core-navigation.css"]) {
     assets.set(`/core/assets/${file}`, [file.endsWith(".js") ? "text/javascript" : "text/css", await read(`core/assets/${file}`)]);
   }
   const server = createServer((req, res) => {

@@ -32,6 +32,41 @@ function pinBodies(expected, revision, file, names) {
   }
 }
 
+// Keep the old dispatch audit independently reproducible. Validate the entire declaration
+// (including default arguments) at each reviewed transition, never the working tree as a baseline.
+function reviewedQueue(expected, file) {
+  const declarations = text => {
+    const source = ast(text, file);
+    const nodes = source.statements.filter(ts.isFunctionDeclaration);
+    const table = new Map(nodes.map(node => [node.name.text, node.getText(source)]));
+    assert.equal(table.size, nodes.length);
+    return table;
+  };
+  const original = atRevision('f5d22796c2fc8a7e25e0d0814b78f32c9b8cf0d1', file);
+  assert.deepEqual(Object.fromEntries([...functions(ast(original, file))].map(([k,v]) => [k,digest(v)])), expected);
+  let previous = declarations(original);
+  for (const [revision, allowed] of [
+    // #93: recover only the exact, verified pre-transport identity failure.
+    ['693c2a1ed9b2f40add2fb88efc3af0ef7cc45f2e', ['processAlimtalkCandidateOutcome', 'processClaimedCandidateOutcome',
+      'matchesReportApproval', 'freshHistoryCheck', 'sameUnsentFailure', 'recoverUnsentPrivateReport',
+      'finalPrivateLessonReportSendabilityIssue']],
+    // #95: isolate stale receipts, default maintenance to preview, protect legacy identities.
+    ['0b6a657758e18f9a563587252ed54b49deed3825', ['closeStaleLongAbsenceCandidate', 'processClaimedCandidateOutcome',
+      'settleBlockedLongAbsence', 'isLongAbsenceExclusion', 'claimCandidate', 'assertLongAbsenceNativeTransport']],
+    ['46931e4a17616b89584e75a4b5d427e902808302', ['closeStaleLongAbsenceCandidate']],
+    ['214bf40188c850e6f94973594c97f03dda4c6cd7', ['closeStaleLongAbsenceCandidate', 'processClaimedCandidateOutcome',
+      'settleBlockedLongAbsence', 'assertLongAbsenceNativeTransport']],
+  ]) {
+    const reviewed = declarations(atRevision(revision, file));
+    assert.deepEqual([...reviewed.keys()].filter(k => previous.get(k) !== reviewed.get(k)), allowed);
+    assert.ok([...previous.keys()].every(k => reviewed.has(k)));
+    pinBodies(expected, revision, file, allowed);
+    previous = reviewed;
+  }
+  assert.match(previous.get('closeStaleLongAbsenceCandidate'), /preview = true/);
+  assert.deepEqual(declarations(read(file)), previous);
+}
+
 // Pin exact changed declarations for the ticket transition and merged expiry guard. All other
 // declarations still have to match the previously reviewed source in order.
 const ticketTransition = {
@@ -71,7 +106,15 @@ function previousTicketPolicy(name) {
   const file = prefix + name;
   const expected = atRevision(preTransition, file);
   const prior = statementHashes(expected, file);
-  const current = statementHashes(read(file), file);
+  let actual = read(file);
+  if (name === 'renewalSendGuard.ts') {
+    // #111 added the paid successor exclusion only for count reminders. Still check its
+    // parent against every existing ticket transition hash and original exception below.
+    const paidSuccessor = 'eb993392bb34c3f8483aea822daddf29259d4c96';
+    assert.equal(actual, atRevision(paidSuccessor, file));
+    actual = atRevision(paidSuccessor + '^', file);
+  }
+  const current = statementHashes(actual, file);
   const changes = ticketTransition[name];
   const unmodified = table => [...table].filter(([key]) => !Object.hasOwn(changes, key));
   assert.deepEqual(unmodified(current), unmodified(prior));
@@ -154,6 +197,7 @@ for (const name of ['processAlimtalkQueue.ts', 'instructorLessonSampleApproval.t
         sameReportLease: 'fb162ef8bc48fe3f61aa7a775c3fc236e0b1d6fdb1ca7bc91923518a6bb5bb3a',
         sendSolapiMessage: '203d1182d4e22250d533763a2b410588d5b1c8fd34da65a3e0828817fe19db64',
       });
+      reviewedQueue(expected, file);
     }
     if (name === 'instructorLessonSampleApproval.ts') {
       // Normalize only the approved D-1 timing copy; retain all execution-body hashes.
