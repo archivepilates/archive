@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const root = new URL('../../', import.meta.url);
@@ -97,8 +98,8 @@ test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and loca
             items: node.querySelectorAll('li').length, stylesheetRules: [...document.styleSheets].map(sheet => sheet.cssRules.length) };
         });
         reports.push(report);
-        await page.screenshot({ path: new URL(`viewport-${width}.png`, output).pathname });
-        await section.screenshot({ path: new URL(`section-${width}.png`, output).pathname });
+        await page.screenshot({ path: fileURLToPath(new URL(`viewport-${width}.png`, output)) });
+        await section.screenshot({ path: fileURLToPath(new URL(`section-${width}.png`, output)) });
         assert.match(report.heading, /SOLAPI/);
         assert.equal(report.date, '2026.10.31');
         assert.equal(report.items, 5);
@@ -124,5 +125,5 @@ test('actual SOLAPI rules section fits 320/390/768/1440 with inert HTML and loca
     await writeFile(new URL('layout.json', output), JSON.stringify({ reports, requests, errors, contextsClosed, browserClosed }, null, 2) + '\n');
     assert.equal(browserClosed, true);
   }
-  t.diagnostic(`Screenshots: ${output.pathname} (4 viewport + 4 section); isolated browser and contexts closed`);
+  t.diagnostic(`Screenshots: ${fileURLToPath(output)} (4 viewport + 4 section); isolated browser and contexts closed`);
 });

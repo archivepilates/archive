@@ -1,4 +1,5 @@
 import test from "node:test";
+import { receiptKey } from "../lib/manual-alimtalk-receipt.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -178,6 +179,10 @@ test("scheduled readback: ignore old reports, require final evidence, no replay,
   assert.equal(result.review, 2);
   assert.equal(result.sendAllowed, false);
   assert.doesNotMatch(JSON.stringify(result), /synthetic|수업일시|1001|2027-01-05/);
+  const priorManual = "alimtalkManualReceiptKeys/" + receiptKey(preview(deduction()).actionKey);
+  ctx.docs.set(priorManual, {state: "claimed_no_retry"});
+  assert.equal((await inspect()).priorOrDuplicate, 1);
+  ctx.docs.delete(priorManual);
   write(path.join(watch, "deduction-confirmed-" + (now - 1) + ".json"), deduction());
   ctx.docs.set("alimtalkSends/" + preview(row).actionKey, { status: "unknown" });
   assert.equal((await inspect()).priorOrDuplicate, 3);
