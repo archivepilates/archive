@@ -309,6 +309,7 @@ async function applyDiscountAcrossAccounts(params: {
   for (const account of accounts) {
     if (appliedHours + alreadyAppliedHours >= params.targetHours) break;
     const client = new IparkingClient(account);
+    let awaitingReceipt = false;
     try {
       const loginStartedAt = Date.now();
       await client.login();
@@ -408,6 +409,7 @@ async function applyDiscountAcrossAccounts(params: {
       }
 
       const applyStartedAt = Date.now();
+      awaitingReceipt = true;
       await client.applyDiscount({
         storSeq: resolvedStorSeq,
         parkSeq: resolvedParkSeq,
@@ -448,8 +450,11 @@ async function applyDiscountAcrossAccounts(params: {
         storeSeq: resolveIparkingAccountStoreSeq(account, params.storSeq),
         status: "error",
         message: errorMessage(error),
-        retryable: error instanceof IparkingApiError ? error.retryable : false,
+        retryable: !awaitingReceipt && error instanceof IparkingApiError && error.retryable,
+        receiptUncertain: awaitingReceipt,
       });
+      // A timeout after dispatch may still have consumed the coupon.
+      if (awaitingReceipt) break;
     }
   }
 
@@ -581,6 +586,13 @@ export async function processParkingDiscountJobSnapshot(snap: QueryDocumentSnaps
       });
       return;
     }
+    if (discountResult.attempts.some(attempt => attempt.receiptUncertain)) {
+      await setJobStatus(ref, {
+        status: "manual_review", reason: "discount_receipt_unverified", retryable: false,
+        lastError: "할인 요청 결과가 불명확합니다. 추가 적용 전에 아이파킹 원장을 확인해 주세요.", result,
+      });
+      return;
+    }
     await setJobStatus(ref, {
       status: discountResult.appliedHours > 0 ? "manual_review" : "error",
       reason: discountResult.appliedHours > 0 ? "partial_discount_applied" : "discount_apply_failed",
@@ -605,6 +617,10 @@ export async function processParkingDiscountJobSnapshot(snap: QueryDocumentSnaps
   }
 }
 
+function parkingDayQuery(ref: FirebaseFirestore.DocumentReference, job: ParkingDiscountJob) {
+  return ref.parent.where("lessonDate", "==", job.lessonDate).where("carNumber", "==", job.carNumber);
+}
+
 async function recheckStillCurrent(
   tx: FirebaseFirestore.Transaction,
   ref: FirebaseFirestore.DocumentReference,
@@ -627,7 +643,7 @@ async function recheckStillCurrent(
   const vehicle = (await tx.get(db.collection("parkingVehicles").doc(job.vehicleId))).data();
   if (!vehicle) return false;
   // Includes separately keyed kiosk and manual actions, not just the daily chain.
-  const sameCar = await tx.get(ref.parent.where("lessonDate", "==", job.lessonDate).where("carNumber", "==", job.carNumber));
+  const sameCar = await tx.get(parkingDayQuery(ref, job));
   const root = sameCar.docs.find(doc => doc.id === job.recheckRootId)?.data();
   const previous = sameCar.docs.find(doc => doc.id === job.previousParkingJobId)?.data();
   if (root?.latestRecheckId !== ref.id || !previous || !canRecheckParking(previous, job, vehicle, Date.now())) return false;
@@ -667,6 +683,15 @@ async function claimCurrentParkingJob(
       bookingIssue = "이후 수업의 등록 차량, 예약 또는 당일 주차 처리 이력을 확인해야 합니다";
     }
 
+    // The other half of the same transaction guard: a kiosk/other job
+    // arriving after the recheck claim cannot race or replay it.
+    let competingRecheck = false;
+    if (!recheck && !bookingIssue && current.dryRun === false && current.lessonDate && current.carNumber) {
+      const sameCar = await tx.get(parkingDayQuery(ref, current));
+      competingRecheck = sameCar.docs.some(doc => doc.get("recheckRootId") &&
+        doc.get("status") !== "pending" && !confirmedParkingAbsence(doc.data()));
+      if (competingRecheck) bookingIssue = "당일 같은 차량의 수업 재확인 내역을 확인해 주세요";
+    }
     if (bookingIssue) {
       tx.set(
         ref,
@@ -680,7 +705,7 @@ async function claimCurrentParkingJob(
         },
         { merge: true },
       );
-      if (bookingRef && !recheck) {
+      if (bookingRef && !recheck && !competingRecheck) {
         tx.set(
           bookingRef,
           {

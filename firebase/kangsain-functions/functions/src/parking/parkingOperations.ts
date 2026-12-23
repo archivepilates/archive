@@ -404,8 +404,9 @@ export async function createDueParkingDiscountJobs(input: {
     if (memberVehicle) {
       const bookingDate = booking.lectureDate || date;
       const key = `${bookingDate}_${booking.memberId || booking.memberPhone}_${memberVehicle.vehicleId}`;
-      if (!queuedMemberKeys.has(key)) {
-        queuedMemberKeys.add(key);
+      const slot = `${key}:${startMs}`;
+      if (!queuedMemberKeys.has(slot)) {
+        queuedMemberKeys.add(slot);
         const result = await createParkingJob({
           booking,
           vehicle: memberVehicle,
@@ -427,8 +428,9 @@ export async function createDueParkingDiscountJobs(input: {
       const staffKey = booking.staffId || booking.staffName || "staff";
       const bookingDate = booking.lectureDate || date;
       const key = `${bookingDate}_${staffKey}_${staffVehicle.vehicleId}`;
-      if (!queuedStaffKeys.has(key)) {
-        queuedStaffKeys.add(key);
+      const slot = `${key}:${startMs}`;
+      if (!queuedStaffKeys.has(slot)) {
+        queuedStaffKeys.add(slot);
         const result = await createParkingJob({
           booking,
           vehicle: staffVehicle,
@@ -505,9 +507,7 @@ async function loadParkingCandidateBookings(input: {
   const snap = await query.get();
   return snap.docs
     .map((doc) => doc.data() as BookingDoc)
-    // Overlapping scan windows and the full-day button can contain earlier
-    // lessons for the same car. Select the latest due lesson per daily key.
-    .sort((a, b) => timestampMs(b.lectureStartAt) - timestampMs(a.lectureStartAt));
+    .sort((a, b) => timestampMs(a.lectureStartAt) - timestampMs(b.lectureStartAt));
 }
 
 async function requireManagerAccess(request: CallableRequest): Promise<StaffDoc> {

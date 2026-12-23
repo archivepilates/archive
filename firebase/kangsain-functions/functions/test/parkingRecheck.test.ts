@@ -170,6 +170,41 @@ for (const issue of ["cancel", "stale", "reassigned", "archived", "changed-plate
   });
 }
 
+test("two later classes due in one scan use the first distinct due slot", async t => {
+  const { jobs, root, bookings } = await missed(t);
+  bookings.next.lectureId = "same-group";
+  t.mock.timers.setTime(ms("11:31"));
+  assert.equal((await createDueParkingDiscountJobs(options)).created, 1);
+  assert.equal(jobs[jobs[root.jobId].latestRecheckId].bookingId, "b10:00");
+});
+
+test("kiosk arriving after a recheck claim cannot consume another coupon", async t => {
+  const { jobs, root, snapshot, search, apply } = await missed(t);
+  t.mock.timers.setTime(ms("10:30"));
+  await createDueParkingDiscountJobs(options);
+  const id = jobs[root.jobId].latestRecheckId;
+  jobs[id].status = "running";
+  jobs.kiosk = { jobId: "kiosk", status: "pending", lessonDate: date, carNumber: plate,
+    carNumberLast4: "1234", source: "core_checkin", dryRun: false };
+  await processParkingDiscountJobSnapshot(await snapshot("kiosk"));
+  assert.equal(jobs.kiosk.status, "manual_review");
+  assert.equal(search.mock.callCount() + apply.mock.callCount(), 0);
+});
+
+test("indeterminate provider receipt never falls through to a second account or another lesson", async t => {
+  const { jobs, root, snapshot, apply } = await missed(t);
+  t.mock.timers.setTime(ms("10:30"));
+  await createDueParkingDiscountJobs(options);
+  const id = jobs[root.jobId].latestRecheckId;
+  apply.mock.mockImplementation(async () => { throw new Error("synthetic timeout"); });
+  await processParkingDiscountJobSnapshot(await snapshot(id));
+  assert.equal(jobs[id].reason, "discount_receipt_unverified");
+  assert.equal(jobs[id].retryable, false);
+  assert.equal(apply.mock.callCount(), 1);
+  t.mock.timers.setTime(ms("11:30"));
+  assert.equal((await createDueParkingDiscountJobs(options)).created, 0);
+});
+
 test("dashboard queries the latest 40 in the manager studio, not an arbitrary 200", async t => {
   const { jobs } = fixture(t);
   for (let n = 0; n < 263; n++) jobs[n] = { studioId, updatedAt: Timestamp.fromMillis(n * 1000) };
