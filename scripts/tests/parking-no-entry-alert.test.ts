@@ -26,5 +26,6 @@ test("builds a privacy-minimal no-entry attention email", () => {
   assert.match(email.body, /\*\*\*\*1234/);
   assert.match(email.body, /iParking 입차 조회: 1회/);
   assert.match(email.body, /자동 재조회는 실행하지 않습니다/);
+  assert.match(email.body, /다음 예약 수업이 있으면 시작 30분 후/);
   assert.match(email.body, /parking_job_1/);
 });

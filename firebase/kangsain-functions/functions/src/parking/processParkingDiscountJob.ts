@@ -19,6 +19,7 @@ import {
   resolveParkingDiscountPolicy,
 } from "./parkingDiscountPolicy";
 import { sendParkingNoEntryAlert } from "./parkingOperatorAlerts";
+import { canRecheckParking, confirmedParkingAbsence } from "./parkingRecheck";
 
 const PARKING_DISCOUNT_JOBS = "parkingDiscountJobs";
 const DEFAULT_DISCOUNT_NAME = "2시간 할인";
@@ -28,6 +29,13 @@ const DEFAULT_REQUESTED_DISCOUNT_HOURS = 2;
 const BOOKING_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
 type ParkingDiscountJob = {
+  jobId?: string;
+  studioId?: string;
+  lectureId?: string;
+  vehicleId?: string;
+  recheckRootId?: string;
+  previousParkingJobId?: string;
+  priorNoEntryAlert?: boolean;
   status?: string;
   dryRun?: boolean;
   storSeq?: number | string;
@@ -501,7 +509,7 @@ export async function processParkingDiscountJobSnapshot(snap: QueryDocumentSnaps
         lastError: "입차 기록을 찾지 못했습니다",
         result: { carNumberLast4: last4, metrics, totalMs: Date.now() - requestedAt },
       });
-      await notifyNoEntryOnce(ref, snap.id, job, last4, requestedDiscountHours);
+      if (!job.priorNoEntryAlert) await notifyNoEntryOnce(ref, snap.id, job, last4, requestedDiscountHours);
       return;
     }
     await ref.set({ accountLabel, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
@@ -597,6 +605,36 @@ export async function processParkingDiscountJobSnapshot(snap: QueryDocumentSnaps
   }
 }
 
+async function recheckStillCurrent(
+  tx: FirebaseFirestore.Transaction,
+  ref: FirebaseFirestore.DocumentReference,
+  job: ParkingDiscountJob,
+  current: ParkingDiscountJob,
+  booking: BookingDoc | undefined,
+): Promise<boolean> {
+  if (!booking || !job.vehicleId || !job.recheckRootId || !job.previousParkingJobId ||
+      job.jobId !== ref.id || booking.bookingId !== job.bookingId || booking.studioId !== job.studioId ||
+      booking.lectureId !== job.lectureId || booking.staffId !== job.staffId ||
+      (job.ownerType === "member" && (booking.memberId !== job.memberId ||
+        (booking.parkingVehicleId && booking.parkingVehicleId !== job.vehicleId)))) return false;
+  for (const key of ["jobId", "bookingId", "studioId", "lectureId", "memberId", "staffId", "ownerType", "vehicleId",
+    "carNumber", "expectedCarNumber", "carNumberLast4", "lessonDate", "dryRun", "recheckRootId",
+    "previousParkingJobId", "priorNoEntryAlert"] as const) {
+    if (job[key] !== current[key]) return false;
+  }
+  if (timestampMillis(job.lectureStartAt) !== timestampMillis(current.lectureStartAt)) return false;
+
+  const vehicle = (await tx.get(db.collection("parkingVehicles").doc(job.vehicleId))).data();
+  if (!vehicle) return false;
+  // Includes separately keyed kiosk and manual actions, not just the daily chain.
+  const sameCar = await tx.get(ref.parent.where("lessonDate", "==", job.lessonDate).where("carNumber", "==", job.carNumber));
+  const root = sameCar.docs.find(doc => doc.id === job.recheckRootId)?.data();
+  const previous = sameCar.docs.find(doc => doc.id === job.previousParkingJobId)?.data();
+  if (root?.latestRecheckId !== ref.id || !previous || !canRecheckParking(previous, job, vehicle, Date.now())) return false;
+  return sameCar.docs.every(doc => doc.id === ref.id ||
+    ((doc.id === job.recheckRootId || doc.get("recheckRootId") === job.recheckRootId) && confirmedParkingAbsence(doc.data())));
+}
+
 async function claimCurrentParkingJob(
   ref: FirebaseFirestore.DocumentReference,
   job: ParkingDiscountJob,
@@ -615,12 +653,18 @@ async function claimCurrentParkingJob(
     }
 
     let bookingIssue = "";
+    const recheck = Boolean(job.recheckRootId || current.recheckRootId);
+    let booking: BookingDoc | undefined;
     const bookingId = String(current.bookingId || job.bookingId || "");
     let bookingRef: FirebaseFirestore.DocumentReference | null = null;
     if (bookingId) {
       bookingRef = db.collection("bookings").doc(bookingId);
       const bookingSnap = await tx.get(bookingRef);
-      bookingIssue = currentParkingBookingIssue(current, bookingSnap.data() as BookingDoc | undefined);
+      booking = bookingSnap.data() as BookingDoc | undefined;
+      bookingIssue = currentParkingBookingIssue(current, booking);
+    }
+    if (recheck && !bookingIssue && !await recheckStillCurrent(tx, ref, job, current, booking)) {
+      bookingIssue = "이후 수업의 등록 차량, 예약 또는 당일 주차 처리 이력을 확인해야 합니다";
     }
 
     if (bookingIssue) {
@@ -636,7 +680,7 @@ async function claimCurrentParkingJob(
         },
         { merge: true },
       );
-      if (bookingRef) {
+      if (bookingRef && !recheck) {
         tx.set(
           bookingRef,
           {

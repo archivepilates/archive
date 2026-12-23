@@ -6,6 +6,7 @@ import { requireManager, requireStaff } from "../security/authGuards";
 import type { BookingDoc, StaffDoc } from "../types/models";
 import { nowTimestamp, todayKst } from "../utils/date";
 import { AppError } from "../utils/errors";
+import { canRecheckParking } from "./parkingRecheck";
 import {
   PARKING_APPLY_AFTER_START_MINUTES as APPLY_AFTER_START_MINUTES,
   PARKING_DISCOUNT_UNIT_HOURS as DISCOUNT_UNIT_HOURS,
@@ -504,7 +505,9 @@ async function loadParkingCandidateBookings(input: {
   const snap = await query.get();
   return snap.docs
     .map((doc) => doc.data() as BookingDoc)
-    .sort((a, b) => timestampMs(a.lectureStartAt) - timestampMs(b.lectureStartAt));
+    // Overlapping scan windows and the full-day button can contain earlier
+    // lessons for the same car. Select the latest due lesson per daily key.
+    .sort((a, b) => timestampMs(b.lectureStartAt) - timestampMs(a.lectureStartAt));
 }
 
 async function requireManagerAccess(request: CallableRequest): Promise<StaffDoc> {
@@ -679,10 +682,9 @@ async function loadParkingVehicles(studioId: string, date = todayKst()): Promise
 }
 
 async function loadRecentParkingJobs(studioId: string): Promise<ParkingDashboardJob[]> {
-  const snap = await db.collection(PARKING_DISCOUNT_JOBS).where("studioId", "==", studioId).limit(200).get();
-  return snap.docs
-    .map((doc) => ({ ...(doc.data() as ParkingDashboardJob), id: doc.id }))
-    .sort((a, b) => timestampMs(b.updatedAt || b.createdAt) - timestampMs(a.updatedAt || a.createdAt));
+  const snap = await db.collection(PARKING_DISCOUNT_JOBS)
+    .where("studioId", "==", studioId).orderBy("updatedAt", "desc").limit(40).get();
+  return snap.docs.map((doc) => ({ ...(doc.data() as ParkingDashboardJob), id: doc.id }));
 }
 
 function findMemberVehicle(vehicles: ParkingVehicleDoc[], booking: BookingDoc): ParkingVehicleDoc | null {
@@ -714,12 +716,11 @@ async function createParkingJob(input: {
   now: FirebaseFirestore.Timestamp;
 }): Promise<"created" | "existing"> {
   const ref = db.collection(PARKING_DISCOUNT_JOBS).doc(input.jobId);
-  const snap = await ref.get();
-  if (snap.exists) return "existing";
   const requestedDiscountHours =
     input.ownerType === "staff" ? STAFF_REQUIRED_DISCOUNT_HOURS : MAX_AUTO_DISCOUNT_HOURS;
-  await ref.create({
+  const job = {
     jobId: input.jobId,
+    vehicleId: input.vehicle.vehicleId,
     status: "pending",
     dryRun: false,
     studioId: input.booking.studioId,
@@ -746,8 +747,33 @@ async function createParkingJob(input: {
     autoApplyDueAt: dueTimestamp(input.booking.lectureStartAt),
     createdAt: input.now,
     updatedAt: input.now,
+  };
+  return db.runTransaction(async (tx) => {
+    const root = (await tx.get(ref)).data();
+    if (!root) {
+      tx.create(ref, job);
+      return "created";
+    }
+    // The processor listens for creates only. Keep the original receipt and
+    // serialize all later lessons through a single daily cursor.
+    if (root.jobId !== ref.id || root.manualParkingRecovery || root.status !== "manual_review") return "existing";
+    const previousId = root.latestRecheckId || ref.id;
+    const previous = previousId === ref.id ? root : (await tx.get(ref.parent.doc(previousId))).data();
+    if (!previous || previous.jobId !== previousId ||
+        (previous !== root && previous.recheckRootId !== ref.id) ||
+        !canRecheckParking(previous, job, input.vehicle, input.now.toMillis())) return "existing";
+    const child = ref.parent.doc(`${ref.id}_recheck_${timestampMs(job.lectureStartAt)}`);
+    if ((await tx.get(child)).exists) return "existing";
+    tx.create(child, {
+      ...job,
+      jobId: child.id,
+      recheckRootId: ref.id,
+      previousParkingJobId: previousId,
+      priorNoEntryAlert: Boolean(previous.priorNoEntryAlert || previous.operatorAlertType || previous.reason === "no_entry"),
+    });
+    tx.update(ref, { latestRecheckId: child.id });
+    return "created";
   });
-  return "created";
 }
 
 async function createVisitorParkingJob(input: {

@@ -82,7 +82,7 @@ export function codebasesForFile(file) {
   ) {
     return ["functions-sync"];
   }
-  if (normalized.endsWith("/parking/parkingOperations.ts")) return ["functions-app", "functions-sync"];
+  if (normalized.endsWith("/parking/parkingOperations.ts") || normalized.endsWith("/parking/parkingRecheck.ts")) return ["functions-app", "functions-sync"];
   if (normalized.includes("/parking/")) return ["functions-app"];
   if (normalized.includes("/refund/")) return ["functions-app"];
   if (normalized.includes("/videoAnalytics/")) return ["functions-app"];
