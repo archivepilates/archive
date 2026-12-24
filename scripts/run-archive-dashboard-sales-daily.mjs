@@ -55,7 +55,9 @@ if (!downloadFailed && shouldRunDbSync) {
 }
 
 // Member coverage is independent of the revenue fallback and must run even if revenue fails.
-if (shouldRunDbSync && syncFirebase) {
+const cloudMemberMetrics = apply && syncFirebase && !skipDownload && !month && !startDate && !endDate &&
+  args.has("--cloud-member-metrics");
+if (shouldRunDbSync && syncFirebase && !cloudMemberMetrics) {
   steps.push(runStep("syncBusinessMemberMetrics", [
     "scripts/sync-archive-business-member-metrics.mjs",
     ...(month ? [`--month=${month}`] : []),
@@ -82,6 +84,7 @@ const summary = {
   skippedDbSync: downloadFailed ? "sales Excel download failed" : shouldRunDbSync ? "" : "dry-run download does not create source Excel files",
   dbSyncSucceeded,
   memberMetricsSucceeded,
+  memberMetricsRunner: cloudMemberMetrics ? "cloud" : memberMetricStep ? "local" : "none",
   warnings,
   steps,
   finishedAt: new Date().toISOString(),

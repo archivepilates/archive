@@ -79,6 +79,8 @@
         "scheduledProcessContactSyncJobs",
         "queueStaffContactSync",
         "scheduledCreateParkingDiscountJobs",
+        "scheduledObserveParkingRecheck",
+        "scheduledBusinessMemberMetrics",
         "syncDashboardNow",
         "adminSyncLecturesRange",
         "adminSyncManagerStaffs",

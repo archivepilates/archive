@@ -7,6 +7,10 @@ import { syncLecturesRange } from "../sync/syncLecturesRange";
 import { pollManagerNotices } from "../sync/pollManagerNotices";
 import { processContactSyncJobs } from "../sync/processContactSyncJobs";
 import { createDueParkingDiscountJobs } from "../parking/parkingOperations";
+import { observeParkingRecheck } from "../parking/observeParkingRecheck";
+import { iparkingAccountPoolJson } from "../parking/iparkingClient";
+import { googleDwdServiceAccountJson } from "../config/secrets";
+import { runMemberMetrics } from "../sync/runMemberMetrics";
 import { syncManagerStaffs } from "../sync/syncManagerStaffs";
 import { getStaffByUid } from "../firestore/staffRepository";
 import { isManagerRole, requireManager, requireStaff } from "../security/authGuards";
@@ -41,6 +45,21 @@ export const queueStaffContactSync = onDocumentWritten(
     const after = event.data?.after.data() as StaffDoc | undefined;
     if (!after || !staffContactIdentityChanged(before, after)) return;
     await queueActiveStaffContactSync(after);
+  },
+);
+
+export const scheduledObserveParkingRecheck = onSchedule(
+  { ...scheduleOptions, schedule: "9,39 * * * *", secrets: [iparkingAccountPoolJson],
+    maxInstances: 1, concurrency: 1, timeoutSeconds: 120, retryCount: 0 },
+  async event => observeParkingRecheck(Date.parse(event.scheduleTime)),
+);
+
+export const scheduledBusinessMemberMetrics = onSchedule(
+  { ...scheduleOptions, schedule: "30 23 * * *", secrets: [googleDwdServiceAccountJson],
+    maxInstances: 1, concurrency: 1, retryCount: 0 },
+  async event => {
+    try { await runMemberMetrics(Date.parse(event.scheduleTime)); }
+    catch { throw Error("Member metrics failed; check source and dashboard readback"); }
   },
 );
 

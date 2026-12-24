@@ -108,17 +108,28 @@ test("readback mismatch is not reported as success", async () => {
   await assert.rejects(patchMemberMetrics({ token: "fixture", rows: [complete("2026-08")], now: "now", source: "source", read: async () => ({ updateTime: "v", data: { 월별회원지표: [] } }), request: async () => ({ status: 200, ok: true }) }), /readback mismatch/);
 });
 
-function runDaily({ directOk = true, memberOk = true, downloadOk = true } = {}) {
+function runDaily({ directOk = true, memberOk = true, downloadOk = true, flags = [] } = {}) {
   const source = readFileSync(new URL("../run-archive-dashboard-sales-daily.mjs", import.meta.url), "utf8").replace(/^import .*;\n/gm, "");
   const calls = [];
   const context = vm.createContext({
-    process: { argv: ["node", "runner", "--apply", "--sync-firebase"], execPath: "node", cwd: () => "/fixture", env: {}, exitCode: 0 },
+    archiveAutomationPath: (...parts) => ["/fixture", ...parts].join("/"),
+    process: { argv: ["node", "runner", "--apply", "--sync-firebase", ...flags], execPath: "node", cwd: () => "/fixture", env: {}, exitCode: 0 },
     os: { homedir: () => "/fixture" }, path: { join: (...parts) => parts.join("/") }, mkdirSync() {}, writeFileSync() {}, console: { log() {} },
     spawnSync: (_node, command) => { calls.push(command[0]); const ok = command[0].includes("business-member") ? memberOk : command[0].includes("-db.mjs") ? directOk : command[0].includes("download-") ? downloadOk : true; return { status: ok ? 0 : 1, stdout: JSON.stringify({ ok }), stderr: "" }; },
   });
   vm.runInContext(source, context);
   return { calls, exitCode: context.process.exitCode, summary: vm.runInContext("JSON.stringify(summary)", context) };
 }
+
+test("cloud cutover removes only the automatic metrics stage and preserves manual backfills", () => {
+  const flags = ["--cloud-member-metrics"];
+  const result = runDaily({ flags });
+  assert.deepEqual(result.calls, ["scripts/download-studiomate-sales-excels.mjs", "scripts/sync-archive-dashboard-db.mjs"]);
+  assert.equal(JSON.parse(result.summary).memberMetricsRunner, "cloud");
+  assert.equal(JSON.parse(result.summary).memberMetricsSucceeded, null);
+  assert.equal(runDaily({flags, downloadOk:false}).exitCode, 1);
+  assert.ok(runDaily({flags: [...flags,"--month=2026-10"]}).calls.includes("scripts/sync-archive-business-member-metrics.mjs"));
+});
 
 test("primary revenue success still runs member metrics and skips expensive EXPORT", () => {
   const result = runDaily();
