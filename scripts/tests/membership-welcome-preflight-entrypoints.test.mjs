@@ -47,7 +47,7 @@ function extractGuardChain(name) {
         const guards = statements.slice(0, statements.indexOf(first));
         assert.deepEqual(guards.map(s => ts.isIfStatement(s) && s.expression.getText(processor)), [
           ...(name === "processAlimtalkQueue" ? [] : ["err instanceof LongAbsenceHoldingBlock"]),
-          "err instanceof TicketExpiryTransportBlocked", "err instanceof InstructorOrderAttendeePreflightError",
+          "err instanceof TicketExpiryTransportBlocked || err instanceof TicketNoticeNativeTransportBlocked", "err instanceof InstructorOrderAttendeePreflightError",
           "err instanceof MemberDispatchRequestBlockedError", "isMemberDispatchDeferred(err)",
         ]);
         catches.push({ binding: node.variableDeclaration.name.text,
@@ -101,6 +101,7 @@ function harness(entry, helperOutcome, patches = [{}]) {
   const execute = runInNewContext(entry.code, {
     LongAbsenceHoldingBlock: class extends Error {},
     TicketExpiryTransportBlocked: class extends Error {},
+    TicketNoticeNativeTransportBlocked: class extends Error {},
     InstructorOrderAttendeePreflightError: class extends Error {},
     MemberDispatchRequestBlockedError: class extends Error {},
     isMemberDispatchDeferred: () => false,

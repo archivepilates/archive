@@ -60,6 +60,7 @@ function reviewedQueue(expected, file) {
     // exactly the five changed declarations. Production review/activation is separate.
     ['02a8f277aa7a184787d95832f74574c97169b7b6', ['processAlimtalkQueue', 'processClaimedCandidateOutcome',
       'reviewBlockedTicketExpiry', 'claimCandidate', 'sendSolapiMessage']],
+    ['45c19c3d039bc8feb7653bed003ab9e8021df59f', ['claimCandidate']],
   ]) {
     const reviewed = declarations(atRevision(revision, file));
     assert.deepEqual([...reviewed.keys()].filter(k => previous.get(k) !== reviewed.get(k)), allowed);
