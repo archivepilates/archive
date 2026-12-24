@@ -19,7 +19,7 @@ export interface DailyCandidateSelection {
   suppressed: Array<{ candidate: AlimtalkCandidateDoc; reason: string }>;
 }
 
-export function selectDailyAlimtalkCandidates(candidates: AlimtalkCandidateDoc[]): DailyCandidateSelection {
+export function selectDailyAlimtalkCandidates(candidates: AlimtalkCandidateDoc[], nativeIdentities: ReadonlyMap<string,string> = new Map()): DailyCandidateSelection {
   const suppressed = new Map<string, { candidate: AlimtalkCandidateDoc; reason: string }>();
   const memberGroups = new Map<string, AlimtalkCandidateDoc[]>();
 
@@ -43,7 +43,7 @@ export function selectDailyAlimtalkCandidates(candidates: AlimtalkCandidateDoc[]
 
     const byTicket = new Map<string, AlimtalkCandidateDoc[]>();
     for (const candidate of renewalCandidates) {
-      const key = renewalTicketIdentity(candidate);
+      const key = nativeIdentities.get(candidate.candidateId) || renewalTicketIdentity(candidate);
       const ticketGroup = byTicket.get(key) || [];
       ticketGroup.push(candidate);
       byTicket.set(key, ticketGroup);
@@ -72,10 +72,10 @@ export function selectDailyAlimtalkCandidates(candidates: AlimtalkCandidateDoc[]
 
 function renewalTicketIdentity(candidate: AlimtalkCandidateDoc): string {
   const payload = candidate.payload || {};
+  const issueId = String(payload.userTicketId || "").trim();
+  if (issueId) return `${candidate.memberId}|issued:${issueId}`;
   const renewalCaseId = String(payload.renewalCaseId || "").trim();
   if (renewalCaseId) return `${candidate.memberId}|case:${renewalCaseId}`;
-  const ticketId = String(payload.userTicketId || payload.ticketId || "").trim();
-  if (ticketId) return `${candidate.memberId}|ticket:${ticketId}`;
   return [
     candidate.memberId,
     String(payload.ticketName || payload.ticket || "").trim().toLowerCase(),

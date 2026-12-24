@@ -239,6 +239,11 @@ function harness(options = {}) {
         mails.push(clone(input));
       },
     },
+    "./ticketNoticeNativeGuard": {
+      ticketNoticeProof: async row => options.nativeProof?.(row) ?? {nativeMemberId:row.memberId,userTicketId:row.payload?.userTicketId || row.candidateId},
+      screenNativeTicketNotices: async rows => ({selected:rows,held:new Set(),identities:new Map()}),
+    },
+    "./ticketNoticeNativeEvidence": { nativeTicketNoticeKey: (row,proof) => JSON.stringify([row.studioId,row.sourceDate,proof.nativeMemberId,proof.userTicketId]) },
     "./eligibility": guards,
     "./privateSurveySendGuard": guards,
     "./renewalSendGuard": guards,
@@ -407,6 +412,8 @@ function harness(options = {}) {
       MEMBER_DISPATCH_WINDOW_POLICY: dispatch.MEMBER_DISPATCH_WINDOW_POLICY,
       randomBytes,
       ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-long-absence" } },
+      isTicketFactNotice: (type) => ["ticket_expiring","remaining_low","private_count_low","private_ticket_expiring"].includes(type),
+      ticketNoticeProof: stubs["./ticketNoticeNativeGuard"].ticketNoticeProof, NATIVE_TRANSPORT_AGE_MS:120000,
       isTicketExpiryNotice: (type) => type === "ticket_expiring" || type === "private_ticket_expiring",
       isMembershipWelcomeCandidate: (item) =>
         item.type === "membership_welcome",

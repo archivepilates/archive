@@ -13,7 +13,7 @@ import { acquireStudioMateSyncRun } from "./lib/studiomate-sync-run-lock.mjs";
 import { shouldRunClassCorrection } from "./run-class-cancellation-correction.mjs";
 import { shouldPublishHelpCurrentPasses } from "../services/archive-help-member-access/current-pass-snapshot.mjs";
 import { helpMemberSyncEnabled, helpMemberAttendanceSyncEnabled } from "./lib/help-member-sync-activation.mjs";
-import { longAbsenceHoldingCutover } from "./lib/long-absence-holding-activation.mjs";
+import { longAbsenceHoldingCutover, ticketNoticeNativeCutover } from "./lib/long-absence-holding-activation.mjs";
 import { shouldCheckFixedBookings } from "./lib/fixed-booking-watch.mjs";
 import {
   isExcludedPrivateBooking,
@@ -220,6 +220,14 @@ if (apply && download && scheduledRun
   sidecars.add("longAbsenceHolding");
   steps.push(runStep("longAbsenceHolding", ["firebase/kangsain-functions/functions/node_modules/tsx/dist/cli.mjs",
     "scripts/run-long-absence-native-holding.ts", "--scheduled-apply"]));
+}
+if (apply && download && scheduledRun && !notificationRefresh && !memberFile && !reservationFile
+  && !requestedStartDate && !requestedEndDate && ticketNoticeNativeCutover() != null
+  && !downloadFailedWithoutMember && ["memberProfiles", "reservations"].every(name =>
+    steps.some(step => step.name === name && step.exitCode === 0 && step.stdoutOk !== false))) {
+  sidecars.add("ticketNoticeNative");
+  steps.push(runStep("ticketNoticeNative", ["firebase/kangsain-functions/functions/node_modules/tsx/dist/cli.mjs",
+    "scripts/run-ticket-notice-native-source.ts", "--scheduled-apply"]));
 }
 const memberDownload=steps.find(step=>step.name==="download")?.stdout?.downloads?.member;
 if (shouldPublishHelpCurrentPasses({enabled:helpMemberSyncEnabled(),

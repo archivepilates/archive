@@ -12,6 +12,10 @@ export function longAbsenceMaintenanceCutover(now = Date.now(), root = archiveAu
   return readActivation("long-absence-maintenance.json", "long_absence_maintenance_v1", now, root);
 }
 
+export function ticketNoticeNativeCutover(now = Date.now(), root = archiveAutomationPath()) {
+  return readActivation("ticket-notice-native.json", "ticket_notice_native_v1", now, root);
+}
+
 function readActivation(fileName, policy, now, root) {
   let fd;
   try {

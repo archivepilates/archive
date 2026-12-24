@@ -13,6 +13,7 @@ import { alimtalkApprovalClaimIssue, approvalCandidateBinding, readApprovalBatch
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
 import { isTicketFactNotice } from "./ticketNoticePolicy";
+import { screenNativeTicketNotices } from "./ticketNoticeNativeGuard";
 import { selectDailyAlimtalkCandidates } from "./dailyCandidateSelection";
 import {
   prepareInstructorLessonSampleApprovals,
@@ -56,6 +57,31 @@ export async function prepareLateVerifiedLongAbsenceApprovals(): Promise<void> {
   if (!eligible.length || !lateLongAbsenceApprovalWindow(new Date())) return;
   await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates: eligible,
     approvalScope: "daily", preScreenApprovalCount: 10 });
+}
+
+// Existing ten-minute tick can approve newly observed ticket facts without a new scheduler.
+export async function prepareLateVerifiedTicketNoticeApprovals(): Promise<void> {
+  if (!lateLongAbsenceApprovalWindow(new Date())) return;
+  const today = todayKst(), studioId = DEFAULT_STUDIO_ID;
+  const rows = await refs.alimtalkCandidates().where("sourceDate", "==", today)
+    .where("type", "in", ["ticket_expiring","remaining_low","private_count_low","private_ticket_expiring"])
+    .where("status", "in", ["candidate","reviewed"]).limit(81).get();
+  if (rows.size > 80) throw new Error("ticket_notice_native_roster_limit");
+  const eligible: AlimtalkCandidateDoc[] = [];
+  for (const doc of rows.docs) {
+    const row = doc.data();
+    if (row.studioId !== studioId || row.candidateId !== doc.id || row.attempts || row.sentAt
+      || row.queuedBy || row.reviewedByUid || row.reasonCode === "ticket_notice_native_issuance_already_claimed"
+      || await autoSendabilityIssue(row, today) || await renewalCandidateSendabilityIssue(row)) continue;
+    eligible.push(row);
+  }
+  const { selected } = await screenNativeTicketNotices(eligible);
+  if (!selected.length || !lateLongAbsenceApprovalWindow(new Date())) return;
+  const approval = await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates: selected,
+    approvalScope: "daily", preScreenApprovalCount: 10 });
+  for (const row of selected) {
+    if (approval.allowedCandidateIds.includes(row.candidateId)) await queueCandidate(row, today, true);
+  }
 }
 
 export async function queueDailyAlimtalkCandidates(
@@ -116,7 +142,12 @@ export async function queueDailyAlimtalkCandidates(
     sendable.push(candidate);
   }
 
-  const selection = selectDailyAlimtalkCandidates(sendable);
+  // Keep the original approval threshold even when native evidence holds rows.
+  const originalApprovalCount = sendable.filter(usesAlimtalkBatchApproval).length;
+  const nativeScreen = await screenNativeTicketNotices(sendable);
+  blocked += nativeScreen.held.size;
+  sendable = nativeScreen.selected;
+  const selection = selectDailyAlimtalkCandidates(sendable, nativeScreen.identities);
   sendable = selection.selected;
   blocked += selection.suppressed.length;
   await Promise.all(
@@ -135,7 +166,7 @@ export async function queueDailyAlimtalkCandidates(
   blocked += split.instructorLesson.length;
 
   // Screening the roster must not turn a previously large batch into an automatic send.
-  const preScreenApprovalCount = sendable.filter(usesAlimtalkBatchApproval).length;
+  const preScreenApprovalCount = Math.max(originalApprovalCount, sendable.filter(usesAlimtalkBatchApproval).length);
   let absenceHeld = 0;
   const screened: AlimtalkCandidateDoc[] = [];
   for (const candidate of sendable) {

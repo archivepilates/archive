@@ -468,9 +468,10 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
   const urls: string[] = [], requests: any[] = [];
   const exports: { sendSolapiAlimtalk?: (c: AlimtalkCandidateDoc) => Promise<{ messageId: string }> } = {};
   let state: AlimtalkTemplateState;
-  let expiryClaimBlocked = false;
+  let expiryClaimBlocked = false, nativeClaimBlocked = false;
   const guardCalls: string[] = [];
   class TicketExpiryTransportBlocked extends Error {}
+  class TicketNoticeNativeTransportBlocked extends Error {}
   vm.runInNewContext(js, {
     exports, ALIMTALK_TEMPLATES, ALIMTALK_TEMPLATE_CHANNEL_IDS, ticketFactPayloadIssue, ticketFactTemplateIssue, ticketFactReplacementVariables,
     TICKET_NOTICE_POLICY: { pendingReason: "수강권 사실 안내 템플릿 검토 대기:" },
@@ -483,14 +484,20 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
       guardCalls.push("expiry-claim");
       if (expiryClaimBlocked) throw new TicketExpiryTransportBlocked("claimed by alias");
     },
-    TicketExpiryTransportBlocked, LongAbsenceHoldingBlock: class extends Error {},
+    isTicketFactNotice: (type: string) => ["remaining_low","ticket_expiring","private_count_low","private_ticket_expiring"].includes(type),
+    claimNativeTicketNoticeTransport: async () => {
+      guardCalls.push("native-claim");
+      if (nativeClaimBlocked) throw new TicketNoticeNativeTransportBlocked("native source changed");
+    },
+    assertMemberDispatchAllowed: () => { guardCalls.push("quiet-window"); },
+    TicketNoticeNativeTransportBlocked, TicketExpiryTransportBlocked, LongAbsenceHoldingBlock: class extends Error {},
     isHoldingNoticeCandidate: () => false, MEMBERSHIP_WELCOME_TEMPLATE: { templateId: "never" },
     normalizePhone: (s: string) => s.replace(/\D/g, ""),
     solapiAuthHeader: () => "synthetic-key-never-sent",
     SOLAPI_SEND_URL: "https://unit-test.invalid/send",
     fetch: async (url: string, options: { method: string; body: string }) => {
-      assert.deepEqual(guardCalls.slice(-3), requests.length === 0
-        ? ["entry", "permission", "final"] : ["final", "expiry-claim", "final"]);
+      assert.deepEqual(guardCalls.slice(-5), requests.length === 0
+        ? ["entry", "permission", "final", "native-claim", "quiet-window"] : ["final", "expiry-claim", "final", "native-claim", "quiet-window"]);
       assert.equal(options.method, "POST");
       urls.push(url);
       requests.push(JSON.parse(options.body));
@@ -504,6 +511,9 @@ test("actual Solapi sender builds both approved request bodies with synthetic fi
     const c = options[i];
     state = { ...t, templateCode: t.code, name: t.label, status: "APPROVED", source: "solapi", lastError: null,
       channelId: TICKET_FACT_CHANNEL_ID, content: approvedContent, messageType: "BA", emphasizeType: "IMAGE", buttons: [] };
+    nativeClaimBlocked = true;
+    await assert.rejects(send(c), /native source changed/);
+    nativeClaimBlocked = false;
     assert.equal((await send(c)).messageId, "synthetic-receipt");
     assert.deepEqual(requests[i].messages[0].kakaoOptions, {
       pfId: TICKET_FACT_CHANNEL_ID, templateId: t.code, disableSms: true, variables: ticketFactReplacementVariables(c),

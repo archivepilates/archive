@@ -1797,6 +1797,7 @@ for (const group of guardGroups) {
 const semanticTests = [
   "scripts/tests/alimtalk-member-exclusion-release.test.ts",
   "scripts/tests/alimtalk-ticket-facts.test.ts",
+  "scripts/tests/ticket-notice-native-evidence.test.ts",
   "scripts/tests/renewal-policy.test.ts",
   "scripts/tests/renewal-core-visibility.test.mjs",
   "scripts/tests/alimtalk-release-policy-guard.test.mjs",
