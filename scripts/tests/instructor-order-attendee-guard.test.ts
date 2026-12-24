@@ -185,6 +185,9 @@ function harness(quantity = 2) {
     "./templates": { ALIMTALK_TEMPLATE_CHANNEL_IDS: {}, alimtalkDedupePolicy: () => ({ windowDays: 365, label: "synthetic" }) },
     "./eligibility": { isRetryableTemplateStatusIssue: () => false },
     "./dedupe": { normalizePhone: (value: string) => value.replace(/\D/g, ""), alimtalkDedupeKey: () => "synthetic" },
+    "./ticketNoticeNativeGuard": { ticketNoticeProof: () => fail("non-ticket native proof"),
+      claimNativeTicketNoticeTransport: () => fail("non-ticket native transport"), TicketNoticeNativeTransportBlocked: class extends Error {} },
+    "./ticketNoticeNativeEvidence": { NATIVE_TRANSPORT_AGE_MS: 120000 },
     "./ticketExpiryIdentity": { isTicketExpiryNotice: (type: string) =>
       type === "ticket_expiring" || type === "private_ticket_expiring" },
     "./ticketExpiryTransport": { TicketExpiryTransportBlocked: class extends Error {},

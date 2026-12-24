@@ -1574,7 +1574,24 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
         lastError: "이전 만료 안내 발송 결과 확인 필요", updatedAt: nowTimestamp() });
       return null;
     }
-    if (isTicketFactNotice(current.type) && !await ticketNoticeProof(current, NATIVE_TRANSPORT_AGE_MS, tx)) return null;
+    if (isTicketFactNotice(current.type)) {
+      if (current.sourceDate !== todayKst()) {
+        // Close only a provably unattempted queued notice; ambiguous transport stays untouched.
+        if (current.status === "queued" && !current.attempts && !current.sentAt
+          && !(await tx.get(refs.alimtalkSend(current.candidateId))).exists) {
+          tx.update(ref, { status: "reviewed", queuedBy: null, reasonCode: "ticket_notice_native_day_closed",
+            lastError: "기준일 내 원본·발송 검증 미완료: 재발송 없이 확인 필요", updatedAt: nowTimestamp() });
+        }
+        return null;
+      }
+      if (!await ticketNoticeProof(current, NATIVE_TRANSPORT_AGE_MS, tx)) {
+        // Keep the exact approved snapshot eligible for a later same-day native observation.
+        if (current.status === "queued" && current.reasonCode !== "ticket_notice_native_proof_pending")
+          tx.update(ref, { reasonCode: "ticket_notice_native_proof_pending",
+            lastError: "스튜디오메이트 최신 수강권 원본 확인 대기", updatedAt: nowTimestamp() });
+        return null;
+      }
+    }
     const approvalIssue = await alimtalkApprovalClaimIssue(tx, current);
     if (approvalIssue) {
       tx.set(ref, {
