@@ -1,3 +1,5 @@
+import { ticketNoticeProof, claimNativeTicketNoticeTransport, TicketNoticeNativeTransportBlocked } from "./ticketNoticeNativeGuard";
+import { NATIVE_TRANSPORT_AGE_MS } from "./ticketNoticeNativeEvidence";
 import { createHmac, randomBytes } from "node:crypto";
 import { assertMemberDispatchRequestAllowed, MemberDispatchRequestBlockedError,
   reconcileMemberDispatchRequestOutcome, reconcileQueuedMemberDispatchRequests } from "./memberDispatchRequests";
@@ -45,7 +47,7 @@ import { genericInstructorLessonQueueBlock } from "./instructorLessonDeliveryGua
 import { hasExplicitAlimtalkTestOverride } from "./testRecipients";
 import { currentPrivateLessonReportRevision, privateLessonReportCandidateId } from "../privateLessonChart/privateLessonReportRevision";
 import {
-  TICKET_NOTICE_POLICY, isTicketFactReplacementCode, ticketFactPayloadIssue, ticketFactReplacementVariables, ticketFactTemplateIssue,
+  TICKET_NOTICE_POLICY, isTicketFactNotice, isTicketFactReplacementCode, ticketFactPayloadIssue, ticketFactReplacementVariables, ticketFactTemplateIssue,
 } from "./ticketNoticePolicy";
 import { alimtalkApprovalClaimIssue } from "./approvalStore";
 import {
@@ -388,7 +390,7 @@ export async function processAlimtalkQueue({ scheduledReturning = false } = {}):
       });
       sent += 1;
     } catch (err) {
-      if (err instanceof TicketExpiryTransportBlocked) {
+      if (err instanceof TicketExpiryTransportBlocked || err instanceof TicketNoticeNativeTransportBlocked) {
         await reviewBlockedTicketExpiry(claimed, err);
         deferred += 1;
         continue;
@@ -822,7 +824,7 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
       return { processed: true, status: recorded && isLongAbsenceExclusion(err.message) ? "skipped" : "deferred",
         lastError: recorded ? err.message : "long_absence_native_holding_review_unconfirmed" };
     }
-    if (err instanceof TicketExpiryTransportBlocked) {
+    if (err instanceof TicketExpiryTransportBlocked || err instanceof TicketNoticeNativeTransportBlocked) {
       await reviewBlockedTicketExpiry(claimed, err);
       return { processed: true, status: "deferred", lastError: err.message };
     }
@@ -936,13 +938,13 @@ function sameLongAbsenceLease(current: DispatchCandidate | undefined, candidate:
         candidate.type, candidate.templateCode, candidate.sourceDate, candidate.payload]));
 }
 
-async function reviewBlockedTicketExpiry(candidate: DispatchCandidate, issue: TicketExpiryTransportBlocked) {
+async function reviewBlockedTicketExpiry(candidate: DispatchCandidate, issue: TicketExpiryTransportBlocked | TicketNoticeNativeTransportBlocked) {
   await db.runTransaction(async tx => {
     const ref = refs.alimtalkCandidate(candidate.candidateId);
     const current = (await tx.get(ref)).data() as DispatchCandidate | undefined;
     if (!current || current.status !== "processing" || current.queueLeaseId !== candidate.queueLeaseId) return;
     tx.update(ref, { status: "reviewed", queuedBy: null, reasonCode: issue.message,
-      lastError: "만료 안내 발송 근거 또는 기존 요청 확인 필요", updatedAt: nowTimestamp() });
+      lastError: "수강권 안내 원본 또는 기존 요청 확인 필요", updatedAt: nowTimestamp() });
   });
 }
 
@@ -1572,6 +1574,24 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
         lastError: "이전 만료 안내 발송 결과 확인 필요", updatedAt: nowTimestamp() });
       return null;
     }
+    if (isTicketFactNotice(current.type)) {
+      if (current.sourceDate !== todayKst()) {
+        // Close only a provably unattempted queued notice; ambiguous transport stays untouched.
+        if (current.status === "queued" && !current.attempts && !current.sentAt
+          && !(await tx.get(refs.alimtalkSend(current.candidateId))).exists) {
+          tx.update(ref, { status: "reviewed", queuedBy: null, reasonCode: "ticket_notice_native_day_closed",
+            lastError: "기준일 내 원본·발송 검증 미완료: 재발송 없이 확인 필요", updatedAt: nowTimestamp() });
+        }
+        return null;
+      }
+      if (!await ticketNoticeProof(current, NATIVE_TRANSPORT_AGE_MS, tx)) {
+        // Keep the exact approved snapshot eligible for a later same-day native observation.
+        if (current.status === "queued" && current.reasonCode !== "ticket_notice_native_proof_pending")
+          tx.update(ref, { reasonCode: "ticket_notice_native_proof_pending",
+            lastError: "스튜디오메이트 최신 수강권 원본 확인 대기", updatedAt: nowTimestamp() });
+        return null;
+      }
+    }
     const approvalIssue = await alimtalkApprovalClaimIssue(tx, current);
     if (approvalIssue) {
       tx.set(ref, {
@@ -1697,6 +1717,10 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
       throw error;
     }
   }
+  if (isTicketFactNotice(candidate.type)) {
+    await claimNativeTicketNoticeTransport(candidate);
+    assertMemberDispatchAllowed();
+  }
   if (needsNativeHolding(candidate)) await assertLongAbsenceNativeTransport(candidate, readNative);
   if (candidate.type === "private_lesson_report") {
     const issue = await db.runTransaction(tx => finalPrivateLessonReportSendabilityIssue(candidate, tx));
@@ -1723,7 +1747,7 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
     };
   } catch (error) {
     // A typed error from an invoked provider is no longer proof that no POST occurred.
-    if (error instanceof TicketExpiryTransportBlocked || isMemberDispatchDeferred(error) || error instanceof MemberDispatchRequestBlockedError
+    if (error instanceof TicketExpiryTransportBlocked || error instanceof TicketNoticeNativeTransportBlocked || isMemberDispatchDeferred(error) || error instanceof MemberDispatchRequestBlockedError
       || error instanceof InstructorOrderAttendeePreflightError || error instanceof LongAbsenceHoldingBlock)
       throw new Error("member_dispatch_error_after_transport_started", { cause: error });
     throw error;

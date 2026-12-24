@@ -16,7 +16,7 @@ import { approveHoldingNoticeForOperator } from "../alimtalk/holdingNoticeRuntim
 import { operatorSendPricingInquiryAlimtalkHandler } from "../alimtalk/pricingInquiryAlimtalk";
 import { operatorSendRecommendedMealProgramAlimtalkHandler } from "../mealPlan/recommendedMealAlimtalk";
 import { operatorPublishRecommendedMealPlanHandler } from "../mealPlan/recommendedMealReportAlimtalk";
-import { prepareLateVerifiedLongAbsenceApprovals, queueDailyAlimtalkCandidates, queueReservationOpenAlimtalkCandidates } from "../alimtalk/queueDailyAlimtalk";
+import { prepareLateVerifiedTicketNoticeApprovals, prepareLateVerifiedLongAbsenceApprovals, queueDailyAlimtalkCandidates, queueReservationOpenAlimtalkCandidates } from "../alimtalk/queueDailyAlimtalk";
 import { sendDailyAlimtalkReport } from "../alimtalk/sendDailyAlimtalkReport";
 import { syncAlimtalkTemplateStatuses } from "../alimtalk/templateStatus";
 import { auditPreviousDayAlimtalkProviderLedgerAndNotify } from "../alimtalk/providerLedgerAudit";
@@ -94,6 +94,8 @@ export const scheduledProcessAlimtalkQueue = onSchedule(
   },
   async () => {
     await processAlimtalkQueue({ scheduledReturning: true });
+    try { await prepareLateVerifiedTicketNoticeApprovals(); }
+    catch (err) { logger.warn("Late verified ticket notice approval unavailable", { code: err instanceof Error ? err.name : "unknown" }); }
     try { await prepareLateVerifiedLongAbsenceApprovals(); }
     catch (err) {
       logger.warn("Late long absence approval preparation unavailable", {

@@ -116,19 +116,18 @@ function syntheticDb() {
   const collection = (name, filters = [], cap = Infinity) => ({
     doc: (id) => ref(`${name}/${id}`),
     where: (key, op, value) => {
-      assert.equal(op, "==");
-      return collection(name, [...filters, [key, value]], cap);
+      assert.ok(op === "==" || op === "in");
+      return collection(name, [...filters, [key, value, op]], cap);
     },
     limit: (n) => collection(name, filters, n),
-    get: async () => ({
-      docs: [...values]
+    get: async () => { const docs = [...values]
         .filter(
           ([key, value]) =>
             key.startsWith(`${name}/`) &&
-            filters.every(([field, expected]) => value[field] === expected),
+            filters.every(([field, expected, op]) => op === "in" ? expected.includes(value[field]) : value[field] === expected),
         )
-        .slice(0, cap).map(([key]) => snap(key)),
-    }),
+        .slice(0, cap).map(([key]) => snap(key)); return {docs,size:docs.length};
+    },
   });
   const db = {
     collection,
@@ -239,6 +238,11 @@ function harness(options = {}) {
         mails.push(clone(input));
       },
     },
+    "./ticketNoticeNativeGuard": {
+      ticketNoticeProof: async (row,age) => options.nativeProof ? options.nativeProof(row,age) : {nativeMemberId:row.memberId,userTicketId:row.payload?.userTicketId || row.candidateId},
+      screenNativeTicketNotices: async rows => { const selected=options.nativeProof ? rows.filter(row=>options.nativeProof(row,900000)) : rows; return {selected,held:new Set(rows.filter(row=>!selected.includes(row)).map(row=>row.candidateId)),identities:new Map()}; },
+    },
+    "./ticketNoticeNativeEvidence": { nativeTicketNoticeKey: (row,proof) => JSON.stringify([row.studioId,row.sourceDate,proof.nativeMemberId,proof.userTicketId]) },
     "./eligibility": guards,
     "./privateSurveySendGuard": guards,
     "./renewalSendGuard": guards,
@@ -398,6 +402,7 @@ function harness(options = {}) {
       alimtalkApprovalClaimIssue: binding.alimtalkApprovalClaimIssue,
       nowTimestamp: stubs["../utils/date"].nowTimestamp,
       Date: HarnessDate,
+      todayKst: () => options.today?.() ?? DATE,
       memberDispatchWindow: dispatch.memberDispatchWindow,
       candidateDispatchWindow: async (candidate) => {
         // This harness covers ordinary approval claims; meal exceptions have their own suite.
@@ -407,6 +412,8 @@ function harness(options = {}) {
       MEMBER_DISPATCH_WINDOW_POLICY: dispatch.MEMBER_DISPATCH_WINDOW_POLICY,
       randomBytes,
       ALIMTALK_TEMPLATES: { long_absence: { code: "synthetic-long-absence" } },
+      isTicketFactNotice: (type) => ["ticket_expiring","remaining_low","private_count_low","private_ticket_expiring"].includes(type),
+      ticketNoticeProof: stubs["./ticketNoticeNativeGuard"].ticketNoticeProof, NATIVE_TRANSPORT_AGE_MS:120000,
       isTicketExpiryNotice: (type) => type === "ticket_expiring" || type === "private_ticket_expiring",
       isMembershipWelcomeCandidate: (item) =>
         item.type === "membership_welcome",
@@ -1269,4 +1276,52 @@ test("previous pending snapshot labels an exact repeated issuance but never appr
   const lines = h.store.get(approvalPath()).candidateLines;
   assert.match(lines[0], /전일 승인 대기/);
   assert.doesNotMatch(lines[1], /전일 승인 대기/);
+});
+
+
+// Time-dependent observation fixture: actual late-cohort, approval and claim functions
+// run against the synthetic transaction store. No provider or production credentials.
+test("late native approval waits for a fresh proof, resumes the exact queued snapshot once", async () => {
+  let now=NOW, observed=NOW, today=DATE;
+  const proof=(row,age=900000)=> now-observed<=age && row.sourceDate===today
+    ? {nativeMemberId:row.memberId,userTicketId:"issued-late"} : undefined;
+  const h=harness({nativeProof:proof,today:()=>today});
+  const c=candidate("late");
+  h.seedCandidates([c]);
+  await h.queue.prepareLateVerifiedTicketNoticeApprovals();
+  assert.equal(h.store.get(approvalPath()).status,"pending");
+  assert.equal(h.mails.length,1);
+  await h.queue.prepareLateVerifiedTicketNoticeApprovals();
+  assert.equal(h.mails.length,1);
+  now+=16*60000;
+  assert.equal((await h.handler("POST")).statusCode,200);
+  const queued=h.store.get(candidatePath(c.candidateId));
+  assert.equal(queued.status,"queued");
+  assert.equal(await h.claim(queued),null);
+  assert.equal(h.store.get(candidatePath(c.candidateId)).reasonCode,"ticket_notice_native_proof_pending");
+  assert.equal(h.store.get(candidatePath(c.candidateId)).status,"queued");
+  // The next successful hourly source observation is bound to the same approved candidate.
+  now+=44*60000; observed=now;
+  const claimed=await h.claim(h.store.get(candidatePath(c.candidateId)));
+  assert.equal(claimed.status,"processing");
+  assert.equal(await h.claim(h.store.get(candidatePath(c.candidateId))),null);
+  assert.equal(h.mails.length,1);
+});
+test("missing source observation stays visibly pending; next service day closes unattempted approved queue without replay", async () => {
+  let now=NOW, observed=NOW, today=DATE;
+  const h=harness({today:()=>today,nativeProof:(row,age=900000)=>now-observed<=age&&row.sourceDate===today
+    ? {nativeMemberId:row.memberId,userTicketId:"issued-close"}:undefined});
+  const c=candidate("close");
+  h.seedCandidates([c]);
+  await h.queue.prepareLateVerifiedTicketNoticeApprovals();
+  await h.handler("POST");
+  now+=10*3600000;
+  assert.equal(await h.claim(h.store.get(candidatePath(c.candidateId))),null);
+  assert.equal(h.store.get(candidatePath(c.candidateId)).reasonCode,"ticket_notice_native_proof_pending");
+  today="2026-10-01";now+=12*3600000;observed=now;
+  assert.equal(await h.claim(h.store.get(candidatePath(c.candidateId))),null);
+  assert.equal(h.store.get(candidatePath(c.candidateId)).reasonCode,"ticket_notice_native_day_closed");
+  assert.equal(h.store.get(candidatePath(c.candidateId)).status,"reviewed");
+  assert.equal(h.store.get(candidatePath(c.candidateId)).attempts,0);
+  assert.equal(h.mails.length,1);
 });

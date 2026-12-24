@@ -1,3 +1,5 @@
+import { ticketNoticeProof } from "./ticketNoticeNativeGuard";
+import { nativeTicketNoticeKey } from "./ticketNoticeNativeEvidence";
 import { createHash, randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
 import { logger } from "firebase-functions";
@@ -122,7 +124,33 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
       return current?.candidateId === candidate.candidateId && ["candidate", "reviewed", "failed"].includes(current.status)
         && alimtalkApprovalSnapshotKey(current) === alimtalkApprovalSnapshotKey(candidate);
     });
-    const partition = partitionApprovalCandidates(currentCandidates, batches, replacementId);
+    // Native proof and its exact candidate snapshot must still agree inside the batch transaction.
+    // Existing approved/pending snapshots are immutable: do not create a second delta for the same issuance.
+    const boundCandidates: AlimtalkCandidateDoc[] = [];
+    const occupied = new Map<string,string>();
+    if (ticketCandidates.length) {
+      const ids = [...new Set(batches.flatMap(batch => (batch.targets || []).map(target => target.candidateId)))];
+      if (ids.length > 500) throw new Error("ticket_notice_native_prior_roster_limit");
+      const existingDocs = ids.length ? await tx.getAll(...ids.map(id=>refs.alimtalkCandidate(id))) : [];
+      for (const doc of existingDocs) {
+        const row = doc.data();
+        if (!row || !isTicketFactNotice(row.type)) continue;
+        const inSnapshot = batches.some(batch => batch.targets?.some(target => target.candidateId === doc.id
+          && target.snapshotKey === alimtalkApprovalSnapshotKey(row)));
+        if (!inSnapshot) continue;
+        const proof = await ticketNoticeProof(row, 24*60*60_000, tx);
+        if (proof) occupied.set(nativeTicketNoticeKey(row, proof),doc.id);
+      }
+    }
+    for (const row of currentCandidates) {
+      if (!isTicketFactNotice(row.type)) { boundCandidates.push(row); continue; }
+      const proof = await ticketNoticeProof(row, undefined, tx);
+      if (!proof) continue;
+      const key = nativeTicketNoticeKey(row, proof), existing = occupied.get(key);
+      if (existing && existing !== row.candidateId) continue;
+      occupied.set(key,row.candidateId); boundCandidates.push(row);
+    }
+    const partition = partitionApprovalCandidates(boundCandidates, batches, replacementId);
     // Reservation-open has one live cohort per opening; a delta cannot silently add recipients.
     if (approvalScope === "reservation_open" && batches.length && !replacementId && partition.additions.length) {
       throw new Error("reservation_open_existing_cohort_review");

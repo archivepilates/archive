@@ -56,6 +56,11 @@ function reviewedQueue(expected, file) {
     ['46931e4a17616b89584e75a4b5d427e902808302', ['closeStaleLongAbsenceCandidate']],
     ['214bf40188c850e6f94973594c97f03dda4c6cd7', ['closeStaleLongAbsenceCandidate', 'processClaimedCandidateOutcome',
       'settleBlockedLongAbsence', 'assertLongAbsenceNativeTransport']],
+    // Proposed native ticket-notice guard: retain every existing declaration and pin
+    // exactly the five changed declarations. Production review/activation is separate.
+    ['02a8f277aa7a184787d95832f74574c97169b7b6', ['processAlimtalkQueue', 'processClaimedCandidateOutcome',
+      'reviewBlockedTicketExpiry', 'claimCandidate', 'sendSolapiMessage']],
+    ['45c19c3d039bc8feb7653bed003ab9e8021df59f', ['claimCandidate']],
   ]) {
     const reviewed = declarations(atRevision(revision, file));
     assert.deepEqual([...reviewed.keys()].filter(k => previous.get(k) !== reviewed.get(k)), allowed);
