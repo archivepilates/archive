@@ -65,10 +65,11 @@ test("expires every open past-due automatic candidate without a rolling lookback
   assert.doesNotMatch(rebuildSource, /lookbackDays/);
 });
 
-test("checks every member-care message against the shared fourteen-day cooldown", () => {
+test("checks recent member-care history without blocking actionable ticket facts behind check-ins", () => {
   assert.match(dedupeSource, /MEMBER_CARE_TYPES\.has\(candidate\.type\)/);
   assert.match(dedupeSource, /findRecentMemberCareDuplicate\(candidate, 14\)/);
-  assert.match(dedupeSource, /current\.type === "long_absence" \|\| previous\.type === "long_absence"/);
+  assert.match(dedupeSource, /if \(current\.type === "long_absence"\) return true/);
+  assert.match(dedupeSource, /previous\.type === "long_absence" \|\| current\.type !== previous\.type/);
   assert.match(dedupeSource, /payload\.renewalCaseId/);
   assert.match(dedupeSource, /"private_count_low"/);
   assert.match(dedupeSource, /"private_ticket_expiring"/);
