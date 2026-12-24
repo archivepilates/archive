@@ -438,6 +438,15 @@
       "public": "core",
       "headers": [
         {
+          "source": "/signatures/**",
+          "headers": [
+            { "key": "Cache-Control", "value": "private, no-store" },
+            { "key": "Referrer-Policy", "value": "no-referrer" },
+            { "key": "X-Frame-Options", "value": "DENY" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" }
+          ]
+        },
+        {
           "source": "/index.html",
           "headers": [
             {
@@ -532,6 +541,10 @@
         "firebase-debug.*.log"
       ],
       "rewrites": [
+        {
+          "source": "/api/archive-sign",
+          "run": { "serviceId": "archive-sign", "region": "asia-northeast3" }
+        },
         {
           "source": "**",
           "destination": "/index.html"

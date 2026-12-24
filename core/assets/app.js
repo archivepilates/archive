@@ -864,6 +864,7 @@ const NAV_ICONS = {
   private: "file-text",
   sequence: "notebook-pen",
   "recommended-meals": "utensils",
+  signatures: "receipt-text",
   refunds: "receipt-text",
   staff: "user-round",
   messages: "messages-square",
@@ -908,7 +909,9 @@ const NAV_LABELS = {
 const CORE_NAV_GROUPS = [
   ["members", "회원", "members", [
     ["members", "members/"], ["studiomate-member-registration", "member-registration/"],
-    ["inquiries", "inquiries/"], ["refunds", "refunds/"], ["renewal", "#renewalPipeline", "재등록"],
+    ["inquiries", "inquiries/"], ["refunds", "refunds/"],
+    ...(window.ARCHIVE_SIGN_ENABLED === true ? [["signatures", "signatures/", "전자서명"]] : []),
+    ["renewal", "#renewalPipeline", "재등록"],
   ]],
   ["lessons", "수업·레슨", "instructor-lessons", [
     ["private", "private/"], ["sequence", "sequence/"], ["instructor-lessons", "instructor-lessons/"],
@@ -929,6 +932,7 @@ function buildCoreNavigation(nav) {
   const linkFor = (section, path, label = NAV_LABELS[section]) => {
     const link = document.createElement("a");
     link.href = new URL(path, base).href;
+    if (section === "signatures") link.target = "_top";
     link.dataset.section = section;
     link.dataset.enhanced = "true";
     link.innerHTML = `${navIcon(section)}<span class="nav-label"><span>${escapeHtml(label)}</span></span>`;
