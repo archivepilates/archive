@@ -21,6 +21,8 @@ const anchors = {
   "core/messages/index.html": ["messagesDecisionList", "messagesTemplateList", "messagesSendList"],
   "core/private/index.html": ["privateScopeTabs", "privateInstructorPendingList", "privateProgressList"],
   "core/recommended-meals/index.html": ["mealReviewStages", "mealSurveySummary", "mealGenerateButton"],
+  "core/signatures/index.html": ["issue", "review", "filters", "rows", "detail"],
+  "core/signatures/sign/index.html": ["identity", "document", "terms", "fields", "pads"],
   "core/refunds/index.html": ["refundLookupForm", "refundCalculationForm", "refundConfirmCheck", "refundCaseList"],
   "core/rules/index.html": ["video-watch", "social-content", "refunds", "welcome", "cloud-cost", "staff-evaluation", "parking", "alimtalk"],
   "core/sequence/index.html": [],
@@ -54,10 +56,12 @@ export function missingCoreMenu(file, html) {
   if (!main) return ["main"];
   const missing = [];
   if (!hasLabel(markup.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "")) missing.push("title");
-  const entry = file === "core/inquiries/index.html" ? "member-inquiries.js" : "app.js";
+  const localEntry = file === "core/signatures/index.html" ? "admin.js"
+    : file === "core/signatures/sign/index.html" ? "sign.js" : "";
+  const entry = localEntry || (file === "core/inquiries/index.html" ? "member-inquiries.js" : "app.js");
   if (file !== "core/sequence/studio.html" && !scripts.some(script => {
     const src = script.match(/\ssrc=["']([^"'?#]+)/)?.[1];
-    return /\stype=["']module["']/.test(script) && src === pathToEntry(file, entry);
+    return /\stype=["']module["']/.test(script) && src === (localEntry || pathToEntry(file, entry));
   })) missing.push(entry);
   const page = file === "core/sequence/studio.html" ? markup : main;
   const tags = [...page.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].map(match => ({
@@ -163,6 +167,14 @@ export function missingCoreMenu(file, html) {
     case "core/recommended-meals/index.html":
       requireTag("input", { id: "mealReviewAcknowledged", type: "checkbox" });
       requireTag("button", { id: "mealSendButton", type: "button" }, true);
+      break;
+    case "core/signatures/index.html":
+      requireTag("input", { id: "query", type: "search" });
+      requireTag("form", { id: "issue", hidden: true });
+      break;
+    case "core/signatures/sign/index.html":
+      for (const id of ["request", "sign", "withdraw"]) requireTag("button", { id }, true);
+      requireTag("input", { id: "consent", type: "checkbox" });
       break;
     case "core/refunds/index.html":
       requireTag("select", { id: "refundTicketKind", required: true, disabled: true });
