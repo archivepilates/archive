@@ -28,6 +28,8 @@ const cleaningAreas = [
   ["shower-supplies", "샤워실 비품 보충", "shower-supplies", "비품 확인"],
   ["laundry", "수건 정리", "laundry", "세탁,건조,수건 정리까지!"], ["robot", "로봇청소기 먼지통", "robot"],
   ["qa-custom-trash", "탈의실 휴지통", "trash"], ["qa-custom-window", "창문 닦기", "window"],
+  ["qa-heater", "전기판넬 종료 확인", "heater", "모든 전기판넬이 꺼졌는지 확인하기"],
+  ["qa-ac", "에어컨 종료 확인", "aircon", "모든 에어컨이 꺼졌는지 확인하기"],
 ];
 const viewports = [
   { width: 320, height: 860 }, { width: 390, height: 844 },
@@ -1461,6 +1463,7 @@ async function currentRefreshDowngrade(page, base, name) {
 }
 
 const cleaningIconStarts = {
+  heater: "M4 3h16", aircon: "M5 4h14a2",
   trash: "M3 6h18M9 6", coffee: "M4 8h13v5", sink: "M9 11V6a3 3", locker: "M8 4 3 7l2 5",
   shower: "M4 5h3l4 4", "shower-supplies": "M10 3h6l2 2", robot: "M12 3a9 9",
   window: "M5 4h14", floor: "M14 3 9 13", general: "M9 5H6",
@@ -1642,7 +1645,19 @@ async function runCase(page, base, kind, name) {
     const cards = await page.locator(".cleaning-cards").evaluate(node => ({
       width: node.clientWidth, scroll: node.scrollWidth,
       columns: getComputedStyle(node).gridTemplateColumns.split(" ").length,
+      height: node.offsetHeight,
+      heights: [...node.children].map(item => item.offsetHeight),
+      smallestAction: Math.min(...[...node.querySelectorAll(".cleaning-actions button")].map(button => button.offsetHeight)),
     }));
+    assert.ok(cards.smallestAction >= 44, "Preserve touch targets");
+    if (page.viewportSize().width <= 390) {
+      assert.ok(cards.heights[0] <= 120, "Short rows do not inherit the height of the longest history");
+      assert.ok(cards.height / cards.heights.length < 145, "Keep the single-column list compact");
+      if (base === "/") {
+        console.log(name, JSON.stringify(cards));
+        await page.screenshot({path: path.join(output, name + "-initial.png")});
+      }
+    }
     assert.ok(cards.scroll <= cards.width + 1, "Cleaning cards must not overflow");
     if (page.viewportSize().width <= 390) assert.equal(cards.columns, 1);
     if (page.viewportSize().width >= 1440) assert.ok(cards.columns > 1);
@@ -1655,7 +1670,7 @@ async function runCase(page, base, kind, name) {
       assert.equal(await supplies.getByText(/어제 경고 기록자/).count(), 0);
       assert.match(await supplies.getAttribute("style"), /#ff8a54/);
       assert.equal(await tint(), "rgb(255, 213, 193)");
-      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), cleaningAreas.length);
+      assert.equal(await page.getByRole("button", { name: "청소완료", exact: true }).count(), cleaningAreas.length - 2);
       await page.getByText("청소구역 관리", { exact: true }).click();
       await page.getByLabel("구역 이름").fill("현관");
       await page.getByLabel("작업 안내").fill("발매트 털기");
@@ -1723,6 +1738,13 @@ async function runCase(page, base, kind, name) {
     if (base === "/" && page.viewportSize().width === 390) {
       await checkCleaningDutyPrivacy(page, manager, towels);
       await checkCleaningDuty(page, true, manager ? "Pacific/Kiritimati" : "America/Los_Angeles");
+    }
+    for (const label of ["전기판넬 종료 확인", "에어컨 종료 확인"]) {
+      const card = page.getByRole("article").filter({ has: page.getByRole("heading", {name: label, exact: true}) });
+      assert.equal(await card.getAttribute("data-state"), "unrecorded");
+      await card.getByRole("button", {name: "확인 완료", exact: true}).click();
+      await card.getByText("완료", {exact:true}).waitFor();
+      assert.equal(await card.getAttribute("data-state"), "done");
     }
     const state = await telemetry(page);
     assert.equal(state.events[0]?.name, "getCoreAccessSession");

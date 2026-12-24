@@ -20,15 +20,19 @@ const areaIconPaths = {
   robot: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-2 5h4m-8 7h12",
   window: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM12 4v16M4 12h16",
   floor: "M14 3 9 13m-2-1 6 3-2 6-8-4 4-5Zm0 7 2-4",
+  heater: "M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM13 6l-5 7h4l-1 5 5-7h-4Z",
+  aircon: "M5 4h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 14v-3h12v3m-2-6h2M8 17q0 3-3 3m7-3v4m4-4q0 3 3 3",
   general: "M9 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M9 3h6v4H9Zm0 9h6m-6 4h4",
 };
 const defaultAreaIds = new Set(["coffee", "sink", "locker", "shower", "shower-supplies", "laundry", "robot"]);
+const shutdownChecks = new Map([["전기판넬 종료 확인", "heater"], ["에어컨 종료 확인", "aircon"]]);
 const customAreaIcons = [
   [/쓰레기|휴지통|분리수거/, "trash"], [/로봇/, "robot"], [/세탁|수건/, "laundry"],
   [/비품|샴푸|바디워시/, "shower-supplies"], [/커피/, "coffee"], [/세면|수전/, "sink"],
   [/탈의/, "locker"], [/샤워/, "shower"], [/유리|창문/, "window"], [/바닥|현관/, "floor"],
 ];
 function areaIconPath(id, label) {
+  if (shutdownChecks.has(label)) return areaIconPaths[shutdownChecks.get(label)];
   if (id.startsWith("trash-")) return areaIconPaths.trash;
   if (defaultAreaIds.has(id)) return areaIconPaths[id];
   const kind = customAreaIcons.find(([pattern]) => pattern.test(label))?.[1] ?? "general";
@@ -227,7 +231,7 @@ export function mountCleaningChecklist(host, runtime, access) {
         });
         if (retry) actions.append(button("같은 기록 다시 확인", () => record(id, retry.status, retry.note), true));
         else {
-          actions.append(button("청소완료", () => record(id, "done", ""), true),
+          actions.append(button(shutdownChecks.has(label) ? "확인 완료" : "청소완료", () => record(id, "done", ""), true),
             button("확인 필요", () => { noteForm.hidden = !noteForm.hidden; if (!noteForm.hidden) input.focus(); }));
         }
         card.append(actions, noteForm);
