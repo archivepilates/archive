@@ -292,3 +292,53 @@ test("browser write gate allows exactly one UI active-toggle with fixed reason, 
   await handler(route("POST", lastUrl, { reason: nativeReason }));
   assert.equal(continued, 1); assert.equal(aborted, 4);
 });
+
+function refundFixture() {
+  const f = fixture({effectMode:"native_refund_record"});
+  const orderNo = "202601010123456", itemNo = orderNo + "-001";
+  Object.assign(f.data.get("instructorLessonRegistrations/ilr_test"), {
+    registrationId:job.registrationId, studioId:job.studioId, lessonDate:job.lessonDate,
+    memberName:job.memberName, memberPhone:job.memberPhone, ticketPrice:80000,
+    source:{type:"imweb_paid_order",sourceId:orderNo,itemNo},
+    externalOrder:{orderNo,itemNo,lessonDate:job.lessonDate,paidAmount:80000}
+  });
+  const order = {orderNo, currency:"KRW", saleChannel:"IMWEB", orderStatus:"CLOSED", totalPrice:80000,
+    totalPaymentPrice:0, totalRefundedPrice:80000, totalRefundPendingPrice:0, totalRefundedPoint:0,
+    sections:[{orderSectionCode:"sec",orderSectionStatus:"RETURN_COMPLETE",sectionItems:[{
+      qty:1, orderSectionItemNo:itemNo, productInfo:{optionInfo:{수강일:"2026년 10월 24일(토)"}}
+    }]}], payments:[80000,-80000].map(paidPrice=>({paidPrice,method:"CARD",paymentNo:"p",
+      isCancel:paidPrice>0?"N":"Y",paymentStatus:"REFUND_COMPLETE"}))};
+  f.readOrder = async key => { assert.equal(key,orderNo); return structuredClone(order); };
+  let posted = 0, verified = 0;
+  f.adapter.recordRefund = async (_job,plan,proof,checkpoint) => {
+    assert.equal(plan.userTicketId,"201"); assert.equal(proof.amount,80000);
+    await checkpoint(); assert.equal(f.data.get("cancel/test").effectType,"native_refund_record"); posted++;
+  };
+  f.adapter.verifyRefundRecord = async () => { verified++; return {refundRecordId:"unique",userTicketId:"201",
+    amount:80000,passRefunded:true,bookingCascadeVerified:true}; };
+  return Object.assign(f,{order,posted:()=>posted,verified:()=>verified});
+}
+
+test("refund mode verifies exact external refund before one StudioMate record, then reads it twice", async () => {
+  const f=refundFixture();
+  assert.equal((await runInstructorCancellationJob(f)).status,"completed");
+  assert.equal(f.posted(),1); assert.equal(f.effects(),0); assert.equal(f.verified(),2);
+  assert.equal((await runInstructorCancellationJob(f)).status,"not_claimed");
+  assert.equal(f.posted(),1);
+});
+
+test("refund mode never disables first or repeats an uncertain refund", async () => {
+  for (const mode of ["unsupported","unrefunded","wrong_line","archived","uncertain","readback"]) {
+    const f=refundFixture();
+    if (mode==="unsupported") delete f.adapter.recordRefund;
+    if (mode==="unrefunded") f.order.totalRefundedPrice=0;
+    if (mode==="wrong_line") f.order.sections[0].sectionItems[0].orderSectionItemNo="other";
+    if (mode==="archived") f.adapter.read=async()=>after();
+    if (mode==="uncertain") { const record=f.adapter.recordRefund; f.adapter.recordRefund=async(...a)=>{await record(...a); throw Error("unknown");}; }
+    if (mode==="readback") f.adapter.verifyRefundRecord=async()=>({refundRecordId:"unique",userTicketId:"201",amount:80000,passRefunded:true,bookingCascadeVerified:false});
+    assert.equal((await runInstructorCancellationJob(f)).status,"review_required",mode);
+    assert.equal(f.posted(),["uncertain","readback"].includes(mode)?1:0,mode);
+    assert.equal(f.effects(),0,mode);
+    assert.equal((await runInstructorCancellationJob(f)).status,"not_claimed",mode);
+  }
+});

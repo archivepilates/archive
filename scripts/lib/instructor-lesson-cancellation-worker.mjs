@@ -4,13 +4,15 @@ import { execFileSync } from "node:child_process";
 import { acquireStudioMateBrowserLock } from "./studiomate-browser-lock.mjs";
 import { createInstructorCancellationBrowser } from "./instructor-lesson-cancellation-browser.mjs";
 import { buildInstructorCancellationPlan, assertInstructorCancellationReadback } from "./instructor-lesson-cancellation-contract.mjs";
+import { readImwebOrder } from "./imweb-instructor-orders.mjs";
+import { assessInstructorCancellationImwebOrder, expectedInstructorCancellationImwebRefund } from "./instructor-cancellation-imweb-proof.mjs";
 import { formatOperationsReport } from "./operations-email-format.mjs";
 
 export const INSTRUCTOR_CANCELLATION_COLLECTION = "studiomateInstructorLessonCancellations";
 const blocked = registration => Boolean(registration?.cancellation?.jobId);
 const time = value => value?.toMillis?.() || Date.parse(value || "") || 0;
 
-export async function runInstructorCancellationJob({ db, admin, ref, adapter, now = () => new Date(), notify = notifyReview }) {
+export async function runInstructorCancellationJob({ db, admin, ref, adapter, now = () => new Date(), notify = notifyReview, readOrder = readImwebOrder }) {
   const stamp = () => admin.firestore.FieldValue.serverTimestamp();
   const token = randomUUID();
   const job = await db.runTransaction(async tx => {
@@ -43,25 +45,67 @@ export async function runInstructorCancellationJob({ db, admin, ref, adapter, no
       || String(currentProfile.name || currentProfile.memberName || "") !== job.memberName
       || job.paymentRefundAllowed !== false || !job.requestedBy?.staffId
       || now().getTime() - time(job.createdAt) > 24 * 3600_000) throw new Error("취소 승인·회원 원본 또는 요청 유효기간 확인 필요");
+    const refundMode = job.effectMode === "native_refund_record";
+    if (job.effectMode != null && !refundMode) throw new Error("알 수 없는 취소 요청 유형입니다.");
+    let refundEvidence;
+    async function verifyImwebRefund() {
+      const registration = (await registrationRef.get()).data();
+      const expected = expectedInstructorCancellationImwebRefund(job, registration);
+      if (!expected) throw new Error("아임웹 주문·회차·결제금액 연결을 확인할 수 없습니다.");
+      const verified = assessInstructorCancellationImwebOrder(await readOrder(expected.orderNo), expected);
+      if (verified.state !== "refund_confirmed") throw new Error("아임웹에서 해당 회차 전액 환불 완료를 먼저 확인하세요.");
+      return verified;
+    }
+    if (refundMode) {
+      if (!/^[1-9]\d*$/.test(String(job.expectedTicketId || ""))
+        || typeof adapter.recordRefund !== "function" || typeof adapter.verifyRefundRecord !== "function") {
+        throw new Error("발급 수강권 또는 StudioMate 환불 기록 경로 미검증 · 자동 처리하지 않습니다.");
+      }
+      refundEvidence = await verifyImwebRefund();
+    }
     const plannedAt = now();
     const first = buildInstructorCancellationPlan(job, await adapter.read(job), plannedAt);
     const latest = await adapter.read(job);
     buildInstructorCancellationPlan(job, latest, now());
     const fresh = buildInstructorCancellationPlan(job, latest, plannedAt);
     if (first.fingerprint !== fresh.fingerprint) throw new Error("수강권 또는 예약이 확인 중 변경됐습니다.");
-    await adapter.disable(job, fresh, async () => {
-      await commit({ externalEffectStarted: true, effectType: "native_ticket_disable_with_booking_cascade",
+    let didCheckpoint = false;
+    const checkpoint = async () => {
+      if (didCheckpoint) throw new Error("취소 요청은 한 번만 실행할 수 있습니다.");
+      didCheckpoint = true;
+      await commit({ externalEffectStarted: true, effectType: refundMode ? "native_refund_record" : "native_ticket_disable_with_booking_cascade",
+        ...(refundMode ? { verifiedExternalRefund: refundEvidence } : {}),
         effectStartedAt: stamp(), userTicketId: fresh.userTicketId, planFingerprint: fresh.fingerprint,
         approvedBookingKeys: fresh.snapshot.bookings.rows.map(row => row.key) });
-    });
-    await commit({ nativeAccepted: true });
-    const verified = assertInstructorCancellationReadback(fresh, await adapter.read(job));
-    assertInstructorCancellationReadback(fresh, await adapter.read(job));
+    };
+    let verified;
+    if (refundMode) {
+      if (JSON.stringify(refundEvidence) !== JSON.stringify(await verifyImwebRefund())) {
+        throw new Error("아임웹 환불 원본이 확인 중 변경됐습니다.");
+      }
+      await adapter.recordRefund(job, fresh, refundEvidence, checkpoint);
+      if (!didCheckpoint) throw new Error("원본 변경 전 기록이 없습니다.");
+      await commit({ nativeAccepted: true });
+      const firstRead = await adapter.verifyRefundRecord(job, fresh, refundEvidence);
+      const secondRead = await adapter.verifyRefundRecord(job, fresh, refundEvidence);
+      const expected = v => v?.refundRecordId && String(v.userTicketId) === String(fresh.userTicketId)
+        && v.amount === refundEvidence.amount && v.bookingCascadeVerified === true && v.passRefunded === true;
+      if (!expected(firstRead) || !expected(secondRead) || firstRead.refundRecordId !== secondRead.refundRecordId) {
+        throw new Error("StudioMate 환불 내역과 예약 취소를 두 번 대조하지 못했습니다.");
+      }
+      verified = secondRead;
+    } else {
+      await adapter.disable(job, fresh, checkpoint);
+      if (!didCheckpoint) throw new Error("원본 변경 전 기록이 없습니다.");
+      await commit({ nativeAccepted: true });
+      verified = assertInstructorCancellationReadback(fresh, await adapter.read(job));
+      assertInstructorCancellationReadback(fresh, await adapter.read(job));
+    }
     await commit({ status: "completed", nativeVerified: true, completedAt: stamp(), lastError: null,
       verification: verified }, { status: "cancelled", "cancellation.status": "completed",
       "cancellation.nativeVerified": true, "cancellation.userTicketId": fresh.userTicketId,
       "cancellation.completedAt": stamp(), "cancellation.lastError": null,
-      nextAction: "수강권·예약 취소 완료 · 결제 환불은 별도 확인", lastError: null });
+      nextAction: refundMode ? "StudioMate 환불 기록·예약 취소 완료" : "수강권·예약 취소 완료 · 결제 환불은 별도 확인", lastError: null });
     return { jobId: ref.id, status: "completed", nativeVerified: true };
   } catch (error) {
     const detail = String(error.message || "취소 결과 확인 필요").slice(0, 300);
