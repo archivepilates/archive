@@ -36,12 +36,7 @@
 .cleaning-board .cleaning-status { margin: 12px 0; color: #596676; font-size: .8125rem; overflow-wrap: anywhere; }
 .cleaning-board .cleaning-status:empty { margin: 0; }
 .cleaning-board .cleaning-status[data-error] { color: #a62836; }
-/* Match collapsed cards to the tallest natural card without truncating content. */
-.cleaning-board .cleaning-cards { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; align-items: stretch; gap: 14px; }
-/* An open history or note can grow its own row without enlarging the whole list. */
-.cleaning-board .cleaning-cards:has(> .cleaning-card > :is(details[open], .cleaning-note:not([hidden]))) {
-  grid-auto-rows: minmax(13rem, auto);
-}
+.cleaning-board .cleaning-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cleaning-board .cleaning-card { min-width: 0; padding: 20px; background: #fff; border: 1px solid transparent; border-radius: 8px; }
 .cleaning-board .cleaning-card[data-has-actor-color] {
   border-inline-start: 5px solid var(--cleaning-actor-color);
@@ -91,9 +86,36 @@
 .cleaning-board .cleaning-zones li > span:first-child { flex: 1 0 125px; overflow-wrap: anywhere; }
 .cleaning-board .cleaning-area-form label { flex: 1 1 200px; min-width: 0; }
 .cleaning-board [hidden] { display: none !important; }
-@media (min-width: 720px) { .cleaning-board .cleaning-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 18px; } }
-@media (max-width: 360px) {
-  .cleaning-board .cleaning-card { padding: 16px; }
-  .cleaning-board .cleaning-row { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 8px; }
-  .cleaning-board .cleaning-symbol { width: 36px; height: 36px; font-size: 1.25rem; }
+@media (min-width: 720px) {
+  .cleaning-board .cleaning-cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+    grid-auto-rows: 1fr;
+    gap: 18px;
+  }
+  .cleaning-board .cleaning-cards:has(> .cleaning-card > :is(details[open], .cleaning-note:not([hidden]))) {
+    grid-auto-rows: minmax(13rem, auto);
+  }
+}
+@media (width < 720px) {
+  .cleaning-board .cleaning-heading { margin-bottom: 4px; }
+  .cleaning-board .cleaning-section-heading { margin: 8px 0 4px; }
+  .cleaning-board .cleaning-duty { margin-bottom: 8px; }
+  .cleaning-board .cleaning-duty-days { margin-top: 4px; grid-auto-rows: auto; gap: 4px; }
+  .cleaning-board .cleaning-duty-day {
+    grid-template-rows: auto; align-content: center; gap: 0; padding: 3px 2px;
+  }
+  .cleaning-board .cleaning-catalog:not(:empty) { padding: 0 12px; margin-bottom: 8px; }
+  .cleaning-board .cleaning-card { padding: 8px 12px; }
+  .cleaning-board .cleaning-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px; }
+  .cleaning-board .cleaning-symbol { width: 32px; height: 32px; }
+  .cleaning-board .cleaning-identity h3 { font-size: 1rem; line-height: 1.3; }
+  .cleaning-board .cleaning-help { margin-top: 2px; line-height: 1.35; }
+  .cleaning-board .cleaning-help:empty { display: none; }
+  /* The badge already says 미기록. Keep prior completions and warnings visible. */
+  .cleaning-board [data-state="unrecorded"] > .cleaning-latest { display: none; }
+  .cleaning-board .cleaning-latest, .cleaning-board .cleaning-latest-completion { margin-top: 4px; }
+  .cleaning-board .cleaning-card > .cleaning-actions { margin-top: 6px; }
+  .cleaning-board .cleaning-card > .cleaning-actions button { flex: 1 1 6rem; }
+  .cleaning-board .cleaning-card details { margin-top: 6px; }
+  .cleaning-board .cleaning-card summary { padding-block: 10px; }
 }
