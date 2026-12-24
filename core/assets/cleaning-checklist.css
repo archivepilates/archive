@@ -13,25 +13,40 @@
 .cleaning-board .cleaning-duty { container-type: inline-size; margin-bottom: 14px; }
 .cleaning-board .cleaning-duty h3 { font-size: .875rem; }
 .cleaning-board .cleaning-duty-days {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px;
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px;
   list-style: none; margin: 8px 0 0; padding: 0;
 }
 .cleaning-board .cleaning-duty-day {
-  display: grid; grid-template-rows: auto 1fr minmax(1rem, auto); gap: 2px; align-items: start;
-  min-width: 0; padding: 5px 4px; border: 1px solid #dce1e8; border-block-start-width: 3px; border-radius: 6px;
-  background: #fff; text-align: center; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
+  min-width: 0; border-radius: 5px; background: #fff;
 }
-.cleaning-board .cleaning-duty-weekday { color: #465468; font-size: .75rem; }
-.cleaning-board .cleaning-duty-person { font-size: .8125rem; font-weight: 600; }
-.cleaning-board .cleaning-duty-role { display: block; font-size: .6875rem; font-weight: 400; }
-.cleaning-board .cleaning-duty-today { grid-row: 3; font-size: .6875rem; font-weight: 700; }
-.cleaning-board .cleaning-duty-day[aria-current="date"] {
-  border-block-start-color: var(--cleaning-duty-color);
-  background: var(--cleaning-duty-tint);
+.cleaning-board .cleaning-duty-day[aria-current="date"] { background: var(--cleaning-duty-tint); }
+.cleaning-board .cleaning-duty-day button {
+  display: block; min-width: 0; width: 100%; height: 100%; padding: 5px 0; line-height: 1.35;
+  border-radius: inherit; border-color: #dce1e8; text-align: center; background: transparent;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.cleaning-board .cleaning-duty-day button:disabled { opacity: 1; color: #596676; border-style: dashed; }
+.cleaning-board .cleaning-duty-day button:hover:not(:disabled) { background: rgb(0 0 0 / 4%); }
+.cleaning-board .cleaning-duty-day[aria-current] button { box-shadow: inset 0 3px var(--cleaning-duty-color); }
+.cleaning-board .cleaning-duty-day button[aria-pressed="true"] { outline: 2px solid #282d36; outline-offset: -2px; }
+.cleaning-board .cleaning-duty-day button:focus-visible { outline: 3px solid #2450b0; outline-offset: 0; }
+.cleaning-board .cleaning-duty-weekday { font-size: .75rem; }
+.cleaning-board .cleaning-duty-number { display: block; font-size: 1rem; font-weight: 700; }
+.cleaning-board .cleaning-duty-person { display: block; font-size: .75rem; font-weight: 600; }
+.cleaning-board :is(.cleaning-duty-role, .cleaning-duty-long) { display: none; }
+.cleaning-board .cleaning-duty-today { font-size: .75rem; font-weight: 700; }
+@container (width < 37rem) {
+  .cleaning-board .cleaning-duty-day[aria-current] .cleaning-duty-weekday { display: none; }
+}
+@container (width < 20rem) {
+  .cleaning-board .cleaning-duty-days { margin-inline: -12px; gap: 0; }
 }
 @container (min-width: 37rem) {
-  .cleaning-board .cleaning-duty-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-  .cleaning-board .cleaning-duty-role { display: inline; }
+  .cleaning-board .cleaning-duty-days { gap: 8px; }
+  .cleaning-board .cleaning-duty-person { font-size: .8125rem; }
+  .cleaning-board :is(.cleaning-duty-role, .cleaning-duty-long) { display: inline; }
+  .cleaning-board .cleaning-duty-role { font-weight: 400; }
+  .cleaning-board .cleaning-duty-today { margin-right: 4px; }
 }
 .cleaning-board .cleaning-status { margin: 12px 0; color: #596676; font-size: .8125rem; overflow-wrap: anywhere; }
 .cleaning-board .cleaning-status:empty { margin: 0; }
@@ -100,10 +115,7 @@
   .cleaning-board .cleaning-heading { margin-bottom: 4px; }
   .cleaning-board .cleaning-section-heading { margin: 8px 0 4px; }
   .cleaning-board .cleaning-duty { margin-bottom: 8px; }
-  .cleaning-board .cleaning-duty-days { margin-top: 4px; grid-auto-rows: auto; gap: 4px; }
-  .cleaning-board .cleaning-duty-day {
-    grid-template-rows: auto; align-content: center; gap: 0; padding: 3px 2px;
-  }
+  .cleaning-board .cleaning-duty-days { margin-top: 4px; }
   .cleaning-board .cleaning-catalog:not(:empty) { padding: 0 12px; margin-bottom: 8px; }
   .cleaning-board .cleaning-card { padding: 8px 12px; }
   .cleaning-board .cleaning-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px; }

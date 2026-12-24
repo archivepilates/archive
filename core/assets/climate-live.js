@@ -3,7 +3,7 @@ export function startClimateLive({ win, doc, parentDoc, runtime, active, knownId
   let disposed = false, visible = false, entered = false, running = false, timer, unsubscribe;
   let baseline = true, revisions = new Map(), receiver = null;
   let lastAny = -Infinity, pollAt = Infinity;
-  let signalAt = Infinity, fullRequested = false, retryAt = 0, failures = 0;
+  let signalAt = Infinity, fullRequested = false, fullInFlight = false, retryAt = 0, failures = 0;
   const pending = new Set();
   const now = () => win.Date.now();
   const foreground = () => !disposed && active() && doc.visibilityState !== "hidden"
@@ -92,7 +92,7 @@ export function startClimateLive({ win, doc, parentDoc, runtime, active, knownId
     sync();
     if (foreground() && !wasVisible) { fullRequested = true; schedule(); }
   }
-  function focus() { sync(); if (foreground()) { fullRequested = true; schedule(); } }
+  function focus() { sync(); if (foreground() && !fullInFlight) { fullRequested = true; schedule(); } }
   doc.addEventListener("visibilitychange", resume);
   parentDoc?.addEventListener("visibilitychange", resume);
   win.addEventListener("focus", focus);
@@ -101,9 +101,14 @@ export function startClimateLive({ win, doc, parentDoc, runtime, active, knownId
     sync,
     wake: schedule,
     requestFull() { fullRequested = true; schedule(); },
-    started() { lastAny = now(); cancelTimer(); },
+    started(ids) {
+      fullInFlight = !ids;
+      if (fullInFlight) fullRequested = false;
+      lastAny = now(); cancelTimer();
+    },
     finished(success, ids) {
       if (disposed) return;
+      fullInFlight = false;
       lastAny = Math.max(lastAny, now());
       if (success) { failures = 0; retryAt = 0; }
       else if (success === false) { failures++; retryAt = now() + Math.min(120000, 15000 * 2 ** Math.min(failures - 1, 3)); }

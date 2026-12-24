@@ -246,7 +246,12 @@ function firebaseModule(kind) {
           }
           return { data: { ok: true } };
         }
+        const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(Date.now());
+        if (payload.date && (payload.date > today || state.session.role !== "manager")) throw denied("Forbidden day");
         if (payload.date && state.qaFailYesterday) throw new Error("Synthetic unavailable history");
+        if (payload.date && payload.date === state.slowDay) {
+          await new Promise(resolve => { state.releaseSlowDay = resolve; });
+        }
         if (!payload.date && ["cleaning", "manager-cleaning"].includes(fixture.mode) && !state.firstCleaningRead) {
           state.firstCleaningRead = true;
           await new Promise(resolve => { state.releaseFirstCleaningRead = resolve; });
@@ -257,7 +262,7 @@ function firebaseModule(kind) {
         }
         const dutyRoster = payload.date ? state.qaPreviousDutyRoster : Object.hasOwn(state, "qaDutyRoster")
           ? state.qaDutyRoster : ${JSON.stringify(makeDutyRoster())};
-        return { data: { today: "2026-10-11", date: payload.date || "2026-10-11",
+        return { data: { today, date: payload.date ? state.overrideDay || payload.date : today,
           items: state.cleaningItems, revision: state.cleaningRevision,
           ...(dutyRoster === undefined ? {} : { dutyRoster }),
           records: state.session.role === "manager" && payload.date === "2026-10-10"
@@ -267,7 +272,7 @@ function firebaseModule(kind) {
               { itemId: "shower-supplies", itemLabel: "샤워실 비품 보충", actorName: "어제 경고 기록자", recordedAt: Date.parse("2026-10-10T09:50:00Z"), status: "needs-attention" },
               { itemId: "laundry", itemLabel: "세탁물 정리", actorName: "QA 어제 기록자", recordedAt: Date.parse("2026-10-10T09:45:00Z"), status: "done" },
             ]
-            : state.cleaningRecords } };
+            : !payload.date && today === "2026-10-11" ? state.cleaningRecords : [] } };
       }
       if (name === "getCoreAccessSession") {
         call.startedAtMs = performance.now();
@@ -327,7 +332,8 @@ function firebaseModule(kind) {
         call.resolved = true;
         return { data: { ...fixture.workspace, privateTasks: payload?.month && payload.month !== "2026-10" ? [] : fixture.workspace.privateTasks } };
       }
-      if (name === "getCoreAirConditioners" && fixture.mode === "climate" && state.session?.role === "instructor"
+      if (name === "getCoreAirConditioners" && ((fixture.mode === "climate" && state.session?.role === "instructor")
+        || (fixture.mode === "manager-climate" && state.session?.role === "manager"))
         && state.session.mustChangePassword === false) {
         return { data: { checkedAt: ${JSON.stringify(fixedTime)}, devices: Array.from({ length: 8 }, (_, index) => ({
           deviceId: "qa-climate-" + index, name: "QA 에어컨 " + (index + 1), available: true,
@@ -1509,19 +1515,26 @@ async function checkCleaningDuty(page, checkWeek, timezone, entries = makeDutyRo
   const days = roster.getByRole("list").getByRole("listitem");
   assert.deepEqual(await days.locator(".cleaning-duty-weekday").allTextContents(), dutyWeekLabels);
   assert.deepEqual(await days.locator(".cleaning-duty-person").allTextContents(), entries.map(({ name, role }) => `${name} ${role}`));
-  assert.equal(await roster.locator("button, a, [tabindex]").count(), 0);
+  assert.equal(await roster.getByRole("button").count(), 7);
+  assert.equal(await roster.getByRole("button", { pressed: true }).count(), 1);
   const layout = await roster.evaluate(node => {
     const list = node.querySelector("ol");
     return {
       columns: getComputedStyle(list).gridTemplateColumns.split(" ").length,
-      overflow: [...list.children, list, node].some(item => item.scrollWidth > item.clientWidth + 1),
+      minWidth: Math.min(...[...list.querySelectorAll("button")].map(item => item.getBoundingClientRect().width)),
+      minHeight: Math.min(...[...list.querySelectorAll("button")].map(item => item.offsetHeight)),
+      overflow: [...list.children, list, ...list.querySelectorAll("button")].some(item => item.scrollWidth > item.clientWidth + 1)
+        || list.getBoundingClientRect().left < 0 || list.getBoundingClientRect().right > innerWidth,
     };
   });
   assert.equal(layout.overflow, false, "Duty roster fits its available width");
-  if (page.viewportSize().width <= 390) assert.equal(layout.columns, 4);
-  if (page.viewportSize().width === 1440) assert.equal(layout.columns, 7);
+  assert.equal(layout.columns, 7);
+  assert.ok(layout.minHeight >= 44 && layout.minWidth >= 44, JSON.stringify(layout));
 
   async function checkToday(index) {
+    await days.nth(index).locator('button[aria-pressed="true"]').waitFor();
+    assert.equal(await days.nth(index).locator("button").isEnabled(), true);
+    if (index < 6) assert.equal(await days.nth(index + 1).locator("button").isDisabled(), true);
     const current = roster.locator('[aria-current="date"]');
     const visibleMarker = roster.getByText("오늘 당번", { exact: true }).filter({ visible: true });
     assert.equal(await current.count(), 1);
@@ -1536,8 +1549,7 @@ async function checkCleaningDuty(page, checkWeek, timezone, entries = makeDutyRo
   await checkToday(6);
   if (!checkWeek) return;
 
-  const calls = () => page.evaluate(() => window.__coreFirebaseQA.callables.length);
-  const before = await calls();
+  const before = (await cleaningReads(page)).length;
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   try {
     for (let index = 0; index < 7; index++) {
@@ -1559,9 +1571,64 @@ async function checkCleaningDuty(page, checkWeek, timezone, entries = makeDutyRo
       await checkToday(next);
     }
   } finally {
+    await page.clock.setSystemTime(new Date(fixedTime));
+    await page.clock.fastForward(60_001);
     await page.clock.resume();
   }
-  assert.equal(await calls(), before, "Duty changes do not access the checklist backend");
+  await checkToday(6);
+  const reads = (await cleaningReads(page)).slice(before);
+  assert.equal(reads.filter(day => day === "today").length, 12, "One fresh today read per changed KST day");
+  assert.equal(reads.length, timezone === "Pacific/Kiritimati" ? 24 : 12, "Only managers also read yesterday");
+}
+
+async function checkDaySelection(page, manager, name) {
+  const days = page.locator(".cleaning-duty-days button");
+  const before = (await cleaningReads(page)).length;
+  assert.deepEqual(await days.evaluateAll(nodes => nodes.map(node => node.dataset.day)),
+    Array.from({ length: 7 }, (_, index) => "2026-10-" + String(5 + index).padStart(2, "0")));
+  if (!manager) {
+    assert.equal(await page.locator(".cleaning-duty-days button:disabled").count(), 6);
+    await days.nth(5).evaluate(node => node.click());
+    assert.equal((await cleaningReads(page)).length, before);
+    return;
+  }
+  const summary = page.locator(".cleaning-summary");
+  const message = page.locator(".cleaning-status");
+  const cards = page.locator(".cleaning-cards");
+  await page.evaluate(() => { window.__coreFirebaseQA.slowDay = "2026-10-09"; });
+  await days.nth(4).click();
+  await message.filter({ hasText: "불러오는 중" }).waitFor();
+  assert.equal(await cards.getByRole("article").count(), 0);
+  assert.equal(await summary.textContent(), "");
+  await days.nth(5).press("Enter");
+  await summary.filter({ hasText: "읽기 전용" }).waitFor();
+  await page.evaluate(() => { window.__coreFirebaseQA.releaseSlowDay(); });
+  assert.equal(await days.nth(5).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".cleaning-date").textContent(), "2026.10.10");
+  assert.equal(await page.locator(".cleaning-catalog *, .cleaning-cards :is(button, input)").count(), 0);
+  assert.equal(await cards.getByRole("article").count(), 3);
+  await cards.getByRole("heading", { name: "세탁물 정리" }).waitFor();
+  await cards.getByText("이날 기록 2건", { exact: true }).click();
+  await cards.getByRole("listitem").filter({ hasText: "어제 경고 기록자" }).waitFor();
+  if (page.viewportSize().width === 390) await page.screenshot({ path: path.join(output, name + "-past.png") });
+  await days.nth(0).click();
+  await message.filter({ hasText: "기록이 없어요" }).waitFor();
+  assert.equal(await cards.getByRole("article").count(), 0);
+  await page.evaluate(() => { window.__coreFirebaseQA.overrideDay = "2026-10-10"; });
+  await days.nth(2).click();
+  await message.filter({ hasText: "불러오지 못했어요" }).waitFor();
+  assert.equal(await cards.getByRole("article").count(), 0);
+  await page.evaluate(() => { window.__coreFirebaseQA.overrideDay = null; window.__coreFirebaseQA.qaFailYesterday = true; });
+  await days.nth(5).click();
+  await message.filter({ hasText: "불러오지 못했어요" }).waitFor();
+  assert.equal(await cards.getByRole("article").count(), 0);
+  await page.evaluate(() => { window.__coreFirebaseQA.qaFailYesterday = false; });
+  await page.locator(".cleaning-refresh").click();
+  await summary.filter({ hasText: "읽기 전용" }).waitFor();
+  await days.nth(6).click();
+  await summary.filter({ hasText: "오늘 완료" }).waitFor();
+  assert.deepEqual((await cleaningReads(page)).slice(before), ["2026-10-09", "2026-10-10", "2026-10-05",
+    "2026-10-07", "2026-10-10", "2026-10-10", "today", "2026-10-10"]);
 }
 
 function cleaningReads(page) {
@@ -1735,6 +1802,10 @@ async function runCase(page, base, kind, name) {
       assert.equal(requests[0].requestId, requests[1].requestId);
       assert.notEqual(requests[1].requestId, requests[2].requestId);
     }
+    if (base === "/") {
+      await page.evaluate(() => { window.__coreFirebaseQA.qaFailYesterday = false; });
+      await checkDaySelection(page, manager, name);
+    }
     if (base === "/" && page.viewportSize().width === 390) {
       await checkCleaningDutyPrivacy(page, manager, towels);
       await checkCleaningDuty(page, true, manager ? "Pacific/Kiritimati" : "America/Los_Angeles");
@@ -1753,6 +1824,16 @@ async function runCase(page, base, kind, name) {
     return state;
   }
 
+  if (kind === "manager-climate") {
+    await page.getByRole("heading", { name: "QA 에어컨 8", exact: true }).waitFor();
+    const state = await telemetry(page);
+    assert.equal(state.role, "manager");
+    assert.equal(state.callables.filter(c => c.name === "getCoreAirConditioners").length, 1);
+    assert.equal(await page.locator(".climate-device").count(), 8);
+    assert.equal(await page.getByRole("navigation", { name: "센터관리 업무" }).count(), 1);
+    assert.deepEqual(state.writes, []);
+    return state;
+  }
   if (kind === "climate") {
     await instructorNav(page, base);
     await page.getByRole("heading", { name: "QA 에어컨 8", exact: true }).waitFor();
@@ -1765,6 +1846,7 @@ async function runCase(page, base, kind, name) {
     assert.deepEqual(initial.writes, []);
     const dashboard = page.getByRole("main");
     assert.equal(await dashboard.count(), 1);
+    assert.equal(await page.getByRole("navigation", { name: "센터관리 업무" }).count(), 1);
     assert.equal(await dashboard.locator("a:not([data-core-center-nav] a)").count(), 0);
     assert.equal(await dashboard.getByRole("navigation", { name: "센터관리 업무" }).getByRole("link").count(), 2);
     const heights = await dashboard.getByRole("article").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
@@ -2032,6 +2114,7 @@ async function runCase(page, base, kind, name) {
 function routeFor(base, kind) {
   if (["cleaning", "manager-cleaning"].includes(kind)) return `${base}center-management/`;
   if (kind === "manager-sequence") return `${base}sequence/`;
+  if (kind === "manager-climate") return `${base}climate/`;
   if (["private", "sequence", "climate"].includes(kind)) return `${base}${kind}/`;
   if (kind === "workspace-retry") return `${base}private/`;
   if (["navigation", "instructor-bfcache", "instructor-slow-workspace-navigation"].includes(kind) || /^instructor-(?:pending|destination)-/.test(kind)) return `${base}private/`;
@@ -2194,7 +2277,7 @@ try {
   });
   origin = `http://127.0.0.1:${server.address().port}`;
   browser = await ({ chromium, webkit }[engineName]).launch({ headless: true });
-  const cases = ["home", "private", "first-login", "pending-role", "access-denied", "sequence", "climate", "cleaning", "manager-cleaning",
+  const cases = ["home", "private", "first-login", "pending-role", "access-denied", "sequence", "climate", "manager-climate", "cleaning", "manager-cleaning",
     "blocked-business", "blocked-members/detail", "blocked-rules", "manager", "manager-sequence", "owner", "revoked-session", "access-transient",
     "logged-out", "bootstrap-failure", "navigation", "manager-navigation", "manager-slow-data-navigation", "instructor-slow-workspace-navigation"];
   for (const base of surfaces) {

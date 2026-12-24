@@ -2,13 +2,13 @@ const timeZone = "Asia/Seoul";
 const time = new Intl.DateTimeFormat("ko-KR", {
   timeZone, year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
 });
-const seoulWeekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+const seoulDay = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
 const dutyWeek = [
   ["Mon", "월요일"], ["Tue", "화요일"], ["Wed", "수요일"], ["Thu", "목요일"],
   ["Fri", "금요일"], ["Sat", "토요일"], ["Sun", "일요일"],
 ];
 const dutyRosterCleanup = new WeakMap();
-const previousDay = date => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+const offsetDay = (date, days) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 const areaIconPaths = {
   trash: "M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7",
   coffee: "M4 8h13v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8Zm13 1h2a2 2 0 0 1 0 4h-2M3 21h15M8 3v2m5-2v2",
@@ -78,24 +78,40 @@ function isDutyRoster(roster) {
   });
 }
 
-function mountDutyRoster(host, anchor, roster, alive) {
+function mountDutyRoster(host, anchor, roster, { today, manager, alive, select, rollover }) {
   const section = make("section", null, "cleaning-duty");
   const days = make("ol", null, "cleaning-duty-days");
   days.setAttribute("role", "list");
-  let current;
   let timer;
-  const entries = new Map(roster.map(({ weekday, name, role, color }, index) => {
+  const todayIndex = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
+  roster.forEach(({ name, role, color }, index) => {
+    const date = offsetDay(today, index - todayIndex);
+    const current = date === today;
+    const available = current || (manager && date < today);
     const item = make("li", null, "cleaning-duty-day");
+    const pick = button("", () => select(date));
+    pick.dataset.day = date;
+    pick.disabled = !available;
+    pick.setAttribute("aria-pressed", String(current));
+    const reason = date > today ? "예정" : !available ? "오늘만 조회 가능" : current ? "오늘 당번" : "기록 조회";
+    pick.title = `${date} ${dutyWeek[index][1]} · ${name} ${role} · ${reason}`;
+    pick.setAttribute("aria-label", pick.title);
     const person = make("span", name, "cleaning-duty-person");
     person.append(" ", make("span", role, "cleaning-duty-role"));
-    const marker = make("span", "오늘 당번", "cleaning-duty-today");
-    marker.hidden = true;
-    item.append(make("span", dutyWeek[index][1], "cleaning-duty-weekday"), person, marker);
+    const weekday = make("span", dutyWeek[index][1][0], "cleaning-duty-weekday");
+    weekday.append(make("span", "요일", "cleaning-duty-long"));
+    pick.append(weekday, make("span", String(Number(date.slice(-2))), "cleaning-duty-number"), person);
+    if (current) {
+      item.setAttribute("aria-current", "date");
+      const marker = make("span", "오늘", "cleaning-duty-today");
+      marker.append(make("span", " 당번", "cleaning-duty-long"));
+      pick.insertBefore(marker, weekday);
+    }
+    item.append(pick);
     item.style.setProperty("--cleaning-duty-color", color);
     item.style.setProperty("--cleaning-duty-tint", cardTint(color));
     days.append(item);
-    return [weekday, { item, marker }];
-  }));
+  });
   section.append(make("h3", "요일별 청소 당번"), days);
   anchor.before(section);
   function dispose() {
@@ -111,23 +127,14 @@ function mountDutyRoster(host, anchor, roster, alive) {
       return;
     }
     const now = Date.now();
-    const next = entries.get(seoulWeekday.format(now));
-    if (next !== current) {
-      if (current) {
-        current.item.removeAttribute("aria-current");
-        current.marker.hidden = true;
-      }
-      next.item.setAttribute("aria-current", "date");
-      next.marker.hidden = false;
-      current = next;
-    }
     // Recheck at the start of each minute, including Seoul midnight.
     timer = setTimeout(refresh, 60_000 - now % 60_000);
+    if (seoulDay.format(now) !== today) rollover();
   }
   dutyRosterCleanup.set(host, dispose);
   document.addEventListener("core-instructor-signed-out", dispose);
   window.addEventListener("pagehide", dispose);
-  refresh();
+  timer = setTimeout(refresh, 60_000 - Date.now() % 60_000);
 }
 
 export function mountCleaningChecklist(host, runtime, access) {
@@ -148,7 +155,9 @@ export function mountCleaningChecklist(host, runtime, access) {
   const open = new Set();
   let model;
   let busy = false;
-  const reload = button("새로고침", () => read());
+  let historyDate;
+  let readVersion = 0;
+  const reload = button("새로고침", () => read(historyDate));
   reload.className = "cleaning-refresh";
   reload.setAttribute("aria-label", "새로고침");
   reload.title = "새로고침";
@@ -166,11 +175,18 @@ export function mountCleaningChecklist(host, runtime, access) {
   function setBusy(value) {
     busy = value;
     board.setAttribute("aria-busy", String(value));
-    for (const control of board.querySelectorAll("button, input")) control.disabled = value;
+    for (const control of board.querySelectorAll("button:not([data-day]), input")) control.disabled = value;
+    for (const control of board.querySelectorAll("[data-day]")) {
+      control.disabled = value || (control.dataset.day !== model.today && (!manager || control.dataset.day > model.today));
+    }
+  }
+  function writable() {
+    return !busy && alive() && !historyDate && model && model.date === model.today && model.date === seoulDay.format(Date.now());
   }
   function paint() {
     if (!alive() || !model) return;
-    day.textContent = model.today.replaceAll("-", ".");
+    const past = model.date !== model.today;
+    day.textContent = model.date.replaceAll("-", ".");
     const active = new Map(model.items.map(item => [item.id, item]));
     const todayByItem = new Map(model.items.map(item => [item.id, []]));
     const yesterdayByItem = new Map(model.items.map(item => [item.id, []]));
@@ -181,7 +197,9 @@ export function mountCleaningChecklist(host, runtime, access) {
     const items = model.items.map(item => ({ item, history: todayByItem.get(item.id), prior: yesterdayByItem.get(item.id) }));
     const done = items.filter(({ history }) => history[0]?.status === "done").length;
     const needs = items.filter(({ history }) => history[0]?.status === "needs-attention").length;
-    summary.textContent = `오늘 완료 ${done}/${items.length} · 기록 없음 ${items.length - done - needs} · 확인 필요 ${needs} · 한국시간`;
+    summary.textContent = past
+      ? `지난 기록 · 완료 ${done}곳 · 확인 필요 ${needs}곳 · 읽기 전용`
+      : `오늘 완료 ${done}/${items.length} · 기록 없음 ${items.length - done - needs} · 확인 필요 ${needs} · 한국시간`;
     const rank = record => record?.status === "needs-attention" ? 0 : record?.status === "done" ? 2 : 1;
     items.sort((a, b) => rank(a.history[0]) - rank(b.history[0]));
     if (manager) paintCatalog(active);
@@ -236,14 +254,17 @@ export function mountCleaningChecklist(host, runtime, access) {
         }
         card.append(actions, noteForm);
       }
-      const completionHistory = [...completions, ...prior];
+      const completionHistory = past ? history : [...completions, ...prior];
       if (completionHistory.length) {
         const detail = make("details");
-        detail.open = open.has(id);
-        detail.addEventListener("toggle", () => { if (detail.open) open.add(id); else open.delete(id); });
+        if (!past) {
+          detail.open = open.has(id);
+          detail.addEventListener("toggle", () => { if (detail.open) open.add(id); else open.delete(id); });
+        }
         const log = make("ul", null, "cleaning-history");
         log.append(...completionHistory.map(record => make("li", describe(record) + (record.itemLabel !== label ? ` · 당시 구역: ${record.itemLabel}` : ""))));
-        detail.append(make("summary", `완료기록 ${completionHistory.length}건 · ${manager ? "최근 2일" : "오늘"}`), log);
+        detail.append(make("summary", past ? `이날 기록 ${history.length}건` :
+          `완료기록 ${completionHistory.length}건 · ${manager ? "최근 2일" : "오늘"}`), log);
         card.append(detail);
       }
       return card;
@@ -297,7 +318,7 @@ export function mountCleaningChecklist(host, runtime, access) {
     catalog.append(panel);
   }
   async function changeCatalog(change) {
-    if (busy || !alive() || !manager || model?.date !== model?.today) return;
+    if (!manager || !writable()) return;
     setBusy(true);
     status("청소구역을 저장하는 중이에요.");
     let saved = false;
@@ -317,11 +338,11 @@ export function mountCleaningChecklist(host, runtime, access) {
     dutyRosterCleanup.get(host)?.();
     const { data } = await call({ action: "read" });
     if (!alive()) return false;
-    if (data.date !== data.today) throw new Error("Expected today's cleaning checklist");
+    if (data.date !== data.today || data.today !== seoulDay.format(Date.now())) throw new Error("Expected today's cleaning checklist");
     let previousRecords = [];
     let historyReady = true;
     if (manager) {
-      const date = previousDay(data.today);
+      const date = offsetDay(data.today, -1);
       try {
         const { data: previous } = await call({ action: "read", date });
         if (previous.today !== data.today || previous.date !== date || !Array.isArray(previous.records)) {
@@ -331,7 +352,7 @@ export function mountCleaningChecklist(host, runtime, access) {
       } catch {
         historyReady = false;
         // Keep a known-good readback on transient failures, without mixing calendar dates.
-        if (model?.today === data.today) previousRecords = model.previousRecords;
+        if (model?.date === data.today) previousRecords = model.previousRecords;
       }
     }
     if (!alive()) return false;
@@ -340,11 +361,57 @@ export function mountCleaningChecklist(host, runtime, access) {
     const { dutyRoster, ...checklist } = data;
     model = { ...checklist, previousRecords };
     paint();
-    if (isDutyRoster(dutyRoster)) mountDutyRoster(host, message, dutyRoster, alive);
+    if (isDutyRoster(dutyRoster)) mountDutyRoster(host, message, dutyRoster, {
+      today: data.today, manager, alive, select: read, rollover: () => read(),
+    });
     return historyReady;
   }
-  async function read() {
+  async function read(date) {
     if (busy || !alive()) return;
+    const today = seoulDay.format(Date.now());
+    const past = date && model?.today === today && date < today;
+    if (date && model?.today === today && (date > today || (past && !manager))) return;
+    const version = ++readVersion;
+    const switching = historyDate || past || model?.today !== today;
+    const restoreFocus = board.querySelector("[data-day]:focus") != null;
+    historyDate = past ? date : undefined;
+    if (switching) {
+      list.replaceChildren();
+      catalog.replaceChildren();
+      summary.textContent = "";
+      day.textContent = (historyDate || today).replaceAll("-", ".");
+      for (const pick of board.querySelectorAll("[data-day]")) {
+        pick.setAttribute("aria-pressed", String(pick.dataset.day === (historyDate || today)));
+      }
+    }
+    if (past) {
+      board.setAttribute("aria-busy", "true");
+      status("기록을 불러오는 중이에요.");
+      try {
+        const { data } = await call({ action: "read", date });
+        if (!alive() || version !== readVersion) return;
+        if (data.today !== today || data.date !== date || seoulDay.format(Date.now()) !== today ||
+            !Array.isArray(data.records)) throw new Error("Different checklist date");
+        // Past labels belong to the saved records, not today's editable catalog.
+        const areas = new Map();
+        const records = [...data.records].sort((a, b) => b.recordedAt - a.recordedAt);
+        for (const row of records) {
+          if (!row.itemId || !row.itemLabel || !Number.isFinite(row.recordedAt) ||
+              seoulDay.format(row.recordedAt) !== date || !["done", "needs-attention"].includes(row.status)) {
+            throw new Error("Invalid cleaning record");
+          }
+          if (!areas.has(row.itemId)) areas.set(row.itemId, { id: row.itemId, label: row.itemLabel, help: row.itemHelp });
+        }
+        model = { date, today, records, previousRecords: [], items: [...areas.values()] };
+        paint();
+        status(areas.size ? "" : "이날 등록된 청소 기록이 없어요.");
+      } catch {
+        if (alive() && version === readVersion) status("기록을 불러오지 못했어요. 새로고침해 주세요.", true);
+      } finally {
+        if (alive() && version === readVersion) board.setAttribute("aria-busy", "false");
+      }
+      return;
+    }
     setBusy(true);
     status("기록을 불러오는 중이에요.");
     try {
@@ -353,10 +420,15 @@ export function mountCleaningChecklist(host, runtime, access) {
     } catch {
       if (!alive()) return;
       status("기록을 불러오지 못했어요. 새로고침해 주세요.", true);
-    } finally { if (alive()) setBusy(false); }
+    } finally {
+      if (alive()) {
+        setBusy(false);
+        if (restoreFocus) board.querySelector('[aria-current="date"] button')?.focus({ preventScroll: true });
+      }
+    }
   }
   async function record(itemId, nextStatus, note) {
-    if (busy || !alive() || !model || model.date !== model.today || !model.items.some(item => item.id === itemId)) return;
+    if (!writable() || !model.items.some(item => item.id === itemId)) return;
     const request = pending.get(itemId) || { action: "record", date: model.date, itemId,
       status: nextStatus, note, revision: model.revision, requestId: crypto.randomUUID() };
     pending.set(itemId, request);
