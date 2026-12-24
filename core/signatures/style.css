@@ -1,0 +1,146 @@
+body {
+  margin: 0;
+  background: #f6f2e9;
+  color: #201e19;
+  font:
+    16px/1.6 "Apple SD Gothic Neo",
+    "Malgun Gothic",
+    "Noto Sans KR",
+    sans-serif;
+}
+.paper {
+  width: min(840px, 100%);
+  margin: 24px auto;
+  box-sizing: border-box;
+  background: white;
+  padding: clamp(16px, 4vw, 40px);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.paper * {
+  box-sizing: border-box;
+}
+.paper h1 {
+  font-size: 28px;
+  margin: 24px 0 12px;
+}
+.paper h2 {
+  font-size: 20px;
+  margin-top: 32px;
+}
+.paper a,
+.paper b,
+.paper strong {
+  color: #95331b;
+  font-weight: 700;
+}
+.paper button,
+.paper input {
+  border: 1px solid #958675;
+  border-radius: 4px;
+  background: white;
+  color: #201e19;
+  min-height: 44px;
+  font: inherit;
+  padding: 8px 12px;
+}
+.paper input:not([type="checkbox"]) {
+  width: 100%;
+  display: block;
+  margin-top: 4px;
+}
+.paper input[type="checkbox"] {
+  width: 22px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.paper button {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 15px;
+}
+.paper button:disabled {
+  opacity: 0.6;
+}
+.paper button.primary {
+  background: #ef4b23;
+  border-color: #ef4b23;
+  color: #110802;
+}
+.paper button[aria-pressed="true"] {
+  background: #201e19;
+  color: white;
+}
+.paper :focus-visible {
+  outline: 3px solid #2b62aa;
+  outline-offset: 2px;
+}
+.paper form,
+.paper nav,
+.paper .actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+#issue label {
+  flex: 1 1 190px;
+}
+.paper .row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  text-align: left;
+  padding: 16px 0;
+  border: 0;
+  border-bottom: 1px solid #d8d2c6;
+  border-radius: 0;
+}
+.paper .row:hover {
+  background: #fff7f1;
+}
+.paper #notice {
+  color: #95331b;
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 1;
+}
+.paper canvas {
+  width: 100%;
+  max-width: 480px;
+  border: 1px dashed #958675;
+  touch-action: none;
+  display: block;
+  margin-bottom: 8px;
+}
+.paper #document label {
+  display: block;
+  margin: 12px 0;
+}
+.paper[hidden],
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 580px) {
+  .paper {
+    margin: 0 auto;
+  }
+  .paper .row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .paper .row span:first-child {
+    grid-column: 1/-1;
+  }
+  .paper nav button {
+    padding: 8px;
+  }
+}
+
+.paper #terms img {
+  max-width: 100%;
+  height: auto;
+}
+
+.paper [hidden] { display: none !important; }

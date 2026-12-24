@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko" data-core-desk-theme>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64 128x128 256x256" href="../favicon.ico?v=20261011" />
+    <link rel="icon" type="image/png" sizes="16x16" href="../icons/favicon-16.png?v=20261011" />
+    <link rel="icon" type="image/png" sizes="32x32" href="../icons/favicon-32.png?v=20261011" />
+    <link rel="icon" type="image/png" sizes="192x192" href="../icons/archive-pilates-icon-192.png?v=20261011" />
+    <link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon.png?v=20261011" />
+    <link rel="manifest" href="../site.webmanifest?v=20261011" />
+    <title>전자서명 · ARCHIVE PILATES OPS</title>
+    <link rel="stylesheet" href="../assets/design-tokens.css" media="screen" />
+    <link rel="stylesheet" href="../assets/interface.css" />
+    <link rel="stylesheet" href="style.css" />
+    <link
+      rel="stylesheet"
+      href="../assets/core-desk-theme.css"
+      media="screen"
+    />
+    <script src="../firebase-config.js"></script>
+  </head>
+  <body>
+    <main class="paper">
+      <a href="../">← ARCHIVE PILATES OPS</a>
+      <h1>전자서명</h1>
+      <p id="notice" role="status"></p>
+      <p id="mode" hidden>자체 전자서명 문서만 표시합니다. 현재 신규 발급과 회원 발송은 중지되어 있습니다.</p>
+      <form id="issue" hidden>
+        <label
+          >원장 등록 ID<input
+            required
+            placeholder="원장 등록 ID"
+            name="key" /></label
+        ><button class="primary">발급 전 대조</button>
+      </form>
+      <section id="review"></section>
+      <h2>문서함</h2>
+      <input
+        type="search"
+        id="query"
+        aria-label="검색"
+        placeholder="주문번호 · 문서 ID · 표시 이름 검색"
+      />
+      <nav id="filters">
+        <button aria-pressed="true">전체</button><button>진행 중</button
+        ><button>완료</button><button>새로고침</button>
+      </nav>
+      <div id="rows"></div>
+      <section id="detail" tabindex="-1"></section>
+    </main>
+    <script type="module" src="admin.js"></script>
+  </body>
+</html>

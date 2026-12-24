@@ -1,3 +1,4 @@
+window.ARCHIVE_SIGN_ENABLED = location.hostname === "core.archivepilates.com";
 window.KANGSAIN_FIREBASE_CONFIG = {
   apiKey: "AIzaSyBhZrWWFgfBr-AIbESeOvD6qA2hHx4xNlQ",
   authDomain: "archive-pilates.firebaseapp.com",

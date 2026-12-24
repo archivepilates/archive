@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko" data-core-desk-theme>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64 128x128 256x256" href="../../favicon.ico?v=20261011" />
+    <link rel="icon" type="image/png" sizes="16x16" href="../../icons/favicon-16.png?v=20261011" />
+    <link rel="icon" type="image/png" sizes="32x32" href="../../icons/favicon-32.png?v=20261011" />
+    <link rel="icon" type="image/png" sizes="192x192" href="../../icons/archive-pilates-icon-192.png?v=20261011" />
+    <link rel="apple-touch-icon" sizes="180x180" href="../../icons/apple-touch-icon.png?v=20261011" />
+    <link rel="manifest" href="../../site.webmanifest?v=20261011" />
+    <link rel="stylesheet" href="../../assets/core-desk-theme.css" media="screen" />
+    <title>전자서명 · ARCHIVE PILATES</title>
+    <link rel="stylesheet" href="../style.css" />
+    <link rel="stylesheet" href="./inline.css" />
+  </head>
+  <body>
+    <main class="paper">
+      <b>ARCHIVE PILATES</b>
+      <h1>전자서명</h1>
+      <p role="status" id="notice"></p>
+      <section id="identity">
+        <p>
+          본인에게 발급된 전용 링크인지 확인해 주세요. 링크를 다른 사람에게
+          공유하지 마세요.
+        </p>
+        <p>
+          발급 후 24시간 이내에 열 수 있습니다. 문서를 열면 링크는 다시 사용할
+          수 없습니다. 15분 이내에 서명해 주세요. 링크 만료 시각이 더 빠르면
+          그때 종료됩니다.
+        </p>
+        <button id="request" class="primary">문서 확인하기</button>
+      </section>
+      <section id="document" hidden>
+        <div id="terms"></div>
+        <div id="fields"></div>
+        <label
+          ><input type="checkbox" id="privacy" />개인정보 수집·이용에
+          동의합니다.</label
+        >
+        <label
+          ><input type="checkbox" id="consent" />본인이며 위 내용대로
+          전자서명합니다.</label
+        >
+        <div id="pads"></div>
+        <div class="actions">
+          <button id="sign" class="primary">서명 완료</button
+          ><button id="withdraw">서명 거절</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="sign.js"></script>
+  </body>
+</html>

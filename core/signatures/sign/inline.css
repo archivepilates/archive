@@ -1,0 +1,127 @@
+.inline .form-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+.inline .form-hint {
+  font-size: 14px;
+  color: #645a4e;
+}
+.inline .roll {
+  overflow: auto;
+  border: 1px solid #d8d2c6;
+  margin: 12px 0;
+  background: white;
+}
+.inline .original {
+  position: relative;
+  aspect-ratio: 777/1100;
+  container-type: inline-size;
+}
+.inline .large .original {
+  min-width: 750px;
+}
+.inline .original > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.paper #document .original .slot {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0.45cqw;
+  white-space: nowrap;
+  font:
+    500 clamp(9px, 2cqw, 16px)/1.05 "Apple SD Gothic Neo",
+    sans-serif;
+  color: #201e19;
+}
+.paper #document .original input.slot,
+.paper #document .original button.slot {
+  background: #fff2e8;
+  border: 1px solid #d66c47;
+  border-radius: 3px;
+  cursor: pointer;
+  justify-content: center;
+  color: #712510;
+}
+.paper #document .original input.slot:focus {
+  font-size: 16px;
+  min-height: 36px;
+  min-width: min(44%, 270px);
+  background: white;
+  z-index: 2;
+}
+.original input::placeholder {
+  color: #95331b;
+  opacity: 1;
+}
+.original input[type="date"] {
+  appearance: none;
+}
+.paper #document .original .choices {
+  background: white;
+  gap: 1.4cqw;
+  padding: 0;
+  overflow: visible;
+}
+.paper #document .choices label {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: 0.45cqw;
+  cursor: pointer;
+  min-height: 100%;
+  font-size: clamp(9px, 2cqw, 16px);
+}
+.paper #document .choices input {
+  margin: 0;
+  min-height: 0;
+  width: clamp(12px, 2.4cqw, 19px);
+  height: clamp(12px, 2.4cqw, 19px);
+  padding: 0;
+  accent-color: #95331b;
+  cursor: pointer;
+}
+.paper #document .choices label:has(:checked) {
+  color: #95331b;
+  font-weight: bold;
+}
+.original button img {
+  width: 100%;
+  height: 100%;
+}
+.paper .ink-dialog {
+  max-width: min(520px, 94vw);
+  width: 100%;
+  padding: 16px;
+  border: none;
+  border-radius: 8px;
+  color: #201e19;
+}
+.ink-dialog::backdrop {
+  background: #201e19aa;
+}
+.paper .ink-dialog h2 {
+  margin: 0 0 16px;
+}
+.paper .ink-dialog button {
+  margin: 0 4px 4px 0;
+}
+.paper .ink-dialog p {
+  font-size: 14px;
+  margin-bottom: 0;
+}
+.paper .ink-dialog canvas {
+  aspect-ratio: 3/1;
+}
+.paper #notice:empty {
+  display: none;
+}
