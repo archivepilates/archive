@@ -46,7 +46,7 @@ function extractGuardChain(name) {
         assert.equal(first.expression.left.getText(processor), node.variableDeclaration.name.text);
         const guards = statements.slice(0, statements.indexOf(first));
         assert.deepEqual(guards.map(s => ts.isIfStatement(s) && s.expression.getText(processor)), [
-          ...(name === "processAlimtalkQueue" ? [] : ["err instanceof LongAbsenceHoldingBlock"]),
+          ...(name === "processAlimtalkQueue" ? [] : ["acceptedReportId", "recoveringReport && isMemberDispatchDeferred(err)", "err instanceof LongAbsenceHoldingBlock"]),
           "err instanceof TicketExpiryTransportBlocked || err instanceof TicketNoticeNativeTransportBlocked", "err instanceof InstructorOrderAttendeePreflightError",
           "err instanceof MemberDispatchRequestBlockedError", "isMemberDispatchDeferred(err)",
         ]);
@@ -61,9 +61,11 @@ function extractGuardChain(name) {
   return catches[0];
 }
 
+const single = processor.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "processAlimtalkCandidateOutcome");
+assert.match(single.getText(processor), /return processClaimedCandidateOutcome\(claimed, readNative\)/);
 const entrypoints = [
   { name: "processAlimtalkQueue", bulk: true },
-  { name: "processAlimtalkCandidateOutcome", bulk: false },
+  { name: "processClaimedCandidateOutcome", bulk: false },
 ].map((entry) => {
   const { binding, branch } = extractGuardChain(entry.name);
   // The marker represents generic fallback, not the production fallback's writes.
@@ -99,6 +101,7 @@ function harness(entry, helperOutcome, patches = [{}]) {
   const db = new Proxy({}, { get() { assert.fail("entrypoint must not access Firebase directly"); } });
   const nowTimestamp = () => assert.fail("only the deferral helper may create timestamps");
   const execute = runInNewContext(entry.code, {
+    acceptedReportId: undefined, recoveringReport: false,
     LongAbsenceHoldingBlock: class extends Error {},
     TicketExpiryTransportBlocked: class extends Error {},
     TicketNoticeNativeTransportBlocked: class extends Error {},
