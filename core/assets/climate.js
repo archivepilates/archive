@@ -28,8 +28,9 @@ const valueLabel = value => typeof value === "boolean" ? value ? "켜짐" : "꺼
   : value == null ? "미확인" : Object.hasOwn(OPTIONS, value) ? OPTIONS[value] : String(value);
 const powerPair = control => control.field === "power" && control.kind === "enum" && control.values.length === 2
   ? [["POWER_ON", "POWER_OFF"], ["ON", "OFF"], ["on", "off"]].find(pair => pair.every(value => control.values.includes(value))) : null;
-const timeLabel = value => iso(value) ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul",
-  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(value)) : "미확인";
+const timeFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul",
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const timeLabel = value => iso(value) ? timeFormat.format(new Date(value)) : "미확인";
 
 export function validClimateControl(control) {
   if (!control || !Object.hasOwn(FIELDS, control.field)) return false;
@@ -72,13 +73,30 @@ export function climateDevice(device) {
     pendingCommand: device.pendingCommand ? { commandId: device.pendingCommand.commandId, status: device.pendingCommand.status } : null };
 }
 
-export function climateSnapshot(data, requestedIds) {
+export function climateSnapshot(data, requestedIds, previous) {
   if (!iso(data?.checkedAt) || !Array.isArray(data?.devices) || data.devices.length > 8
     || data.partial !== undefined && typeof data.partial !== "boolean") throw new Error("invalid-snapshot");
   const devices = data.devices.map(climateDevice);
   if (new Set(devices.map(device => device.deviceId)).size !== devices.length) throw new Error("duplicate-device");
-  if (data.partial && (!requestedIds?.length || devices.some(device => !requestedIds.includes(device.deviceId)))) throw new Error("unexpected-partial-device");
+  if (data.partial && (!requestedIds?.length || devices.length !== requestedIds.length
+    || devices.some(device => !requestedIds.includes(device.deviceId)))) throw new Error("unexpected-partial-device");
+  if (previous) {
+    // Even a legacy, unflagged response to a targeted call must account for the other cards.
+    const incoming = new Map(devices.map(device => [device.deviceId, device]));
+    if (requestedIds && !data.partial && previous.devices.some(item => !incoming.has(item.deviceId))) throw new Error("incomplete-full-read");
+    if ((previous.checkedAt && Date.parse(data.checkedAt) < Date.parse(previous.checkedAt))
+      || previous.devices.some(item => incoming.has(item.deviceId)
+        && Date.parse(incoming.get(item.deviceId).checkedAt) < Date.parse(item.checkedAt))) throw new Error("stale-read");
+  }
   return { checkedAt: data.checkedAt, devices, partial: data.partial === true };
+}
+
+function climateCount(devices) {
+  const confirmed = devices.filter(device => device.available && !device.errorCode
+    && ["POWER_ON", "ON", "on", "POWER_OFF", "OFF", "off"].includes(device.values.power));
+  const on = confirmed.filter(device => ["POWER_ON", "ON", "on"].includes(device.values.power)).length;
+  const unknown = devices.length - confirmed.length;
+  return `${devices.length}대 · 운전 ${on}${unknown ? ` · 미확인 ${unknown}` : ""}`;
 }
 
 function currentRuntime() {
@@ -104,6 +122,10 @@ export function mountClimate(root, getRuntime = currentRuntime) {
   let mutationEpoch = 0, live;
   const writes = new Set(), cards = new Map();
   let devices = [], locks = new Map(), messages = new Map(), checkedAt = null, trusted = false;
+  let partialRead = false, readStatus = true;
+  let firstRead = true, waitingForRead = false;
+  // A successful targeted read cannot clear a failed whole read or an unrelated failure.
+  const failedReads = new Set();
   const expanded = new Set();
   let watchedRuntime, unsubscribe;
   let parentDoc;
@@ -114,10 +136,14 @@ export function mountClimate(root, getRuntime = currentRuntime) {
     return node;
   };
   // Only locally bundled icon markup is parsed; device data always uses textContent.
+  const icons = new Map();
   function iconNode(name) {
-    const icon = doc.createElement("template");
-    icon.innerHTML = uiIcon(name);
-    return icon.content.cloneNode(true);
+    if (!icons.has(name)) {
+      const icon = doc.createElement("template");
+      icon.innerHTML = uiIcon(name);
+      icons.set(name, icon.content);
+    }
+    return icons.get(name).cloneNode(true);
   }
   refresh.replaceChildren(iconNode("refresh-cw"));
   bulkOff.replaceChildren(iconNode("power"), text("span", "전체 끄기"));
@@ -146,14 +172,20 @@ export function mountClimate(root, getRuntime = currentRuntime) {
   }
   const same = (a, b) => Boolean(a && b && a.runtime === b.runtime && a.user === b.user && a.uid === b.uid
     && a.role === b.role && a.staffId === b.staffId);
-  function notice(message, error = false) { status.textContent = message; status.dataset.error = String(error); }
+  function notice(message, error = false, fromRead = false) {
+    readStatus = fromRead;
+    if (status.textContent !== message) status.textContent = message;
+    status.dataset.error = String(error);
+  }
   function clear() {
     live?.dispose(); live = undefined;
     generation++; reading = false; batchBusy = false; writes.clear(); cards.clear();
     devices = []; locks.clear(); messages.clear(); expanded.clear(); checkedAt = null; trusted = false;
+    partialRead = false; failedReads.clear();
+    firstRead = true; waitingForRead = false;
     list.replaceChildren(); checked.textContent = "조회 전"; checked.removeAttribute("datetime"); count.textContent = "기기 —";
     bulkOff.disabled = true; bulkResult.replaceChildren(); bulkResult.hidden = true;
-    notice(""); root.setAttribute("aria-busy", "false"); refresh.disabled = true;
+    notice("", false, true); root.setAttribute("aria-busy", "false"); refresh.disabled = true;
   }
   function watch(runtime) {
     if (watchedRuntime === runtime) return;
@@ -206,7 +238,9 @@ export function mountClimate(root, getRuntime = currentRuntime) {
       if (snapshot.devices.some(device => !previous.some(item => item.deviceId === device.deviceId))) throw new Error("unknown-partial-device");
       const incoming = new Map(snapshot.devices.map(device => [device.deviceId, device]));
       devices = previous.map(device => incoming.get(device.deviceId) || device);
-    } else { devices = snapshot.devices; checkedAt = snapshot.checkedAt; trusted = true; }
+      for (const id of incoming.keys()) failedReads.delete(id);
+    } else { devices = snapshot.devices; checkedAt = snapshot.checkedAt; trusted = true; failedReads.clear(); }
+    partialRead = snapshot.partial;
     for (const device of devices) {
       if (device.pendingCommand && !locks.has(device.deviceId)) locks.set(device.deviceId, { ...device.pendingCommand, canAcknowledge: false });
     }
@@ -217,13 +251,17 @@ export function mountClimate(root, getRuntime = currentRuntime) {
   }
   async function load(ids, background = false) {
     if (!active || reading || batchBusy || writes.size || !same(active, session()) || root.hidden
-      || doc.visibilityState === "hidden" || parentDoc?.visibilityState === "hidden") return null;
+      || doc.visibilityState === "hidden" || parentDoc?.visibilityState === "hidden"
+      || (waitingForRead && !background)) return null;
     const requestedIds = Array.isArray(ids) ? [...new Set(ids)].filter(id => devices.some(device => device.deviceId === id)).slice(0, 8) : undefined;
     if (requestedIds && !requestedIds.length) return null;
     const request = { session: active, generation, epoch: mutationEpoch };
     const ownerLive = live;
-    reading = true; ownerLive?.started(requestedIds); render();
-    if (!background) notice("조회 중");
+    const initial = firstRead, recovery = waitingForRead;
+    firstRead = false; waitingForRead = false;
+    reading = true; ownerLive?.started(requestedIds);
+    if (!background || !checkedAt) notice(checkedAt ? "갱신 중" : "기기 조회 중", false, true);
+    renderSummary();
     let success = null;
     try {
       const data = await call(request, "getCoreAirConditioners", requestedIds ? { deviceIds: requestedIds } : {});
@@ -231,16 +269,27 @@ export function mountClimate(root, getRuntime = currentRuntime) {
       if (request.epoch !== mutationEpoch || background && (doc.visibilityState === "hidden" || parentDoc?.visibilityState === "hidden" || root.hidden)) {
         ownerLive?.requestFull(); return null;
       }
-      adopt(climateSnapshot(data, requestedIds)); success = true;
-      if (!background || status.textContent === READ_ERROR) notice(devices.length ? "조회 완료" : "연결된 기기 없음");
+      adopt(climateSnapshot(data, requestedIds, { devices, checkedAt })); success = true;
+      if (readStatus && !failedReads.size) notice(devices.length ? "조회 완료" : "연결된 기기 없음", false, true);
       return true;
-    } catch {
-      success = false;
-      if (current(request)) {
+    } catch (error) {
+      if (current(request) && request.epoch === mutationEpoch) {
+        if (initial && !requestedIds && error?.details?.code === "rate_limited"
+          && ["functions/resource-exhausted", "resource-exhausted"].includes(error.code)) {
+          // Re-entry shares the server's UID guard. Use the live watcher's single
+          // full-read slot (10.25 s after completion), including on focus/resume.
+          waitingForRead = true;
+          notice("조회 간격 제한 · 잠시 후 자동 확인", false, true);
+          ownerLive.requestFull();
+          return null;
+        }
+        for (const id of requestedIds || [null]) failedReads.add(id);
         if (!background) trusted = false;
-        notice(READ_ERROR, true);
+        notice(READ_ERROR, true, true);
       }
-      return false;
+      success = false;
+      // Keep normal polling/backoff, without re-queuing a second recovery.
+      return recovery ? null : false;
     } finally {
       if (current(request)) { reading = false; render(); ownerLive?.finished(success, requestedIds); }
     }
@@ -434,24 +483,36 @@ export function mountClimate(root, getRuntime = currentRuntime) {
     } else list.append(card);
     cards.set(deviceId, { node: previous || card, key });
   }
+  function renderSummary() {
+    refresh.disabled = reading || waitingForRead || batchBusy || writes.size > 0 || !active;
+    root.setAttribute("aria-busy", String(reading || batchBusy || writes.size > 0));
+    const failed = failedReads.size > 0;
+    const scope = failed ? "이전 조회" : partialRead ? "일부 갱신 · 전체 조회" : "전체 조회";
+    checked.textContent = checkedAt ? `${scope} ${timeLabel(checkedAt)}` : waitingForRead ? "조회 대기" : failed ? "조회 실패" : "조회 전";
+    if (checkedAt) checked.dateTime = checkedAt;
+    count.textContent = !checkedAt ? "기기 —" : climateCount(devices);
+    bulkOff.disabled = batchBusy || writes.size > 0 || reading && !devices.length || !trusted || !devices.length;
+  }
   function render() {
     const focused = doc.activeElement;
-    refresh.disabled = reading || batchBusy || writes.size > 0 || !active;
-    root.setAttribute("aria-busy", String(reading || batchBusy || writes.size > 0));
-    checked.textContent = checkedAt ? `조회 ${timeLabel(checkedAt)}` : "조회 전";
-    if (checkedAt) checked.dateTime = checkedAt;
-    count.textContent = `${devices.length}대 · 운전 ${devices.filter(device => ["POWER_ON", "ON", "on"].includes(device.values.power)).length}`;
-    bulkOff.disabled = batchBusy || writes.size > 0 || reading && !devices.length || !trusted || !devices.length;
+    renderSummary();
     for (const [id, entry] of cards) if (!devices.some(device => device.deviceId === id)) { entry.node.remove(); cards.delete(id); }
-    list.querySelectorAll(":scope > .climate-empty").forEach(node => node.remove());
     devices.forEach((device, index) => {
       const on = ["POWER_ON", "ON", "on"].includes(device.values.power);
       const off = ["POWER_OFF", "OFF", "off"].includes(device.values.power);
       const healthy = device.available && !device.errorCode;
       const writing = writes.has(device.deviceId) || batchBusy;
       const disabled = writing || reading && !devices.length || !trusted || !healthy || locks.has(device.deviceId);
-      const key = JSON.stringify([index, device, disabled, writing, locks.get(device.deviceId), messages.get(device.deviceId)]);
-      if (cards.get(device.deviceId)?.key === key) return;
+      const { checkedAt: observedAt, ...state } = device;
+      const key = JSON.stringify([index, state, disabled, writing, locks.get(device.deviceId), messages.get(device.deviceId)]);
+      const existing = cards.get(device.deviceId);
+      if (existing?.key === key) {
+        // A new observation alone doesn't require rebuilding the controls or moving focus.
+        const meta = existing.node.querySelector(".climate-device-meta");
+        const label = `확인 ${timeLabel(observedAt)}`;
+        if (meta.textContent !== label) meta.textContent = label;
+        return;
+      }
       const card = text("article", "", "climate-device"); card.dataset.testid = `climate-device-${index}`;
       card.dataset.power = healthy ? on ? "on" : off ? "off" : "unknown" : "unavailable";
       card.dataset.writing = String(writing); card.setAttribute("aria-busy", String(writing));
@@ -537,7 +598,6 @@ export function mountClimate(root, getRuntime = currentRuntime) {
       anchor = card.nextElementSibling;
     }
     if (focused?.isConnected && list.contains(focused) && doc.activeElement !== focused && !focused.disabled) focused.focus({ preventScroll: true });
-    if (!devices.length) list.append(text("p", reading ? "기기 조회 중" : "연결된 기기 없음", "climate-empty"));
   }
   const observer = new win.MutationObserver(accessChanged);
   observer.observe(doc.documentElement, { attributes: true, childList: true, subtree: true,

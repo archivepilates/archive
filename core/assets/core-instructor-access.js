@@ -887,6 +887,10 @@ export async function renderInstructorCore(runtime, session, view = {}) {
       hadMain: dashboard.classList.contains("main") };
     // Move the original main, not the operator shell, into a non-main instructor container.
     dashboard.classList.remove("main");
+    // The full entry page already supplies the same center links inside the moved dashboard.
+    if (dashboard.querySelector(":scope > nav[data-core-center-nav]")) {
+      root.querySelector(".cia-main > nav[data-core-center-nav]")?.remove();
+    }
     content.append(dashboard);
     const { mountClimate } = await import("./climate.js");
     if (generation !== ticket || activeSession?.session !== session || !content.isConnected

@@ -16,8 +16,8 @@ const appSource = await read("core/assets/app.js");
 const liveSource = await read("core/assets/climate-live.js");
 const sandbox = {};
 vm.runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/^export /gm, "")
-  + "\nglobalThis.api = { validClimateControl, validClimateValue, climateDevice, climateSnapshot };", sandbox);
-const { validClimateControl, validClimateValue, climateDevice, climateSnapshot } = sandbox.api;
+  + "\nglobalThis.api = { validClimateControl, validClimateValue, climateDevice, climateSnapshot, climateCount };", sandbox);
+const { validClimateControl, validClimateValue, climateDevice, climateSnapshot, climateCount } = sandbox.api;
 const clone = value => JSON.parse(JSON.stringify(value));
 const device = () => ({ deviceId: "synthetic-ac-1", name: "합성 공간 A", model: "가상 모델", checkedAt: "2026-10-21T03:00:00.000Z",
   version: "fixture-v1", available: true, errorCode: null, pendingCommand: null,
@@ -50,6 +50,10 @@ test("navigation and command search replace video entry without removing video s
 
 test("shell, explicit mount, runtime and command boundaries", () => {
   assert.match(html, /data-firestore-dashboard data-climate-dashboard hidden/);
+  for (const file of ["climate.js", "climate-live.js"]) {
+    assert.ok(html.includes(`<link rel="modulepreload" href="../assets/${file}"`));
+    assert.ok(!html.includes(`<script type="module" src="../assets/${file}"`));
+  }
   assert.deepEqual(missingCoreMenu("core/climate/index.html", html), []);
   const styles = [...html.matchAll(/href="([^\"]+\.css)"/g)].map(match => match[1]);
   assert.equal(styles.at(-1), "../assets/interface.css");
@@ -105,6 +109,28 @@ test("partial snapshots require requested IDs, reject malformed flags and duplic
   assert.equal(climateSnapshot(snapshot()).partial, false);
 });
 
+test("targeted reads must cover the requested set without replacing unrelated cards or regressing timestamps", () => {
+  const previous = snapshot();
+  previous.devices.push({ ...device(), deviceId: "synthetic-ac-2" });
+  const ids = previous.devices.map(item => item.deviceId);
+  const part = { ...snapshot(), partial: true };
+  assert.throws(() => climateSnapshot(part, ids, previous), /unexpected-partial/);
+  assert.throws(() => climateSnapshot({ ...part, devices: [] }, ids.slice(0, 1), previous), /unexpected-partial/);
+  assert.throws(() => climateSnapshot(snapshot(), ids.slice(0, 1), previous), /incomplete-full/);
+  assert.throws(() => climateSnapshot({ ...previous, checkedAt: "2026-10-21T02:59:59Z" }, undefined, previous), /stale-read/);
+  assert.equal(climateSnapshot(part, ids.slice(0, 1), previous).partial, true);
+  part.devices[0].checkedAt = "2026-10-21T02:59:59Z";
+  assert.throws(() => climateSnapshot(part, ids.slice(0, 1), previous), /stale-read/);
+  assert.equal(climateSnapshot(previous, ids.slice(0, 1), previous).devices.length, 2);
+});
+
+test("only available devices with confirmed power count as running", () => {
+  const current = device();
+  assert.equal(climateCount([]), "0대 · 운전 0");
+  assert.equal(climateCount([current, { ...current, available: false }, { ...current, errorCode: "offline" },
+    { ...current, values: {} }, { ...current, values: { power: "OFF" } }]), "5대 · 운전 1 · 미확인 3");
+});
+
 // Synthetic runtime only. No Firebase module, authentication service, credential or device network is used.
 function bootstrap(data) {
   const f = window.__fixture = { data, calls: [], listeners: new Set(), hold: null, release: null,
@@ -133,6 +159,7 @@ function bootstrap(data) {
       if (name === "getCoreAccessSession") return { data: { role: f.accessRole, staffName: "합성 운영자",
         staffId: f.staffId === undefined ? "fixture-staff" : f.staffId, mustChangePassword: f.mustChangePassword ?? false } };
       if (name === "getCoreAirConditioners") {
+        if (f.readError) throw Object.assign(new Error("synthetic-read-error"), f.readError);
         if (f.enforceReadCooldowns) {
           const reads = f.calls.filter(call => call.name === name), previous = reads.at(-2);
           if (previous && reads.at(-1).at - previous.at < (payload.deviceIds ? 2000 : 10000)) {
@@ -460,6 +487,28 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       for (const dir of [-1, 1]) assert.equal(await temperatureButton(page, dir).isDisabled(), true);
     }));
 
+    await t.test("a slow or failed first read never claims zero devices; only verified empty results do", () => withPage(async page => {
+      await page.evaluate(() => {
+        document.documentElement.dataset.coreAccess = "manager";
+        window.__fixture.hold = "getCoreAirConditioners";
+        window.__mount();
+      });
+      const count = page.locator("[data-climate-count]");
+      const status = page.locator("[data-climate-status]");
+      assert.equal(await count.textContent(), "기기 —");
+      assert.match(await status.textContent(), /조회 중/);
+      assert.equal(await page.locator("[data-climate-bulk-off]").isDisabled(), true);
+      await page.evaluate(() => { window.__fixture.failRead = true; window.__fixture.release(); }); await idle(page);
+      assert.equal(await count.textContent(), "기기 —");
+      assert.match(await status.textContent(), /조회하지 못/);
+      assert.doesNotMatch(await page.locator("[data-climate-dashboard]").textContent(), /연결된 기기 없음/);
+      await page.evaluate(() => { window.__fixture.failRead = false; window.__fixture.data.devices = []; });
+      await page.getByRole("button", { name: "새로고침", exact: true }).click(); await idle(page);
+      assert.equal(await count.textContent(), "0대 · 운전 0");
+      assert.equal(await status.textContent(), "연결된 기기 없음");
+      assert.equal((await calls(page, "operatorControlCoreAirConditioner")).length, 0);
+    }));
+
     await t.test("typed controls issue one exact command without frontend preflight", () => withPage(async page => {
       await mount(page);
       assert.equal(await page.getByRole("checkbox", { name: "전원", exact: true }).count(), 0);
@@ -690,6 +739,7 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
         const sizes = await page.getByTestId("climate-device-0").evaluate(node => [...node.parentElement.children].map(card => card.getBoundingClientRect().height));
         assert.equal(sizes.length, 8);
         assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${width}px collapsed heights: ${sizes}`);
+        assert.ok(Math.max(...sizes) <= 200, `${width}px compact cards: ${sizes}`);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
         await page.screenshot({ path: join(screenshotDir, `climate-eight-${width}.png`), fullPage: true });
       }
@@ -699,7 +749,7 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       assert.ok(await card.evaluate(node => node.getBoundingClientRect().height) > collapsed);
     }));
 
-    const clockMount = async (page, healthy = false) => {
+    const clockMount = async (page, healthy = false, initialError = null) => {
       await page.clock.install({ time: new Date("2026-10-21T03:00:00Z") });
       await page.clock.pauseAt(new Date("2026-10-21T03:00:01Z"));
       await eightDevices(page);
@@ -707,7 +757,13 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
         { id: "receiver-status", data: { connected: true, updatedAt: new Date().toISOString() } },
         { id: "initial", data: { deviceId: "synthetic-eight-0", revision: 0 } },
       ]; });
-      await mount(page);
+      if (!initialError) return mount(page);
+      await page.evaluate(error => {
+        window.__fixture.readError = error;
+        document.documentElement.dataset.coreAccess = "manager";
+        window.__mount();
+      }, initialError);
+      await idle(page);
     };
     const advance = async (page, milliseconds) => { await page.clock.runFor(milliseconds); await page.evaluate(() => Promise.resolve()); };
     const readCalls = page => calls(page, "getCoreAirConditioners");
@@ -715,6 +771,57 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
       document.dispatchEvent(new Event("visibilitychange"));
     }, value);
+
+    const readLimit = { code: "functions/resource-exhausted", details: { code: "rate_limited" } };
+    await t.test("clock: quick re-entry coalesces one delayed full read, never controls or zero devices", () => withPage(async page => {
+      await clockMount(page, true, readLimit);
+      assert.equal(await page.locator("[data-climate-count]").textContent(), "기기 —");
+      assert.equal(await page.locator("[data-climate-checked]").textContent(), "조회 대기");
+      assert.match(await page.locator("[data-climate-status]").textContent(), /자동 확인/);
+      assert.equal(await page.locator("[data-climate-status]").getAttribute("data-error"), "false");
+      assert.equal(await page.locator("[data-climate-dashboard] button:enabled").count(), 0);
+      await page.evaluate(() => {
+        const f = window.__fixture;
+        f.readError = null; f.enforceReadCooldowns = true; f.hold = "getCoreAirConditioners";
+        for (let i = 0; i < 4; i++) window.dispatchEvent(new Event("focus"));
+      });
+      await advance(page, 10249); assert.equal((await readCalls(page)).length, 1);
+      await advance(page, 1);
+      const reads = await readCalls(page);
+      assert.equal(reads.length, 2);
+      assert.equal(reads[1].at - reads[0].at, 10250);
+      assert.deepEqual(reads[1].payload, {});
+      await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.__fixture.release(); });
+      await idle(page); await advance(page, 20000);
+      assert.equal(await page.locator(".climate-device").count(), 8);
+      assert.equal(await page.locator("[data-climate-status]").textContent(), "조회 완료");
+      assert.equal(await page.evaluate(() => window.__fixture.calls.length), 2);
+    }));
+
+    await t.test("clock: a second limit stops the one-shot recovery, generic quota failures never opt in", () => withPage(async page => {
+      await clockMount(page, true, readLimit);
+      await advance(page, 10250); await advance(page, 30000);
+      assert.equal((await readCalls(page)).length, 2);
+      assert.equal(await page.locator("[data-climate-checked]").textContent(), "조회 실패");
+      assert.equal(await page.locator("[data-climate-bulk-off]").isDisabled(), true);
+      await page.evaluate(() => {
+        window.__fixture.readError = { code: "functions/resource-exhausted" };
+        window.__fixture.auth("another-fixture-user");
+      });
+      await advance(page, 10250);
+      assert.equal((await readCalls(page)).length, 3);
+      assert.equal(await page.locator("[data-climate-checked]").textContent(), "조회 실패");
+    }));
+
+    await t.test("clock: quick re-entry recovery pauses when hidden and is discarded on sign out", () => withPage(async page => {
+      await clockMount(page, false, readLimit);
+      await visibility(page, "hidden"); await advance(page, 12000);
+      assert.equal((await readCalls(page)).length, 1);
+      await page.evaluate(() => window.__fixture.auth(null));
+      await visibility(page, "visible"); await advance(page, 60000);
+      assert.equal(await page.evaluate(() => window.__fixture.calls.length), 1);
+      assert.equal(await page.locator("[data-climate-dashboard]").isVisible(), false);
+    }));
 
     await t.test("clock: missing receiver polls at 15 seconds, hidden pauses/unsubscribes, resume/focus obey full cooldown without catchup", () => withPage(async page => {
       await clockMount(page);
@@ -747,6 +854,21 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       assert.equal((await calls(page, "operatorControlCoreAirConditioner")).length, 0);
     }));
 
+    await t.test("clock: a timestamp-only poll updates proof without rebuilding the eight controls", () => withPage(async page => {
+      await clockMount(page);
+      await page.evaluate(() => {
+        window.__buttons = [...document.querySelectorAll(".climate-power")];
+        const data = window.__fixture.data;
+        data.checkedAt = "2026-10-21T03:00:16Z";
+        data.devices.forEach(item => { item.checkedAt = data.checkedAt; });
+      });
+      await advance(page, 15000); await idle(page);
+      assert.equal((await readCalls(page)).length, 2);
+      assert.equal(await page.evaluate(() => window.__buttons.filter(button => button.isConnected).length), 8);
+      assert.match(await page.locator(".climate-device-meta").first().textContent(), /12:00:16/);
+      assert.equal((await calls(page, "operatorControlCoreAirConditioner")).length, 0);
+    }));
+
     await t.test("clock: baseline ignored, signals coalesce for 350ms and targeted reads merge without event values, drops or false whole timestamp", () => withPage(async page => {
       await clockMount(page, true);
       await advance(page, 2000);
@@ -773,6 +895,7 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       assert.equal(await page.getByTestId("climate-device-0").evaluate(n => n.querySelector(".climate-indoor dd").textContent), "22°C");
       assert.equal(await page.getByRole("heading", { level: 2 }).count(), 9);
       assert.match(await page.getByRole("time").textContent(), /12:00:00/);
+      assert.match(await page.getByRole("time").textContent(), /일부 갱신/);
       await page.evaluate(() => window.__fixture.signals([
         { id: "duplicate", data: { deviceId: "synthetic-eight-0", revision: 2 } },
         { id: "duplicate-b", data: { deviceId: "synthetic-eight-1", revision: 1 } },
@@ -849,6 +972,32 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       assert.deepEqual(await status(), { text: "조회 완료", error: "false" });
       assert.match(await page.getByRole("time").textContent(), /12:05:00/, "partial recovery must not advance whole timestamp");
       assert.equal(await page.getByTestId("climate-device-0").evaluate(node => node.querySelector(".climate-indoor dd").textContent), "21°C");
+      assert.equal((await calls(page, "operatorControlCoreAirConditioner")).length, 0);
+    }));
+
+    await t.test("clock: a partial read after a failed full refresh cannot clear the error or re-enable controls", () => withPage(async page => {
+      await clockMount(page, true);
+      await page.evaluate(() => {
+        window.__fixture.failRead = true;
+        document.querySelector("[data-climate-refresh]").click();
+      });
+      await idle(page);
+      await page.evaluate(() => {
+        const f = window.__fixture; f.failRead = false;
+        f.data.checkedAt = "2026-10-21T03:00:16Z";
+        f.signals([
+          { id: "receiver-status", data: { connected: true, updatedAt: new Date().toISOString() } },
+          { id: "a", data: { deviceId: "synthetic-eight-0", revision: 1 } },
+        ]);
+      });
+      await advance(page, 15000); await idle(page);
+      assert.deepEqual((await readCalls(page)).at(-1).payload, { deviceIds: ["synthetic-eight-0"] });
+      assert.equal(await page.locator("[data-climate-status]").getAttribute("data-error"), "true");
+      assert.match(await page.getByRole("time").textContent(), /이전 조회.*12:00:00/);
+      assert.equal(await page.locator(".climate-power").first().isDisabled(), true);
+      await advance(page, 45000); await idle(page);
+      assert.equal(await page.locator("[data-climate-status]").getAttribute("data-error"), "false");
+      assert.equal(await page.locator(".climate-power").first().isEnabled(), true);
       assert.equal((await calls(page, "operatorControlCoreAirConditioner")).length, 0);
     }));
 
@@ -1106,6 +1255,7 @@ test("synthetic browser lifecycle, commands, auth integration and responsive QA"
       assert.ok((await heading.innerText()).trim());
       // The center submenu is shared; only the manager has a full operator sidebar.
       const dashboard = frame.locator("main[data-climate-dashboard]");
+      assert.equal(await frame.getByRole("navigation", { name: "센터관리 업무" }).count(), 1);
       await checkMenuLinks(dashboard, origin, ["center-management", "climate"]);
       assert.equal(await dashboard.locator('[data-core-center-nav] a[aria-current="page"]').evaluate(node => node.href),
         origin + "/core/climate/");
