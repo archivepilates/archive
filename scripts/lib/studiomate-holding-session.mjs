@@ -4,6 +4,7 @@ import { readOpenHoldingTicket } from "./studiomate-holding-reader.mjs";
 import { captureStudioMateNativeApiClient } from "./studiomate-native-contract-source.mjs";
 import { holdingDetailEvidence, readHoldingBinding } from "./holding-native-binding.mjs";
 import { calculateLiveHolding } from "./holding-notice-live-readback.mjs";
+import { historicalReviewEvidence } from "./holding-review-notifications.mjs";
 
 export async function readHoldingTicketPage(page, { memberId, ticketName, profile, requireBinding = false, onReviewEvidence, readRegularProducts }) {
   if (!/^[1-9]\d*$/.test(memberId) || typeof ticketName !== "string" || !ticketName.trim())
@@ -44,7 +45,14 @@ export async function readHoldingTicketPage(page, { memberId, ticketName, profil
     if (evidence) onReviewEvidence?.(evidence.incident, evidence.nativeIdentity);
     const client = await captureStudioMateNativeApiClient(page);
     const { gradeProductHash, blueGradeVerified, ...proof } = await readHoldingBinding(client, profile, ticketName, today, {
-      requireBinding: bind, detail: ticket, evidence, readRegularProducts,
+      requireBinding: bind, detail: ticket, evidence, readRegularProducts, observedName: memberName,
+    }).catch(error => {
+      // Never return a usable binding on failure, including on the last pre-send read.
+      if (onReviewEvidence && evidence && !ambiguous) {
+        const review = historicalReviewEvidence(error, raw, evidence);
+        if (review) Object.defineProperty(error, "holdingReview", { value: review });
+      }
+      throw error;
     });
     // Compare this transient proof at dispatch without changing existing claim keys or binding hashes.
     if (gradeProductHash) raw.gradeProductHash = gradeProductHash;
