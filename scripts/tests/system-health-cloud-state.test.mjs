@@ -88,7 +88,8 @@ test("retired schedulers require explicit retirement policy and a 404, never a m
 test("sync exports and ownership retire only the three schedulers and preserve other entrypoints", () => {
   const source = readFileSync(new URL("../../firebase/kangsain-functions/functions/src/exports/sync.ts", import.meta.url), "utf8");
   const manifest = JSON.parse(readFileSync(new URL("../../firebase/codebase-boundaries.json", import.meta.url), "utf8"));
-  const remaining = ["scheduledProcessContactSyncJobs", "queueStaffContactSync", "scheduledCreateParkingDiscountJobs",
+  const remaining = ["scheduledProcessContactSyncJobs", "queueStaffContactSync",
+    "scheduledObserveParkingRecheck", "scheduledBusinessMemberMetrics", "scheduledCreateParkingDiscountJobs",
     "syncDashboardNow", "adminSyncLecturesRange", "adminSyncManagerStaffs", "adminPollManagerNotices", "processAdminSyncRequest"];
   assert.deepEqual([...source.matchAll(/^export const (\w+)\s*=/gm)].map((match) => match[1]), remaining);
   assert.match(source, /^export \{ imwebWebhookApi \} from "\.\.\/sync\/imwebWebhookApi";/m);
@@ -97,6 +98,16 @@ test("sync exports and ownership retire only the three schedulers and preserve o
   assert.deepEqual(manifest.targetCodebases["functions-sync"].owns, ["imwebWebhookApi", "imwebOAuthApi",
     "receiveOperationsMailPush", "scheduledMaintainOperationsMail", ...remaining]);
   const allOwned = Object.values(manifest.targetCodebases).flatMap((group) => group.owns);
+  for (const [name, cadence, secret] of [
+    ["scheduledObserveParkingRecheck", "9,39 * * * *", "iparkingAccountPoolJson"],
+    ["scheduledBusinessMemberMetrics", "30 23 * * *", "googleDwdServiceAccountJson"],
+  ]) {
+    const block = source.split("export const " + name + " = onSchedule(")[1]?.split("\n);")[0];
+    assert.equal(allOwned.filter(n => n === name).length, 1);
+    assert.ok(block?.includes('schedule: "' + cadence + '"'));
+    assert.ok(block.includes("secrets: [" + secret + "]"));
+    assert.ok(block.includes("retryCount: 0"));
+  }
   for (const { functionName } of SYSTEM_HEALTH_SCHEDULERS.filter((policy) => policy.intentionallyRetired)) {
     assert.equal(source.includes(functionName), false);
     assert.equal(allOwned.includes(functionName), false);
