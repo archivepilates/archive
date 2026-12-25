@@ -1,4 +1,5 @@
 import { db } from "../config/firebase";
+import { hasDailyAdmission } from "./dailyAdmission";
 import type { AlimtalkCandidateDoc } from "../types/models";
 import { todayKst } from "../utils/date";
 import {
@@ -85,10 +86,14 @@ export async function alimtalkApprovalClaimIssue(
     }
   }
   // A fresh below-threshold check remains bound to the exact day and content.
-  // A root created later still takes precedence over that earlier small batch.
+  // Only exact journaled automatic targets survive an unrelated later root.
   const roots = new Set([binding!]);
   for (const rootId of roots) {
     const batches = await readApprovalBatches(tx, rootId);
+    if (scope === "daily" && candidate.approvalGateMode === "below_threshold" && candidate.queuedBy === "auto") {
+      if (rootId !== alimtalkApprovalId(candidate.studioId, today)) return "approval_binding_invalid";
+      return await hasDailyAdmission(tx, rootId, candidate, batches) ? "" : "approval_snapshot_not_approved";
+    }
     if (rootId === binding && !batches.length && candidate.approvalGateMode !== "below_threshold")
       return "approval_snapshot_not_approved";
     if (batches.length && !approvedBatchForCandidate(candidate, batches)) return "approval_snapshot_not_approved";

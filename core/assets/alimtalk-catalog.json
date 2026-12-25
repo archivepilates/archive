@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "10ec94773e3d1b2f814d5dfed0ce015e7b6bf2de7954d47960d70f22df1d5bf3",
+  "policyFingerprint": "798ecb02a4f458b1fce2cd5adf675fcdc6c3fae3ebec74e17e72c632b21c89f3",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -18,7 +18,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalGate.ts",
-      "sha256": "eb5091d0051f687b46b605282beba51e90e14115b43b7a9a98a8613d56f86461"
+      "sha256": "8d05b042ec9aaa451b8d6b58e57fa54bcf9656a30c98548b1d4dcdc8b5a5aaaa"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalPolicy.ts",
@@ -26,7 +26,11 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/approvalStore.ts",
-      "sha256": "bed9e510ee52f33bae7ee771c180b16e2f03e6cf56f92b1f6fdd9a6b17644213"
+      "sha256": "5e6b61ea4c63342680142eeb1773f45445b1e67a41b4673718a83a5883de2a53"
+    },
+    {
+      "path": "firebase/kangsain-functions/functions/src/alimtalk/dailyAdmission.ts",
+      "sha256": "115d3e114e88ed6b60b79660188e88d93ac650124b528836fdb93f7bef3cbf65"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/dedupe.ts",
@@ -62,7 +66,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/queueDailyAlimtalk.ts",
-      "sha256": "60ce2ee3f4ebb2102d5d5ba70536c2c71b137a62e56ac16a43460bcd11a8957f"
+      "sha256": "d5d88d92a3b0ab66ee6e92347705ac9d1780f1405ae79b129516b413dbd8c560"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/alimtalk/rebuildAlimtalkCandidates.ts",
@@ -138,7 +142,7 @@
     },
     {
       "path": "scripts/generate-alimtalk-catalog.mjs",
-      "sha256": "96413627ec2c57acd1a9678aec0de9287b75c1d236e77a95676a9f3ed79d6ae1"
+      "sha256": "43555286e2ce007c4d4a35cc469e5a2674fdf657db1aa5aad1748b900315b657"
     },
     {
       "path": "scripts/lib/alimtalk-catalog-metadata.mjs",

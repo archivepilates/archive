@@ -8,7 +8,7 @@ import { autoSendabilityIssue } from "./eligibility";
 import { isUnattemptedTicketFactDraft, rebuildAlimtalkCandidatesForRange } from "./rebuildAlimtalkCandidates";
 import { approvalQueueEligibilityIssue, requireApprovalForLargeAlimtalkBatch } from "./approvalGate";
 import { longAbsencePreApprovalIssue } from "./longAbsenceApprovalGuard";
-import { alimtalkApprovalId, alimtalkApprovalSnapshotKey, usesAlimtalkBatchApproval } from "./approvalPolicy";
+import { alimtalkApprovalId, alimtalkApprovalSnapshotKey } from "./approvalPolicy";
 import { alimtalkApprovalClaimIssue, approvalCandidateBinding, readApprovalBatches } from "./approvalStore";
 import { privateSurveySendabilityIssue } from "./privateSurveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./renewalSendGuard";
@@ -22,7 +22,7 @@ import {
 } from "./instructorLessonSampleApproval";
 
 // The Mac reader runs hourly, so its verified receipt may follow the 11:30
-// roster. Reuse the existing queue tick to create a *pending* approval only.
+// roster. Late arrivals share the same daily budget and final queue guards.
 export function lateLongAbsenceApprovalWindow(now: Date): boolean {
   const kst = new Date(now.getTime() + 9 * 60 * 60_000);
   const minute = kst.getUTCHours() * 60 + kst.getUTCMinutes();
@@ -55,8 +55,7 @@ export async function prepareLateVerifiedLongAbsenceApprovals(): Promise<void> {
     eligible.push(row);
   }
   if (!eligible.length || !lateLongAbsenceApprovalWindow(new Date())) return;
-  await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates: eligible,
-    approvalScope: "daily", preScreenApprovalCount: 10 });
+  await queueLateCandidates(studioId, today, eligible);
 }
 
 // Existing ten-minute tick can approve newly observed ticket facts without a new scheduler.
@@ -77,10 +76,15 @@ export async function prepareLateVerifiedTicketNoticeApprovals(): Promise<void> 
   }
   const { selected } = await screenNativeTicketNotices(eligible);
   if (!selected.length || !lateLongAbsenceApprovalWindow(new Date())) return;
-  const approval = await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates: selected,
-    approvalScope: "daily", preScreenApprovalCount: 10 });
-  for (const row of selected) {
-    if (approval.allowedCandidateIds.includes(row.candidateId)) await queueCandidate(row, today, true);
+  await queueLateCandidates(studioId, today, selected);
+}
+
+async function queueLateCandidates(studioId: string, today: string, candidates: AlimtalkCandidateDoc[]) {
+  const approval = await requireApprovalForLargeAlimtalkBatch({ studioId, today, candidates, approvalScope: "daily" });
+  for (const row of candidates) {
+    if (approval.allowedCandidateIds.includes(row.candidateId)) {
+      await queueCandidate(row, today, !approval.automaticCandidateIds?.includes(row.candidateId));
+    }
   }
 }
 
@@ -142,8 +146,6 @@ export async function queueDailyAlimtalkCandidates(
     sendable.push(candidate);
   }
 
-  // Keep the original approval threshold even when native evidence holds rows.
-  const originalApprovalCount = sendable.filter(usesAlimtalkBatchApproval).length;
   const nativeScreen = await screenNativeTicketNotices(sendable);
   blocked += nativeScreen.held.size;
   sendable = nativeScreen.selected;
@@ -165,8 +167,6 @@ export async function queueDailyAlimtalkCandidates(
   sendable = split.other;
   blocked += split.instructorLesson.length;
 
-  // Screening the roster must not turn a previously large batch into an automatic send.
-  const preScreenApprovalCount = Math.max(originalApprovalCount, sendable.filter(usesAlimtalkBatchApproval).length);
   let absenceHeld = 0;
   const screened: AlimtalkCandidateDoc[] = [];
   for (const candidate of sendable) {
@@ -189,7 +189,6 @@ export async function queueDailyAlimtalkCandidates(
     today,
     candidates: sendable,
     approvalScope: "daily",
-    preScreenApprovalCount,
   });
   if (approval.required && !approval.approved) {
     logger.info("queueDailyAlimtalkCandidates awaiting approval", {
@@ -210,7 +209,7 @@ export async function queueDailyAlimtalkCandidates(
       blocked += 1;
       continue;
     }
-    const didQueue = await queueCandidate(candidate, today, approval.required);
+    const didQueue = await queueCandidate(candidate, today, !approval.automaticCandidateIds?.includes(candidate.candidateId));
     if (didQueue) queued += 1;
     else blocked += 1;
   }
@@ -385,7 +384,7 @@ async function queueCandidate(
       ...approvalCandidateBinding(current, today),
       approvalGateMode: approvalRequired ? "snapshot" as const : "below_threshold" as const,
     };
-    if (await alimtalkApprovalClaimIssue(tx, { ...current, ...binding }, today)) return false;
+    if (await alimtalkApprovalClaimIssue(tx, { ...current, ...binding, queuedBy: "auto" }, today)) return false;
     if (await approvalQueueEligibilityIssue(current, today)) return false;
     tx.set(
       ref,
