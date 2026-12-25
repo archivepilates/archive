@@ -282,6 +282,12 @@ for (const name of ['dedupe.ts', 'templates.ts', 'templateTargetRules.ts', 'reci
       return;
     }
     let current = Object.hasOwn(ticketTransition, name) ? previousTicketPolicy(name) : read(prefix + name);
+    if (name === 'approvalStore.ts') {
+      current = replaceOnce(current, 'import { hasDailyAdmission } from "./dailyAdmission";\n', '');
+      current = replaceOnce(current, '  // Only exact journaled automatic targets survive an unrelated later root.',
+        '  // A root created later still takes precedence over that earlier small batch.');
+      current = replaceOnce(current, `    if (scope === "daily" && candidate.approvalGateMode === "below_threshold" && candidate.queuedBy === "auto") {\n      if (rootId !== alimtalkApprovalId(candidate.studioId, today)) return "approval_binding_invalid";\n      return await hasDailyAdmission(tx, rootId, candidate, batches) ? "" : "approval_snapshot_not_approved";\n    }\n`, '');
+    }
     if (name === 'templateTargetRules.ts') {
       current = current.replace('      "예약에 연결된 수강권이 야외수업이 아님",\n', '')
         .replace('      "야외수업 예약 (출석 이력에서도 제외)",\n', '');

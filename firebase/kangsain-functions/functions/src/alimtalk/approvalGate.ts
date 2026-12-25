@@ -1,4 +1,5 @@
 import { ticketNoticeProof } from "./ticketNoticeNativeGuard";
+import { APPROVAL_THRESHOLD, partitionDailyAdmissions, readDailyAdmissions } from "./dailyAdmission";
 import { nativeTicketNoticeKey } from "./ticketNoticeNativeEvidence";
 import { createHash, randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
@@ -38,7 +39,6 @@ import {
 
 export { alimtalkApprovalId } from "./approvalPolicy";
 
-const APPROVAL_THRESHOLD = 10;
 const APPROVAL_FUNCTION_URL =
   process.env.ALIMTALK_APPROVAL_FUNCTION_URL ||
   `https://${REGION}-archive-pilates.cloudfunctions.net/approveAlimtalkBatch`;
@@ -49,6 +49,7 @@ export interface AlimtalkApprovalResult {
   approvalId?: string;
   emailed?: boolean;
   allowedCandidateIds: string[];
+  automaticCandidateIds?: string[];
   pendingCandidateIds: string[];
   pendingApprovalIds: string[];
 }
@@ -57,6 +58,7 @@ interface ApprovalDoc extends ApprovalBatchSnapshot {
   status: "pending" | "approved" | "cancelled";
   candidateIds: string[];
   candidateCount: number;
+  dailyCount?: number;
   candidateLines?: string[];
   candidateSourceDates?: string[];
   tokenHash: string;
@@ -73,7 +75,6 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
   today: string;
   candidates: AlimtalkCandidateDoc[];
   approvalScope?: "daily" | "reservation_open";
-  preScreenApprovalCount?: number;
   reservationOpenReplacement?: { oldApprovalId: string; expectedCount: number };
 }): Promise<AlimtalkApprovalResult> {
   const approvalScope = input.approvalScope || "daily";
@@ -90,6 +91,8 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
     : eligible;
   const result = await db.runTransaction(async (tx): Promise<AlimtalkApprovalResult> => {
     const batches = await readApprovalBatches(tx, rootId);
+    const daily = approvalScope === "daily";
+    const admissions = daily ? await readDailyAdmissions(tx, rootId) : [];
     let replacementId: string | undefined;
     if (input.reservationOpenReplacement) {
       const old = batches[0];
@@ -115,19 +118,21 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
       replacementId = rootId;
     }
     const ticketCandidates = candidates.filter(candidate => isTicketFactNotice(candidate.type));
-    const ticketDocs = ticketCandidates.length
-      ? await tx.getAll(...ticketCandidates.map(candidate => refs.alimtalkCandidate(candidate.candidateId))) : [];
-    const currentTickets = new Map(ticketDocs.map(doc => [doc.id, doc.data()]));
+    const dailyDocs = daily && candidates.length
+      ? await tx.getAll(...candidates.map(candidate => refs.alimtalkCandidate(candidate.candidateId))) : [];
+    const currentById = new Map(dailyDocs.map(doc => [doc.id, doc.data()]));
     const currentCandidates = candidates.filter(candidate => {
-      if (!isTicketFactNotice(candidate.type)) return true;
-      const current = currentTickets.get(candidate.candidateId);
+      if (!daily) return true;
+      const current = currentById.get(candidate.candidateId);
       return current?.candidateId === candidate.candidateId && ["candidate", "reviewed", "failed"].includes(current.status)
+        && !current.sentAt && (current.attempts || 0) < (current.maxAttempts || 2)
         && alimtalkApprovalSnapshotKey(current) === alimtalkApprovalSnapshotKey(candidate);
     });
     // Native proof and its exact candidate snapshot must still agree inside the batch transaction.
     // Existing approved/pending snapshots are immutable: do not create a second delta for the same issuance.
     const boundCandidates: AlimtalkCandidateDoc[] = [];
     const occupied = new Map<string,string>();
+    const issuanceHashes = new Map<string, string>();
     if (ticketCandidates.length) {
       const ids = [...new Set(batches.flatMap(batch => (batch.targets || []).map(target => target.candidateId)))];
       if (ids.length > 500) throw new Error("ticket_notice_native_prior_roster_limit");
@@ -148,6 +153,9 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
       if (!proof) continue;
       const key = nativeTicketNoticeKey(row, proof), existing = occupied.get(key);
       if (existing && existing !== row.candidateId) continue;
+      const digest = createHash("sha256").update(key).digest("hex");
+      if (admissions.some(t => t.issuanceHash === digest && t.candidateId !== row.candidateId)) continue;
+      issuanceHashes.set(row.candidateId, digest);
       occupied.set(key,row.candidateId); boundCandidates.push(row);
     }
     const partition = partitionApprovalCandidates(boundCandidates, batches, replacementId);
@@ -155,13 +163,21 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
     if (approvalScope === "reservation_open" && batches.length && !replacementId && partition.additions.length) {
       throw new Error("reservation_open_existing_cohort_review");
     }
-    const mustKeepApproval = approvalScope === "daily" && (input.preScreenApprovalCount ?? 0) >= APPROVAL_THRESHOLD;
-    if (!batches.length && (!partition.additions.length || (partition.additions.length < APPROVAL_THRESHOLD && !mustKeepApproval))) {
+    const decision = daily
+      ? partitionDailyAdmissions(tx, rootId, admissions, batches, partition.additions, issuanceHashes)
+      : undefined;
+    const automaticCandidateIds = decision?.automatic.map(row => row.candidateId) || [];
+    if (decision) {
+      partition.additions = decision.review;
+      partition.pending.push(...decision.held);
+    }
+    if (!batches.length && (!partition.additions.length || (!daily && partition.additions.length < APPROVAL_THRESHOLD))) {
       return {
         required: false,
-        approved: true,
-        allowedCandidateIds: partition.additions.map((item) => item.candidateId),
-        pendingCandidateIds: [],
+        approved: !partition.pending.length,
+        allowedCandidateIds: daily ? automaticCandidateIds : partition.additions.map((item) => item.candidateId),
+        automaticCandidateIds,
+        pendingCandidateIds: partition.pending.map(item => item.candidateId),
         pendingApprovalIds: [],
       };
     }
@@ -182,6 +198,7 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
         targets: snapshotTargets(partition.additions),
         candidateIds: partition.additions.map((candidate) => candidate.candidateId),
         candidateCount: partition.additions.length,
+        ...(decision ? { dailyCount: decision.total } : {}),
         candidateLines: partition.additions.map(candidate => candidateLine(candidate, repeated.has(dailyApprovalReviewIdentity(candidate)))),
         candidateSourceDates: [...new Set(partition.additions.map((candidate) => candidate.sourceDate))],
         tokenHash: "",
@@ -210,7 +227,8 @@ export async function requireApprovalForLargeAlimtalkBatch(input: {
       required: true,
       approved: pending.length === 0,
       approvalId: pendingApprovalIds[0] || rootId,
-      allowedCandidateIds: partition.allowed.map((item) => item.candidateId),
+      allowedCandidateIds: [...automaticCandidateIds, ...partition.allowed.map((item) => item.candidateId)],
+      automaticCandidateIds,
       pendingCandidateIds: pending.map((item) => item.candidateId),
       pendingApprovalIds,
     };
@@ -247,6 +265,7 @@ async function notifyPendingApproval(approvalId: string): Promise<boolean> {
       date: approval.sourceDate,
       lines: approval.candidateLines || [],
       count: approval.candidateCount,
+      dailyCount: approval.dailyCount,
     });
     await finishAttempt({ emailSentAt: nowTimestamp() });
     return true;
@@ -475,16 +494,18 @@ async function sendApprovalEmail(input: {
   date: string;
   lines: string[];
   count: number;
+  dailyCount?: number;
 }): Promise<void> {
   const approvalUrl = `${APPROVAL_FUNCTION_URL}?id=${encodeURIComponent(input.approvalId)}&token=${encodeURIComponent(
     input.token,
   )}`;
   const lines = input.lines;
+  const cumulative = input.dailyCount ? `당일 누적 ${input.dailyCount}건 · ` : "";
   const body = [
     "ARCHIVE IN 알림톡 대량 발송 승인 요청",
     "",
     `기준일: ${input.date}`,
-    `발송 예정: ${input.count}건`,
+    `${cumulative}${cumulative ? "이번 승인 대상" : "발송 예정"}: ${input.count}건`,
     "",
     "발송 예정 리스트",
     ...lines,
@@ -495,11 +516,12 @@ async function sendApprovalEmail(input: {
   const htmlBody = approvalHtml({
     date: input.date,
     count: input.count,
+    cumulative,
     lines,
     approvalUrl,
   });
   await sendAlimtalkLogEmail({
-    subject: `[알림톡][긴급] ${input.count}건 발송 승인 요청 ${input.date}`,
+    subject: `[알림톡][긴급] ${cumulative}${cumulative ? "이번 승인 " : ""}${input.count}건 발송 승인 요청 ${input.date}`,
     body,
     htmlBody,
     status: "urgent",
@@ -531,12 +553,12 @@ function candidateLine(candidate: AlimtalkCandidateDoc, repeated = false): strin
   return `- ${candidate.memberName} / ${detail}`;
 }
 
-function approvalHtml(input: { date: string; count: number; lines: string[]; approvalUrl: string }): string {
+function approvalHtml(input: { date: string; count: number; cumulative: string; lines: string[]; approvalUrl: string }): string {
   const items = input.lines.map((line) => `<li>${escapeHtml(line.replace(/^- /, ""))}</li>`).join("");
   return [
     '<div style="font-family:Arial,sans-serif;line-height:1.5;color:#111">',
     "<h2>ARCHIVE IN 알림톡 대량 발송 승인 요청</h2>",
-    `<p>기준일: <b>${escapeHtml(input.date)}</b><br>발송 예정: <b>${input.count}건</b></p>`,
+    `<p>기준일: <b>${escapeHtml(input.date)}</b><br>${escapeHtml(input.cumulative)}${input.cumulative ? "이번 승인 대상" : "발송 예정"}: <b>${input.count}건</b></p>`,
     `<ol>${items}</ol>`,
     '<div style="margin-top:24px">',
     `<a href="${escapeHtml(input.approvalUrl)}" style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:700">발송 승인하기</a>`,

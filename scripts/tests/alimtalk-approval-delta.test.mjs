@@ -309,6 +309,7 @@ function harness(options = {}) {
           if (
             [
               "./approvalPolicy",
+              "./dailyAdmission",
               "./approvalStore",
               "./approvalGate",
               "./reservationOpenRecipients",
@@ -503,16 +504,119 @@ function harness(options = {}) {
   };
 }
 
-test("threshold is 10 only before a gate exists", async () => {
+test("nine admissions and one addition freeze only the tenth, without re-approving the first nine", async () => {
   const h = harness();
   assert.equal((await h.require(ten().slice(0, 9))).required, false);
-  assert.equal(h.store.writes.length, 0);
+  assert.equal(h.store.get(approvalPath()), undefined);
+  assert.equal(h.mails.length, 0);
   const result = await h.require(ten());
   assert.equal(result.required, true);
   assert.equal(result.approved, false);
-  assert.equal(h.store.get(approvalPath()).candidateCount, 10);
+  assert.equal(h.store.get(approvalPath()).candidateCount, 1);
+  assert.equal(h.store.get(approvalPath()).dailyCount, 10);
   assert.equal(h.mails.length, 1);
-  assert.equal((await h.require([candidate("1")])).approved, false);
+  assert.match(h.mails[0].subject, /당일 누적 10건 · 이번 승인 1건/);
+  assert.equal((await h.require([candidate("1")])).approved, true);
+  assert.equal((await h.require([candidate("10")])).approved, false);
+  assert.equal(h.mails.length, 1);
+});
+
+test("8 plus 2 holds the entire new batch; an earlier queued target alone keeps its exact grant", async () => {
+  const h = harness();
+  h.rebuild(ten().slice(0,8));
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates()).queued, 8);
+  const small = h.store.get(candidatePath("candidate-1"));
+  const next = await h.require(ten().slice(8));
+  assert.equal(next.pendingCandidateIds.length, 2);
+  assert.equal(await h.issue(small), "");
+  assert.equal(await h.issue(small, "2026-10-01"), "approval_binding_invalid");
+  assert.equal(await h.issue({...small, candidateId:"other"}), "approval_snapshot_not_approved");
+  assert.equal(await h.issue({...small, payload:{}}), "approval_snapshot_changed");
+  assert.equal((await h.claim(small)).status, "processing");
+  assert.equal(await h.claim(small), null);
+  assert.equal((await h.require([candidate("11")])).approved, false);
+  assert.match(h.mails[1].subject, /당일 누적 11건 · 이번 승인 1건/);
+});
+
+test("two competing ticks cannot both use the ninth slot or count retries twice", async () => {
+  const h=harness();
+  await h.require(ten().slice(0,8));
+  const results=await Promise.all([h.require([candidate("9")]), h.require([candidate("10")])]);
+  assert.equal(results.flatMap(r=>r.allowedCandidateIds).length,1);
+  assert.equal(results.flatMap(r=>r.pendingCandidateIds).length,1);
+  assert.ok(h.store.conflicts>0);
+  await h.require(ten());
+  assert.equal(h.mails.length,1);
+  assert.equal(h.store.get(approvalPath()).dailyCount,10);
+});
+
+test("daily 3 + 1 + 2 late receipts auto-queue once; a previous pending request stays pending", async () => {
+  const h = harness();
+  const old=candidate("prior");
+  h.store.seed(approvalPath(),{approvalId:ROOT_ID,studioId:"5330",sourceDate:DATE,status:"pending",emailSentAt:1,
+    snapshotVersion:1,targets:[{candidateId:old.candidateId,snapshotKey:h.policy.alimtalkApprovalSnapshotKey(old),status:"included"}]});
+  h.seedCandidates([old,...ten().slice(0,3)]);
+  await h.queue.prepareLateVerifiedTicketNoticeApprovals();
+  for(const add of [[4],[5,6]]) {
+    h.seedCandidates(add.map(id=>candidate(String(id),{type:"long_absence"})));
+    await h.queue.prepareLateVerifiedLongAbsenceApprovals();
+  }
+  await h.queue.prepareLateVerifiedLongAbsenceApprovals();
+  for (let i=1;i<=6;i++) {
+    const row=h.store.get(candidatePath("candidate-"+i));
+    assert.equal(row.status,"queued");
+    assert.equal(row.approvalGateMode,"below_threshold");
+    assert.equal(await h.issue(row),"");
+  }
+  assert.equal(h.store.get(candidatePath(old.candidateId)).status,"candidate");
+  assert.equal(h.store.get(approvalPath()).status,"pending");
+  assert.equal(h.mails.length,0);
+});
+
+test("a native issuance already admitted cannot be admitted again under another ID", async () => {
+  const h=harness();
+  const one=candidate("single",{payload:{userTicketId:"same"}});
+  await h.require([one]);
+  for(const row of [{...one, candidateId:"alias"}, {...one, payload:{...one.payload, count:"1"}},
+    {...one,candidateId:"new", type:"remaining_low"}]) {
+    assert.equal((await h.require([row])).allowedCandidateIds.length,0);
+  }
+  assert.equal(h.mails.length,0);
+});
+
+test("17 unverified at 11:30 do not spend capacity; late 3 plus 1 queue without email", async () => {
+  let verified = false;
+  const h = harness({
+    nativeProof: row => verified && ["member-1","member-2","member-3"].includes(row.memberId)
+      ? {nativeMemberId:row.memberId,userTicketId:row.candidateId} : undefined,
+    longAbsenceIssue: async () => verified ? "" : "unverified",
+  });
+  h.rebuild([...Array.from({length:16},(_,i)=>candidate(String(i+1))),candidate("17",{type:"long_absence"})]);
+  assert.equal((await h.queue.queueDailyAlimtalkCandidates()).queued,0);
+  assert.equal(h.store.get(approvalPath()+"/dailyAdmission/v1"),undefined);
+  verified=true;
+  await h.queue.prepareLateVerifiedTicketNoticeApprovals();
+  await h.queue.prepareLateVerifiedLongAbsenceApprovals();
+  assert.equal(h.mails.length,0);
+  assert.equal(h.store.get(approvalPath()+"/dailyAdmission/v1").targets.length,4);
+  for (const i of [1,2,3,17]) assert.equal(h.store.get(candidatePath("candidate-"+i)).status,"queued");
+});
+
+test("daily admission cannot be substituted by another studio/day, missing journal or cancellation", async () => {
+  const h=harness();
+  const c=candidate("only");
+  h.rebuild([c]);
+  await h.queue.queueDailyAlimtalkCandidates();
+  const row=h.store.get(candidatePath(c.candidateId));
+  const path=approvalPath()+"/dailyAdmission/v1";
+  const journal=h.store.get(path);
+  h.store.seed(path,{...journal,rootId:"foreign"});
+  await assert.rejects(h.issue(row),/daily_admission_invalid/);
+  h.store.seed(path,undefined);
+  assert.equal(await h.issue(row),"approval_snapshot_not_approved");
+  h.store.seed(path,journal);
+  h.store.seed(approvalPath(),{status:"approved",snapshotVersion:1,targets:[{...journal.targets[0],status:"cancelled"}]});
+  assert.equal(await h.issue(row),"approval_snapshot_not_approved");
 });
 
 test("pending snapshots never expand; even one addition gets a separate approval", async () => {
@@ -1244,7 +1348,7 @@ test("only a complete below-threshold binding permits a missing root; fresh smal
   );
 });
 
-test("daily roster screens unreliable absence before email and retains bulk approval for the smaller cohort", async () => {
+test("unreliable absence is held and does not push nine verified rows over the threshold", async () => {
   const h = harness({longAbsenceIssue: async (item) => {
     return item.memberId === "10" ? "기존 발송 결과 확인 필요" : "";
   }});
@@ -1253,9 +1357,10 @@ test("daily roster screens unreliable absence before email and retains bulk appr
     : item);
   h.rebuild(items);
   const result = await h.queue.queueDailyAlimtalkCandidates({today: DATE});
-  assert.equal(result.queued, 0);
-  assert.equal(result.approvalRequired, true);
-  assert.equal(h.store.get(approvalPath()).candidateCount, 9);
+  assert.equal(result.queued, 9);
+  assert.equal(result.approvalRequired, false);
+  assert.equal(h.store.get(approvalPath()), undefined);
+  assert.equal(h.mails.length, 0);
   assert.equal(h.store.get(candidatePath(items[9].candidateId)).status, "candidate");
 });
 
@@ -1287,6 +1392,7 @@ test("late native approval waits for a fresh proof, resumes the exact queued sna
     ? {nativeMemberId:row.memberId,userTicketId:"issued-late"} : undefined;
   const h=harness({nativeProof:proof,today:()=>today});
   const c=candidate("late");
+  await h.require(ten().slice(0,9));
   h.seedCandidates([c]);
   await h.queue.prepareLateVerifiedTicketNoticeApprovals();
   assert.equal(h.store.get(approvalPath()).status,"pending");
@@ -1312,6 +1418,7 @@ test("missing source observation stays visibly pending; next service day closes 
   const h=harness({today:()=>today,nativeProof:(row,age=900000)=>now-observed<=age&&row.sourceDate===today
     ? {nativeMemberId:row.memberId,userTicketId:"issued-close"}:undefined});
   const c=candidate("close");
+  await h.require(ten().slice(0,9));
   h.seedCandidates([c]);
   await h.queue.prepareLateVerifiedTicketNoticeApprovals();
   await h.handler("POST");
