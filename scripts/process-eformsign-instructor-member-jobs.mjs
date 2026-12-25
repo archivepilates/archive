@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { selectUnblockedCompletionChecks } from "./lib/instructor-completion-queue.mjs";
+
 
 import { archiveAutomationPath } from "./lib/archive-automation-paths.mjs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
@@ -58,6 +60,7 @@ const config = {
   jobId: String(args["job-id"] || process.env.EFORMSIGN_INSTRUCTOR_MEMBER_JOB_ID || ""),
   refreshCompletedFields: Boolean(args["refresh-completed-fields"]),
   recheckCompletedDocument: String(args["recheck-completed-document"] || ""),
+  verifyPendingDocument: String(args["verify-pending-document"] || ""),
   limit: Math.max(1, Math.min(3, Number(args.limit || process.env.EFORMSIGN_INSTRUCTOR_MEMBER_LIMIT || "1"))),
   staleLeaseMs: Math.max(5 * 60 * 1000, Number(process.env.EFORMSIGN_INSTRUCTOR_MEMBER_STALE_LEASE_MS || 15 * 60 * 1000)),
 };
@@ -65,6 +68,11 @@ const config = {
 if (config.refreshCompletedFields && !config.jobId) throw new Error("완료 가입서 답변 재확인은 --job-id 지정이 필요합니다.");
 if (config.recheckCompletedDocument && (!config.jobId || !/^[a-f0-9]{32}$/.test(config.recheckCompletedDocument)
   || config.refreshCompletedFields || config.loginOnly)) throw new Error("완료 문서 재검증은 --job-id와 정확한 --recheck-completed-document 지정만 허용합니다.");
+
+if (config.verifyPendingDocument && (!config.jobId || !/^[a-f0-9]{32}$/.test(config.verifyPendingDocument)
+  || config.refreshCompletedFields || config.recheckCompletedDocument || config.loginOnly)) {
+  throw new Error("서명 확인 전용 실행은 정확한 작업 및 문서 ID가 필요합니다.");
+}
 
 const summary = {
   ok: false,
@@ -99,7 +107,7 @@ if (!admin.apps.length) admin.initializeApp({ projectId: config.projectId });
 const db = admin.firestore();
 const FieldValue = admin.firestore.FieldValue;
 await mkdir(config.profileDir, { recursive: true });
-if (apply && !config.loginOnly && !config.refreshCompletedFields && !config.recheckCompletedDocument) await recoverStaleJobs();
+if (apply && !config.loginOnly && !config.refreshCompletedFields && !config.recheckCompletedDocument && !config.verifyPendingDocument) await recoverStaleJobs();
 
 const candidates = await loadCandidates(config.limit);
 if (!candidates.length && !config.loginOnly) {
@@ -190,6 +198,7 @@ async function processCandidate(page, candidate) {
       return;
     }
 
+    if (config.verifyPendingDocument) return;
     const claimed = await claimJob(candidate.ref);
     if (!claimed) return;
     if (claimed.blocked) {
@@ -267,7 +276,7 @@ async function loadCandidates(limit) {
       db.collection("eformsignInstructorMemberJobs").doc(config.jobId).get(),
       db.collection("instructorLessonRegistrations").doc(config.jobId).get(),
     ]);
-    if (config.refreshCompletedFields || config.recheckCompletedDocument) {
+    if (config.verifyPendingDocument || config.refreshCompletedFields || config.recheckCompletedDocument) {
       return snapshot.exists && isCompletionCandidate(snapshot.data())
         ? [{ ref: snapshot.ref, data: snapshot.data(), type: "job" }] : [];
     }
@@ -291,11 +300,13 @@ async function loadCandidates(limit) {
     .sort((a, b) => timestampMillis(a.data.createdAt) - timestampMillis(b.data.createdAt));
   const sends = sortOldest([...pendingSnapshot.docs, ...retrySnapshot.docs])
     .filter(({ data }) => !data.nextSourceCheckAt || timestampMillis(data.nextSourceCheckAt) <= Date.now()).slice(0, limit);
-  const checks = [...sentSnapshot.docs, ...waitingSnapshot.docs]
+  const sortedChecks = [...sentSnapshot.docs, ...waitingSnapshot.docs]
     .map((doc) => ({ ref: doc.ref, data: doc.data() }))
     .sort((a, b) => timestampMillis(a.data.lastCheckedAt || a.data.sentAt || a.data.createdAt)
-      - timestampMillis(b.data.lastCheckedAt || b.data.sentAt || b.data.createdAt))
-    .slice(0, limit);
+      - timestampMillis(b.data.lastCheckedAt || b.data.sentAt || b.data.createdAt)
+      || a.ref.id.localeCompare(b.ref.id));
+  const checks = await selectUnblockedCompletionChecks(sortedChecks, limit, (ids) =>
+    db.getAll(...ids.map((id) => db.collection("instructorLessonRegistrations").doc(id))));
   const jobs = [...sends, ...checks].map((candidate) => ({ ...candidate, type: "job" }));
   if (jobs.length) return jobs;
   return loadOrphanRegistrationCandidates(limit);
@@ -401,6 +412,8 @@ async function claimJob(ref) {
 }
 
 function isCompletionCandidate(data) {
+  if (config.verifyPendingDocument) return data?.documentId === config.verifyPendingDocument
+    && ["sent", "waiting_completion"].includes(data.status);
   if (config.recheckCompletedDocument) return canRecheckCompletedSignup(data,
     { jobId: config.jobId, documentId: config.recheckCompletedDocument });
   if (config.refreshCompletedFields) return (data?.status === "done"
@@ -414,7 +427,8 @@ async function claimCompletionCheck(ref) {
   return db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const registrationSnapshot = await transaction.get(db.collection("instructorLessonRegistrations").doc(ref.id));
-    if (registrationSnapshot.data()?.cancellation?.jobId) return null;
+    if (!registrationSnapshot.exists || registrationSnapshot.get("status") === "cancelled"
+      || registrationSnapshot.data()?.cancellation?.jobId) return null;
     if (!snapshot.exists || !isCompletionCandidate(snapshot.data())) return null;
     const data = snapshot.data();
     const claimToken = randomUUID();
