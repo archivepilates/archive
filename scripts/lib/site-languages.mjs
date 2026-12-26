@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { installLanguages, publicShopPage } from '../../official-home/assets/lang/language.mjs';
 
-export const scriptPath = '/assets/archive-language-20261223.js';
+export const scriptPath = '/assets/archive-language-20261226.js';
 export const scriptTag = '<script defer src="https://archivepilates.com' + scriptPath + '"></script>';
 export const imwebTag = '<script>if ((' + publicShopPage.toString() + ')()) {' +
   'const s=document.createElement("script");s.src="https://archivepilates.com' + scriptPath +

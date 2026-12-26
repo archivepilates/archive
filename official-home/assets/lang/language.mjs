@@ -18,7 +18,9 @@ export function installLanguages(copy, styles, isPublicShopPage) {
   const languages = ["ko", "ja", "en"];
   const browser = (navigator.languages?.[0] || navigator.language || "ko").split(/[-_]/)[0].toLowerCase();
   const automatic = languages.includes(browser) ? browser : "en";
-  const incoming = location.hash.match(/^#ap-lang=(ko|ja|en|auto)$/)?.[1];
+  // Accept old links, but emit only valid IDs: Imweb treats menu hashes as CSS selectors.
+  const languageFragment = /^#ap-lang[=-](ko|ja|en|auto)$/;
+  const incoming = location.hash.match(languageFragment)?.[1];
   let preference = "auto";
   try {
     const saved = localStorage.getItem(key);
@@ -95,13 +97,13 @@ export function installLanguages(copy, styles, isPublicShopPage) {
     if (!explicit || !anchor.matches("a[href]") || anchor.hasAttribute("download")) return;
     let url;
     try { url = new URL(anchor.href); } catch { return; }
-    if (url.protocol !== "https:" || (url.hash && !/^#ap-lang=(auto|ko|en|ja)$/.test(url.hash))) return;
+    if (url.protocol !== "https:" || (url.hash && !languageFragment.test(url.hash))) return;
     const external = shop
       ? url.origin === "https://archivepilates.com" && /^\/(?:teams(?:\/[a-z]+)?|instructor-lessons)?\/?$/.test(url.pathname)
       : (url.origin === "https://archivepilates.imweb.me" && /^\/(?:index|15|16|17|18|44|45|46|47|shop_view)?\/?$/.test(url.pathname))
         || (url.origin === location.origin && ["/offline", "/shop"].includes(url.pathname));
     if (!external || url.searchParams.has("mode")) return;
-    const hash = "#ap-lang=" + preference;
+    const hash = "#ap-lang-" + preference;
     if (url.hash !== hash) anchor.hash = hash;
   }
 
