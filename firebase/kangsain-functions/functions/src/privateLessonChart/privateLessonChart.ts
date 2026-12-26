@@ -38,6 +38,7 @@ import {
 import { completePrivateLessonMediaUpload, initPrivateLessonMediaUpload, uploadPrivateLessonMediaChunk } from "./privateLessonMedia";
 import { invalidatePendingPrivateLessonReportCandidates } from "./privateLessonReportCandidates";
 import { compactPrivateNotionBlocks } from "./privateLessonNotionPresentation";
+import { assertPrivateChartPath, checkOngoingFolder, guardNewMemberFolder } from "./privateLessonNotionPath";
 import { ensurePrivateNotionMemberPage, privateNotionMemberIdentity,
   type PrivateNotionMemberPageState } from "./privateLessonNotionMemberPage";
 import {
@@ -2018,6 +2019,10 @@ export async function syncPendingPrivateLessonNotionProjections(): Promise<{
 }> {
   const progressRef = refs.syncState("privateLessonNotionReconciliation");
   const progress = (await progressRef.get()).data();
+  // Probe even on days with no changed charts; never modify a folder to test access.
+  const folderState = await checkOngoingFolder(notionRequest);
+  await progressRef.set({ folderState, folderCheckedAt: nowTimestamp() }, { merge: true });
+  if (folderState !== "active") logger.warn("Private chart folder requires review", { folderState });
   let checked = 0;
   let synced = 0;
   let failed = 0;
@@ -2158,8 +2163,10 @@ async function syncInstructorMemberChartPage(
 ): Promise<{ pageId: string; pageUrl: string } | null> {
   const title = notionSessionTitle(record, chartRequest);
   const knownPageId = record.notionSync?.instructorPageId;
+  const root = NOTION_INSTRUCTOR_CHART_PAGE_IDS[record.staffName];
   if (knownPageId) {
-    await claimPrivateNotionPage(knownPageId, record.recordId);
+    const parentId = await assertPrivateChartPath(notionRequest, root, knownPageId, (record as any).notionProjectionControl?.memberPageId);
+    await claimPrivateNotionPage(knownPageId, record, parentId);
     await checkpoint({});
     await updateNotionPageTitle(knownPageId, title);
     await replacePageContent(knownPageId, notionInstructorChartChildren(record, chartRequest), () => checkpoint({}));
@@ -2172,10 +2179,12 @@ async function syncInstructorMemberChartPage(
     await findSourceLinkedNotionMemberPage(record) ||
     await ensureInstructorMemberPage(record, chartRequest);
   if (!memberPageId) return null;
+  await assertPrivateChartPath(notionRequest, root, undefined, memberPageId);
   const creationTitle = (record.notionSync as PrivateNotionState | undefined)?.creationTitle;
   const existingPageId = await findChildPageByExactTitle(memberPageId, creationTitle || title);
   if (existingPageId) {
-    await claimPrivateNotionPage(existingPageId, record.recordId, Boolean(creationTitle));
+    await assertPrivateChartPath(notionRequest, root, existingPageId, memberPageId);
+    await claimPrivateNotionPage(existingPageId, record, memberPageId, Boolean(creationTitle));
     await checkpoint({ instructorPageId: existingPageId, instructorPageUrl: notionPageUrl(existingPageId), creationTitle: "" });
     await updateNotionPageTitle(existingPageId, title);
     await replacePageContent(existingPageId, notionInstructorChartChildren(record, chartRequest), () => checkpoint({}));
@@ -2198,7 +2207,7 @@ async function syncInstructorMemberChartPage(
     throw err;
   }
   if (!page.id) throw new Error("Notion page create returned no page ID");
-  await claimPrivateNotionPage(String(page.id), record.recordId, true);
+  await claimPrivateNotionPage(String(page.id), record, memberPageId, true);
   await checkpoint({ instructorPageId: String(page.id), instructorPageUrl: String(page.url || notionPageUrl(page.id)), creationTitle: "" });
   return {
     pageId: String(page.id || ""),
@@ -2250,6 +2259,7 @@ async function ensureInstructorMemberPage(record: PrivateLessonChartRecordDoc, c
     }),
     validate,
     assertAbsent: async () => {
+      await guardNewMemberFolder(identity.rootPageId, notionRequest);
       if (await findInstructorMemberPageId(record.staffName, identity.title)) {
         throw new Error("Notion 기존 동명 회원 폴더 연결 확인 필요: 확인되지 않은 폴더는 자동 연결·재생성하지 않습니다.");
       }
@@ -2260,7 +2270,10 @@ async function ensureInstructorMemberPage(record: PrivateLessonChartRecordDoc, c
         children: [{ object: "block", type: "paragraph", paragraph: {
           rich_text: [{ type: "text", text: { content: "ARCHIVE PILATES · 개인레슨 기록" } }], color: "gray" } }],
       }, async () => {
-        try { await validate(); }
+        try {
+          await guardNewMemberFolder(identity.rootPageId, notionRequest);
+          await validate();
+        }
         catch { throw Object.assign(new Error("Notion 회원 폴더 전송 직전 원본 확인 실패"), { privateNotionNoTransport: true }); }
       });
       return String(page.id || "");
@@ -2292,6 +2305,11 @@ async function findSourceLinkedNotionMemberPage(record: PrivateLessonChartRecord
   const linked = await notionRequest(`pages/${candidates[0].notionSync!.instructorPageId}`, "GET");
   const memberPageId = String(linked.parent?.page_id || "");
   if (!memberPageId || linked.archived || linked.in_trash) throw new Error("Notion 기존 회원 기록 위치 확인 필요");
+  const pinned = (await refs.syncState(`privateNotionPage_${candidates[0].notionSync!.instructorPageId!.replaceAll("-", "").toLowerCase()}`).get()).data() as any;
+  const expected = (candidates[0] as any).notionProjectionControl?.memberPageId;
+  if ((pinned?.ownerRecordId && pinned.ownerRecordId !== candidates[0].recordId) ||
+      [expected, pinned?.memberPageId].some(id => id && String(id).replaceAll("-", "").toLowerCase() !== memberPageId.replaceAll("-", "").toLowerCase()))
+    throw new Error("Notion 이전 회차의 회원 폴더 연결이 변경됐습니다.");
   let parent = memberPageId;
   for (let depth = 0; depth < 3; depth++) {
     const page = await notionRequest(`pages/${parent}`, "GET");
@@ -2304,7 +2322,11 @@ async function findSourceLinkedNotionMemberPage(record: PrivateLessonChartRecord
   throw new Error("Notion 회원 기록이 담당 강사 영역 밖에 있습니다. 연결 확인이 필요합니다.");
 }
 
-async function claimPrivateNotionPage(pageId: string, recordId: string, allowUnbound = false): Promise<void> {
+async function claimPrivateNotionPage(pageId: string, record: PrivateLessonChartRecordDoc, parentId: string, allowUnbound = false): Promise<void> {
+  const { recordId, memberId, staffName } = record;
+  const memberPageId = parentId.replaceAll("-", "").toLowerCase();
+  const root = NOTION_INSTRUCTOR_CHART_PAGE_IDS[staffName]?.replaceAll("-", "").toLowerCase();
+  if (!root || !/^[0-9a-f]{32}$/.test(memberPageId)) throw new Error("Notion 회원 폴더 확인 필요");
   const compactId = pageId.replaceAll("-", "").toLowerCase();
   if (!/^[a-f0-9]{32}$/i.test(compactId) || !recordId) throw new Error("Notion 페이지 연결 식별자 확인 필요");
   const dashedId = compactId.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5");
@@ -2312,6 +2334,9 @@ async function claimPrivateNotionPage(pageId: string, recordId: string, allowUnb
   const ownerRef = refs.syncState(`privateNotionPage_${compactId}`);
   await db.runTransaction(async (tx) => {
     const owner = (await tx.get(ownerRef)).data() as any;
+    const binding = memberId ? (await tx.get(refs.syncState(`privateNotionMember_${stableHash({ root, memberId })}`))).data() as any : null;
+    if ([owner?.memberPageId, binding?.pageId].some(id => id && String(id).replaceAll("-", "").toLowerCase() !== memberPageId))
+      throw new Error("Notion 기존 회차의 회원 폴더가 변경됐습니다. 연결을 확인하세요.");
     let peers: string[] = [];
     if (!owner?.ownerRecordId) {
       const matches = await tx.get(refs.privateLessonChartRecords()
@@ -2321,8 +2346,9 @@ async function claimPrivateNotionPage(pageId: string, recordId: string, allowUnb
     }
     assertPrivateNotionPageOwner(recordId, String(owner?.ownerRecordId || ""), peers);
     if (!owner?.ownerRecordId) tx.set(ownerRef, {
-      pageId: compactId, ownerRecordId: recordId, purpose: "notion_display_page_owner", claimedAt: Timestamp.now(),
+      pageId: compactId, memberPageId, ownerRecordId: recordId, purpose: "notion_display_page_owner", claimedAt: Timestamp.now(),
     } as any);
+    else if (!owner.memberPageId) tx.set(ownerRef, { memberPageId }, { merge: true });
   });
 }
 
@@ -2354,8 +2380,9 @@ async function findChildPageByTitle(parentPageId: string, normalizedMemberName: 
 
 async function findChildPageByExactTitle(parentPageId: string, title: string): Promise<string> {
   const children = await notionBlockChildren(parentPageId);
-  const hit = children.find((child) => String(child.child_page?.title || "") === title);
-  return hit?.id ? String(hit.id) : "";
+  const hits = children.filter((child) => child.type === "child_page" && String(child.child_page?.title || "") === title);
+  if (hits.length > 1) throw new Error("Notion 동일 제목 회차 중복: 기존 연결 확인 필요");
+  return hits[0]?.id ? String(hits[0].id) : "";
 }
 
 async function notionBlockChildren(blockId: string): Promise<any[]> {
@@ -2395,18 +2422,29 @@ async function replacePageContent(pageId: string, children: Record<string, unkno
   const ownerRef = refs.syncState(`privateNotionPage_${pageId.replaceAll("-", "").toLowerCase()}`);
   const owner = (await ownerRef.get()).data() as any;
   const hashes = owner?.managedBlockHashes as Record<string, string> | undefined;
-  const fingerprint = async (block: any): Promise<string> => {
+  const ownedContent = (block: any) => block.parent?.type === "page_id" &&
+    String(block.parent.page_id).replaceAll("-", "").toLowerCase() === pageId.replaceAll("-", "").toLowerCase() &&
+    !block.archived && !block.in_trash &&
+    ["paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item", "numbered_list_item",
+      "quote", "bookmark", "callout", "divider", "toggle"].includes(block.type);
+  // A toggle may contain a manually nested page. Never treat its parent as disposable.
+  const fingerprint = async (block: any): Promise<string | null> => {
+    if (block.type === "child_page" || block.type === "child_database") return null;
     const nested = block.has_children ? await notionBlockChildren(block.id) : [];
     const childHashes: string[] = [];
-    for (const child of nested) childHashes.push(await fingerprint(child));
+    for (const child of nested) {
+      const hash = await fingerprint(child);
+      if (!hash) return null;
+      childHashes.push(hash);
+    }
     return privateNotionBlockFingerprint(block, childHashes);
   };
   const removable: { id: string; hash: string }[] = [];
   for (const block of existing) {
-    if (!block.id || (block.type === "toggle" && textOf(block) === "이전 양식 기록")) continue;
+    if (!block.id || !ownedContent(block) || (block.type === "toggle" && textOf(block) === "이전 양식 기록")) continue;
     if (hashes ? Object.hasOwn(hashes, block.id) : isManagedPrivateNotionBlock(block)) {
       const hash = await fingerprint(block);
-      if (!hashes || hash === hashes[block.id]) removable.push({ id: block.id, hash });
+      if (hash && (!hashes || hash === hashes[block.id])) removable.push({ id: block.id, hash });
     }
   }
   // The first migration keeps every legacy text, including text added after an older archive.
@@ -2436,14 +2474,17 @@ async function replacePageContent(pageId: string, children: Record<string, unkno
   const appended = await appendPageContent(pageId, children);
   if (appended.length !== children.length || appended.some((block) => !block.id)) throw new Error("Notion 생성 블록 확인 필요");
   const nextHashes: Record<string, string> = Object.fromEntries(removable.map((block) => [block.id, block.hash]));
-  for (const block of appended) nextHashes[block.id] = await fingerprint(block);
+  for (const block of appended) {
+    const hash = await fingerprint(block);
+    if (hash) nextHashes[block.id] = hash;
+  }
   // Checkpoint new block identities before deletes so retries still recognize a partial replacement.
   await assertWritable();
   await ownerRef.set({ managedBlockHashes: nextHashes }, { merge: true });
   for (const child of removable) {
     await assertWritable();
     const latest = await notionRequest(`blocks/${child.id}`, "GET");
-    if (await fingerprint(latest) !== child.hash) continue;
+    if (latest.id !== child.id || !ownedContent(latest) || await fingerprint(latest) !== child.hash) continue;
     await notionRequest(`blocks/${child.id}`, "DELETE");
     delete nextHashes[child.id];
   }

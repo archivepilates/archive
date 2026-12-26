@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "policyFingerprint": "798ecb02a4f458b1fce2cd5adf675fcdc6c3fae3ebec74e17e72c632b21c89f3",
+  "policyFingerprint": "3ace309154e56638fd9a11d1e5ad9c6683b97879eb1118122c0a07280d93ff7b",
   "sourceMode": "repository_defaults_no_environment_or_live_reads",
   "coverage": {
     "observedAt": "2026-10-12T05:57:20.967Z",
@@ -114,7 +114,7 @@
     },
     {
       "path": "firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChart.ts",
-      "sha256": "111f332f484f7f44dfa78d2dac345bff3e3d3ea47df7659f74fc268c4d2b47ca"
+      "sha256": "7fcef24dc36dfb89c5d32dfb389337860a10b0c6a7c5b21eb2d062b74da469c0"
     },
     {
       "path": "firebase/kangsain-functions/functions/src/privateSurvey/groupSurveyBookingPolicy.ts",
@@ -1231,12 +1231,12 @@
         {
           "path": "firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChart.ts",
           "symbol": "sendTodayPrivateLessonChartAlimtalks",
-          "line": 648
+          "line": 649
         },
         {
           "path": "firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonChart.ts",
           "symbol": "sendDailyPrivateLessonChartAlimtalksForDate",
-          "line": 431
+          "line": 432
         },
         {
           "path": "firebase/kangsain-functions/functions/src/exports/privateChart.ts",

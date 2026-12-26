@@ -20,6 +20,7 @@ import { INTERNAL_ROSTER_POLICY } from "../firebase/kangsain-functions/functions
 import {
   canAutoRetryQueueDocument,
   classifyNotionDocument,
+  privateChartFolderHealth,
   notionAttentionSummary,
   classifyQueueDocument,
   loadRecentQueueFailures,
@@ -940,6 +941,20 @@ function reportQueueCoverage(input, coverage) {
 }
 
 async function checkNotionSync() {
+  const folderRef = db.doc("syncStates/privateLessonNotionReconciliation");
+  const [progress] = await db.getAll(folderRef, { fieldMask: ["folderState", "folderCheckedAt"] }).catch(() => []);
+  const state = privateChartFolderHealth(progress?.data(), now.getTime());
+  const folderKey = "notion:privateLessonChartRecords:ongoingFolder";
+  checked.push({ id: folderKey, state });
+  if (state === "active") completedChecks.add(folderKey);
+  else addFinding({
+    checkKey: folderKey, area: "notion", severity: "action_required", title: "Notion 진행 중 폴더 확인 필요",
+    cause: state === "trashed" ? "진행 중 폴더 또는 상위 강사 페이지가 휴지통에 있습니다."
+      : state === "moved" ? "진행 중 폴더의 상위 페이지가 변경됐습니다." : "진행 중 폴더의 최근 위치와 보관 상태를 확인할 수 없습니다.",
+    impact: "차트 표시 경로 점검입니다. 수업 기록 유실이나 발송 실패를 뜻하지 않습니다.",
+    suggestedAction: "원장님 차트의 진행 중 폴더 위치·권한과 22:20 점검 결과를 확인하세요. 의도치 않은 삭제만 원래 위치에 복원하고 새 폴더를 만들지 마세요.",
+    sourceRefs: [folderRef.path], autoRepairable: false,
+  });
   for (const input of [
     { collection: "privateLessonChartRecords", title: "Notion 프라이빗 차트", staleMinutes: 60 },
     { collection: "privateSurveyResponses", title: "Notion 프라이빗 설문", staleMinutes: 26 * 60 },

@@ -65,7 +65,7 @@ function makeRuntime({
     `${PRIVATE_LESSON_CHART_DECLARATIONS}\n({ findReusableChartRequestForBooking, isSamePrivateBookingRequest, findSourceLinkedNotionMemberPage });`,
     {
       exports: {},
-      refs,
+      refs: { syncState: () => ({ get: async () => ({ data: () => undefined }) }), ...refs },
       notionRequest,
       ...helpers,
     },

@@ -10,7 +10,7 @@ import {
   recoveredMainFailureIds, studioMateReservationSyncWindow, successfulSyncReport,
   summarizeSyncReports, unresolvedMainWorkflowFailures,
 } from "../lib/system-health-current-state.mjs";
-import { canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, notionAttentionSummary, queryCoverage } from "../lib/system-health-queue-policy.mjs";
+import { canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, notionAttentionSummary, privateChartFolderHealth, queryCoverage } from "../lib/system-health-queue-policy.mjs";
 import { classifyCloudReadError, readSystemHealthCloudState } from "../lib/system-health-cloud-state.mjs";
 import { inspectHealthWorktrees } from "../lib/system-health-worktrees.mjs";
 import { reviewedChartIds } from "../lib/system-health-operator-decisions.mjs";
@@ -400,9 +400,17 @@ test("capped and permission-failed queue reads preserve prior age, failure and c
   assert.equal(resolves(coverage, await queueAudit()), true);
 });
 
-async function notionAudit(rows, error = null, { auditNow = now, collectionName = "privateLessonChartRecords" } = {}) {
+async function notionAudit(rows, error = null, { auditNow = now, collectionName = "privateLessonChartRecords", folderState = "active" } = {}) {
   const globals = findingHarness({ now: auditNow, classifyNotionDocument, notionAttentionSummary, queryCoverage,
-    reviewedChartIds, healthReview: null, chartRetryPin: null, db: { collection: (collection) => ({
+    reviewedChartIds, privateChartFolderHealth, healthReview: null, chartRetryPin: null, db: {
+    doc: path => ({ path }),
+    async getAll(ref, options) {
+      assert.equal(ref.path, "syncStates/privateLessonNotionReconciliation");
+      assert.deepEqual(Array.from(options.fieldMask), ["folderState", "folderCheckedAt"]);
+      if (folderState === "denied") throw Error("denied");
+      return [{ data: () => ({ folderState, folderCheckedAt: auditNow.getTime() }) }];
+    },
+    collection: (collection) => ({
     where(field, op, statuses) {
       assert.equal(field, "notionSync.status");
       assert.equal(op, "in");
@@ -419,6 +427,20 @@ async function notionAudit(rows, error = null, { auditNow = now, collectionName 
   await runnerFunction("checkNotionSync", globals)();
   return globals;
 }
+
+test("ongoing folder incident is independent of chart count, stable and never auto-repaired", async () => {
+  const [incident] = (await notionAudit([], null, { folderState: "trashed" })).findings;
+  assert.equal(incident.checkKey, "notion:privateLessonChartRecords:ongoingFolder");
+  assert.equal(incident.autoRepairable, false);
+  assert.match(incident.cause, /휴지통/);
+  for (const folderState of ["trashed", "moved", "denied"]) {
+    const check = await notionAudit([], null, { folderState });
+    assert.equal(check.findings.length, 1);
+    assert.equal(check.findings[0].findingId, incident.findingId);
+    assert.equal(resolves(incident, check), false);
+  }
+  assert.equal(resolves(incident, await notionAudit([])), true);
+});
 
 test("Notion stable findings resolve for fully verified aliases, never a capped or failed sample", async () => {
   const first = await notionAudit([{ notionSync: { status: "pending" }, updatedAt: new Date(0) }]);

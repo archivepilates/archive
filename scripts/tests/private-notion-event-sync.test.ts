@@ -63,6 +63,7 @@ function replacementHarness(initial: any[], initialHashes?: Record<string, strin
     const nested = block[block.type]?.children || [];
     delete block[block.type].children;
     block.id ||= `generated-${++sequence}`;
+    block.parent = parent === pageId ? { type: "page_id", page_id: pageId } : { type: "block_id", block_id: parent };
     block.has_children = nested.length > 0;
     blocks.set(block.id, block);
     childIds.set(block.id, []);
@@ -136,6 +137,26 @@ function generatedNotionBody(): any[] {
       nestedNotionBlock("", title, [notionTextBlock("", `${title} 생성 원문`)])),
   ];
 }
+
+test("never remove structural blocks, even with a saved hash, or text moved to a different page", async () => {
+  const initial = ["child_page", "child_database", "paragraph"].map(type => notionTextBlock(type, "original", type));
+  const h = replacementHarness(initial, Object.fromEntries(initial.map(b => [b.id, privateNotionBlockFingerprint(b)])));
+  h.hooks.beforeGet = id => { h.block(id).parent.page_id = "different"; };
+  await h.replace([notionTextBlock("", "replacement")]);
+  assert.deepEqual(h.events.filter(e => e.action === "get").map(e => e.id), ["paragraph"]);
+  assert.ok(!h.events.some(e => e.action === "delete"));
+  for (const b of initial) assert.ok(h.block(b.id));
+});
+
+test("a managed toggle containing a page is protected even when its entire fingerprint matches", async () => {
+  const child = notionTextBlock("nested-page", "keep", "child_page");
+  const toggle = nestedNotionBlock("managed", "original", [child]);
+  const h = replacementHarness([toggle], { managed: privateNotionBlockFingerprint(toggle, [child]) });
+  await h.replace([notionTextBlock("", "replacement")]);
+  assert.ok(!h.events.some(e => e.action === "delete"));
+  assert.ok(h.block("managed"));
+  assert.ok(h.block("nested-page"));
+});
 
 function notionBlockText(block: any): string {
   return (block[block.type]?.rich_text || []).map((item: any) => item.text?.content || item.plain_text || "").join("");
@@ -421,7 +442,7 @@ test("replacement source contract checkpoints id/hash ownership before deletes a
   assert.match(source, /owner\?\.managedBlockHashes/);
   assert.match(source, /Object\.hasOwn\(hashes, block\.id\)/);
   assert.match(source, /hash === hashes\[block\.id\]/);
-  assert.match(source, /nextHashes\[block\.id\] = await fingerprint\(block\)/);
+  assert.match(source, /const hash = await fingerprint\(block\);\s*if \(hash\) nextHashes\[block\.id\] = hash/);
   const checkpoint = source.indexOf("await ownerRef.set({ managedBlockHashes: nextHashes }");
   const loop = source.indexOf("for (const child of removable)");
   const get = source.indexOf('await notionRequest(`blocks/${child.id}`, "GET")');
@@ -429,7 +450,7 @@ test("replacement source contract checkpoints id/hash ownership before deletes a
   const deletion = source.indexOf('await notionRequest(`blocks/${child.id}`, "DELETE")');
   assert.ok(checkpoint >= 0 && checkpoint < loop && loop < get && get < recheck && recheck < deletion);
   assert.match(source, /block\.has_children \? await notionBlockChildren\(block\.id\)/);
-  assert.match(source, /childHashes\.push\(await fingerprint\(child\)\)/);
+  assert.match(source, /const hash = await fingerprint\(child\);\s*if \(!hash\) return null;\s*childHashes\.push\(hash\)/);
 });
 
 test("Notion-only review hides unverified round/cancellation without changing canonical state", () => {

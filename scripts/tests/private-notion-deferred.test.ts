@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import { assertPrivateChartPath, checkOngoingFolder, guardNewMemberFolder } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonNotionPath";
 import {
   PRIVATE_NOTION_LEASE_MS, PrivateNotionAwaitingSubmission, privateNotionCanAwaitSubmission,
   privateNotionDeferredVersion, privateNotionHasSubmittedContent, privateNotionSourceChanged,
@@ -320,6 +321,7 @@ test("matching temporary source IDs with an existing parent keep the original re
 test("known session and parent pages keep their sync path; unknown create is not replayed", async () => {
   const h = harness(), calls: string[] = [];
   const sync = adapter("syncInstructorMemberChartPage", {
+    NOTION_INSTRUCTOR_CHART_PAGE_IDS: {}, assertPrivateChartPath: async () => { calls.push("guard"); },
     notionSessionTitle: () => "synthetic-title", notionInstructorChartChildren: () => [],
     claimPrivateNotionPage: async () => { calls.push("claim"); },
     updateNotionPageTitle: async () => { calls.push("title"); },
@@ -332,15 +334,98 @@ test("known session and parent pages keep their sync path; unknown create is not
   });
   h.row.record.notionSync.instructorPageId = "known-session";
   assert.equal((await sync(h.row.record, h.row.request, async () => {})).pageId, "known-session");
-  assert.deepEqual(calls, ["claim", "title", "content"]);
+  assert.deepEqual(calls, ["guard", "claim", "title", "content"]);
   calls.length = 0;
   delete h.row.record.notionSync.instructorPageId;
   assert.equal((await sync(h.row.record, h.row.request, async () => {})).pageId, "new-session");
-  assert.deepEqual(calls, ["create-session", "claim"]);
+  assert.deepEqual(calls, ["guard", "create-session", "claim"]);
   calls.length = 0;
   h.row.record.notionSync.creationTitle = "uncertain-create";
   await assert.rejects(sync(h.row.record, h.row.request, async () => {}), /중복 생성을/);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, ["guard"]);
+});
+
+test("archived shared ancestor stops both rescheduled sessions before claims, creates or writes; restore reuses IDs", async () => {
+  const [root, folder, member, one, two, toggle] = ["1", "2", "3", "4", "5", "6"].map(x => x.repeat(32));
+  const page = (id: string, parent: string) => ({ object: "page", id, archived: false, in_trash: false,
+    parent: { type: "page_id", page_id: parent } });
+  const data: Record<string, any> = {
+    [root]: page(root, ""), [folder]: page(folder, root), [member]: page(member, folder),
+    [one]: page(one, member), [two]: { ...page(two, ""), parent: { type: "block_id", block_id: toggle } },
+    [toggle]: { ...page(toggle, member), object: "block", type: "toggle" },
+  };
+  const writes: string[] = [];
+  const read = async (path: string, method: string) => {
+    assert.equal(method, "GET");
+    return data[path.split("/")[1]];
+  };
+  const sync = adapter("syncInstructorMemberChartPage", {
+    NOTION_INSTRUCTOR_CHART_PAGE_IDS: { staff: root }, notionRequest: read, assertPrivateChartPath,
+    notionSessionTitle: () => "new time", notionInstructorChartChildren: () => [],
+    claimPrivateNotionPage: async (key: string) => writes.push("claim:" + key),
+    updateNotionPageTitle: async (key: string) => writes.push("title:" + key),
+    replacePageContent: async (key: string) => writes.push("body:" + key), notionPageUrl: () => "synthetic",
+  });
+  const run = (id: string) => sync({ staffName: "staff", notionSync: { instructorPageId: id } }, {}, async () => {});
+  for (const [id, flag] of [[root, "archived"], [folder, "in_trash"], [member, "archived"]]) {
+    data[id][flag] = true;
+    for (const session of [one, two]) await assert.rejects(run(session), /휴지통/);
+    data[id][flag] = false;
+  }
+  data[folder].parent.page_id = member;
+  await assert.rejects(run(one), /경로/);
+  data[folder].parent.page_id = root;
+  await assert.rejects(assertPrivateChartPath(read, root, one, folder), /경로/);
+  await assert.rejects(assertPrivateChartPath(read, folder, member), /경로/);
+  await assert.rejects(assertPrivateChartPath(read, two, one), /경로/);
+  await assert.rejects(assertPrivateChartPath(async () => { throw Error("404"); }, root, one), /경로/);
+  assert.deepEqual(writes, []);
+  for (const id of [one, two]) assert.equal((await run(id)).pageId, id);
+  assert.deepEqual(writes, [one, two].flatMap(id => ["claim:", "title:", "body:"].map(prefix => prefix + id)));
+});
+
+test("existing ownership pins the parent and refuses moves under another member of the same instructor", async () => {
+  const [root, session, member, other] = ["1", "2", "3", "4"].map(x => x.repeat(32));
+  const record = { staffName: "staff", memberId: "123", recordId: "synthetic" };
+  const owner: any = { ownerRecordId: record.recordId, managedBlockHashes: { retained: "test" } };
+  let binding: any;
+  const claim = adapter("claimPrivateNotionPage", {
+    NOTION_INSTRUCTOR_CHART_PAGE_IDS: { staff: root }, stableHash: () => "hash",
+    refs: { syncState: (id: string) => id },
+    assertPrivateNotionPageOwner: (id: string, actual: string) => assert.equal(id, actual),
+    db: { runTransaction: (fn: any) => fn({
+      get: async (id: string) => ({ data: () => id.startsWith("privateNotionPage_") ? owner : binding }),
+      set: (_key: string, data: any, options: any) => { assert.ok(options.merge); Object.assign(owner, data); },
+    }) },
+  });
+  binding = { pageId: member };
+  await assert.rejects(claim(session, record, other), /폴더가 변경/);
+  await claim(session, record, member);
+  binding = undefined;
+  await assert.rejects(claim(session, record, other), /폴더가 변경/);
+  assert.equal(owner.memberPageId, member);
+  assert.equal(owner.managedBlockHashes.retained, "test");
+});
+
+test("a removed ongoing folder cannot silently become a fresh member folder", async () => {
+  const root = "22dd49eae4bf80258427fe92a4b6ce2c";
+  const read = (parent: string, trashed = false) => async (path: string, method: string) => {
+    assert.equal(method, "GET");
+    return { object: "page", id: path.split("/")[1], archived: trashed, parent: { type: "page_id", page_id: parent } };
+  };
+  assert.equal(await checkOngoingFolder(read(root)), "active");
+  assert.equal(await checkOngoingFolder(read(root, true)), "trashed");
+  assert.equal(await checkOngoingFolder(read("other")), "moved");
+  assert.equal(await checkOngoingFolder(async () => { throw Error("403"); }), "unverified");
+  await assert.rejects(guardNewMemberFolder(root, read(root, true)));
+  await assert.rejects(guardNewMemberFolder(root, read("other")));
+  await guardNewMemberFolder("1".repeat(32), async () => assert.fail("unrelated root"));
+});
+
+test("two matching titles cannot supply a recovery binding", async () => {
+  const child = { id: "a", type: "child_page", child_page: { title: "same" } };
+  const lookup = adapter("findChildPageByExactTitle", { notionBlockChildren: async () => [child, { ...child, id: "b" }] });
+  await assert.rejects(lookup("folder", "same"), /중복/);
 });
 
 test("source-side pending intent clears stale deferral and dates the new pending interval", () => {

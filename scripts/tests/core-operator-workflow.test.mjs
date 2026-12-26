@@ -34,7 +34,7 @@ function app(now = null) {
     constructor(...args) { super(...(args.length ? args : [now.valueOf()])); }
     static now() { return now.valueOf(); }
   };
-  const context = { document, URL, console, Date: clock, Intl, crypto: webcrypto, TextEncoder };
+  const context = { window: { document }, document, URL, console, Date: clock, Intl, crypto: webcrypto, TextEncoder };
   vm.runInNewContext(`${testSource}\nglobalThis.api = {
     state, setReadState, renderReadHealth, renderHomeDecisions, renderRenewalPipeline, homeDeskDate,
     renewalCaseRows, activeRenewalMemberRows, groupRenewalRows, getCommunicationActions,
