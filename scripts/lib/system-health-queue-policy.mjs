@@ -14,6 +14,13 @@ export function healthTimestampMs(value) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+export function privateChartFolderHealth(progress, nowMs) {
+  const observed = healthTimestampMs(progress?.folderCheckedAt);
+  // The existing 22:20 projection job records one observation per day.
+  if (observed === null || observed > nowMs || nowMs - observed > 30 * 3600_000) return "unverified";
+  return ["active", "trashed", "moved"].includes(progress.folderState) ? progress.folderState : "unverified";
+}
+
 export function isExplicitlyRetired(data) {
   return healthTimestampMs(data?.retiredAt) !== null && Boolean(String(data?.retirementReason || "").trim());
 }

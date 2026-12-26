@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { HEALTH_WEB_SURFACES } from "../lib/system-health-web-surfaces.mjs";
 import {
-  canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, healthTimestampMs,
+  canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, healthTimestampMs, privateChartFolderHealth,
   isExplicitlyRetired, loadRecentQueueFailures, queryCoverage, recentQueueFailure,
 } from "../lib/system-health-queue-policy.mjs";
 
@@ -86,6 +86,17 @@ test("missing or invalid age evidence needs attention without unsafe retries", (
   assert.equal(healthTimestampMs({ toMillis: () => nowMs }), nowMs);
   assert.equal(healthTimestampMs({ seconds: nowMs / 1000 }), nowMs);
   assert.equal(healthTimestampMs({ toDate: () => { throw new Error("invalid"); } }), null);
+});
+
+test("only a recent successful folder probe clears a Notion folder alert", () => {
+  const now = Date.now();
+  for (const state of ["active", "moved", "trashed", "unverified"]) {
+    assert.equal(privateChartFolderHealth({ folderState: state, folderCheckedAt: now - 1000 }, now), state);
+  }
+  for (const time of [undefined, now + 1000, now - 31 * 3600_000]) {
+    assert.equal(privateChartFolderHealth({ folderState: "active", folderCheckedAt: time }, now), "unverified");
+  }
+  assert.equal(privateChartFolderHealth(undefined, now), "unverified");
 });
 
 test("Notion pending/failed ages exclude aliases and lesson waiting states", () => {

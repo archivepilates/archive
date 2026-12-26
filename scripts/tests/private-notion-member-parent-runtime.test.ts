@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { ensurePrivateNotionMemberPage, privateNotionMemberIdentity } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonNotionMemberPage";
 import { stableHash } from "../../firebase/kangsain-functions/functions/src/utils/hash";
+import { guardNewMemberFolder } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonNotionPath";
 import { PrivateNotionAwaitingSubmission } from "../../firebase/kangsain-functions/functions/src/privateLessonChart/privateLessonNotionSync";
 
 const requireFunctions = createRequire(path.resolve("firebase/kangsain-functions/functions/package.json"));
@@ -19,7 +20,7 @@ const compiled = ts.transpileModule(declaration.getText(tree), {
 }).outputText;
 const root = "1".repeat(32), pageId = "2".repeat(32);
 
-function fixture() {
+function fixture(checkFolder = guardNewMemberFolder) {
   const docs = new Map<string, any>(), calls: string[] = [];
   let existing = false, beforeReturn: (() => void) | undefined;
   let onCreate: (() => Promise<void>) | undefined;
@@ -51,7 +52,7 @@ function fixture() {
     return { record, request };
   };
   const ensure = vm.runInNewContext(`${compiled}\nensureInstructorMemberPage`, {
-    db, ensurePrivateNotionMemberPage, privateNotionMemberIdentity, stableHash,
+    db, ensurePrivateNotionMemberPage, privateNotionMemberIdentity, stableHash, guardNewMemberFolder: checkFolder,
     NOTION_INSTRUCTOR_CHART_PAGE_IDS: { "Test Instructor": root },
     refs: { privateLessonChartRecord: (id: string) => ref(`record/${id}`),
       privateLessonChartRequest: (id: string) => ref(`request/${id}`),
@@ -78,6 +79,15 @@ function fixture() {
     onCreate: (hook: () => Promise<void>) => { onCreate = hook; },
     beforeProviderAttempt: (hook: () => void) => { beforeProviderAttempt = hook; } };
 }
+
+test("folder removed during the lookup blocks the actual POST before provider dispatch", async () => {
+  let active = true;
+  const f = fixture(async () => { if (!active) throw Error("removed"); });
+  const row = f.seed("100", "record-a");
+  f.beforeLookupReturns(() => { active = false; });
+  await assert.rejects(f.ensure(row.record, row.request), /전송 직전/);
+  assert.deepEqual(f.calls, []);
+});
 
 test("production adapter shares one member folder across separate lesson records", async () => {
   const f = fixture(), first = f.seed("100", "record-a"), second = f.seed("100", "record-b");
