@@ -19,13 +19,21 @@ test('official pages reference the same validated classic language asset exactly
 
 const fixture = [
   '<!doctype html><html lang="ko"><head><meta charset="utf-8">', imwebTag, '</head><body>',
-  '<header id="inline_header_normal"><div class="inline-col-group-right"></div></header>',
+  '<header id="doz_header_wrap"><div id="inline_header_normal"><div class="inline-col-group-right">',
+  '<a data-toggle="dropdown" href="https://archivepilates.com/">아카이브홈</a></div></div></header>',
   '<main><h1>영상구매</h1><a href="https://archivepilates.com/teams">팀아카이브</a>',
   '<blockquote>영상구매</blockquote><form><input value="구매"><button>구매</button></form>',
   '<section class="apvd-filters"><label class="apvd-field"><select>',
   '<option value="체어">체어</option></select></label></section>',
   '<select id="order"><option value="체어">체어</option></select>',
-  '<div class="review_txt">구매</div><div class="new-item"></div></main></body></html>'
+  '<div class="review_txt">구매</div><div class="new-item"></div>',
+  '<button data-toggle="dropdown" id="dates">수강일 (필수)</button><div id="options" hidden>수강일</div>',
+  '<script>document.querySelector("#dates").onclick = () => {',
+  '  for (const link of document.querySelectorAll("a[data-toggle=dropdown]")) {',
+  '    if (link.hash) document.querySelector(link.hash);',
+  '  }',
+  '  document.querySelector("#options").toggleAttribute("hidden");',
+  '};</script></main></body></html>'
 ].join('');
 
 test('browser language, explicit overrides, dynamic product labels and checkout isolation', async () => {
@@ -55,6 +63,19 @@ test('browser language, explicit overrides, dynamic product labels and checkout 
         const picker = page.locator('.ap-language select');
         assert.equal(await language(), expected);
         assert.equal(await picker.inputValue(), 'auto');
+        const menu = page.locator('a[data-toggle=dropdown]');
+        for (const choice of ['ko', 'ja', 'en', 'auto']) {
+          await picker.selectOption(choice);
+          assert.equal(await menu.getAttribute('href'), home + '/#ap-lang-' + choice);
+          await page.locator('#dates').click();
+          assert.equal(await page.locator('#options').isVisible(), true);
+          await page.locator('#dates').click();
+          assert.equal(await page.locator('#options').isVisible(), false);
+        }
+        await page.goto(shop + '/18/?idx=1#ap-lang=ko');
+        assert.equal(await language(), 'ko');
+        assert.equal(await menu.getAttribute('href'), home + '/#ap-lang-ko');
+        assert.equal(page.url(), shop + '/18/?idx=1');
         await picker.selectOption('ja');
         await page.reload();
         assert.equal(await language(), 'ja');
@@ -71,7 +92,7 @@ test('browser language, explicit overrides, dynamic product labels and checkout 
         assert.equal(await page.locator('form button').textContent(), '구매');
         assert.equal(await page.locator('blockquote').textContent(), '영상구매');
         const cross = await page.locator('main a').getAttribute('href');
-        assert.equal(cross, home + '/teams#ap-lang=en');
+        assert.equal(cross, home + '/teams#ap-lang-en');
         await picker.selectOption('ko');
         assert.equal(await page.locator('.new-item').textContent(), '체어 · 전신 통합 움직임 (ACH10)');
         await page.goto(cross);
