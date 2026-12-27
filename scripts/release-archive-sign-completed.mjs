@@ -10,18 +10,24 @@ import { makeManifest, assertManifest } from "./release-e261017-classroom.mjs";
 
 // One reviewed asset only. With no arguments inspect the live version and plan the diff.
 // --public-check skips authenticated Hosting reads. Apply requires the exact version from the plan.
-const SITE = "archive-pilates-core",
-  resource = "/signatures/sign/sign.js";
-const before =
+const SITE = "archive-pilates-core";
+const notice = "/signatures/index.html";
+const initialBefore =
   "54a94d04120118c00ebd0db876be2c6fc9ab18efc1e0791debc412f94abf89e0";
-const after =
+const initialAfter =
   "8254d8ed699cd44f221b481fd768a18fec64be3d0386195ed4c7d47cf4ccebdf";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validVersion = (value) =>
   /^sites\/archive-pilates-core\/versions\/[A-Za-z0-9_-]+$/.test(value || "");
 const validRelease = (value) =>
   /^sites\/archive-pilates-core\/releases\/[A-Za-z0-9_-]+$/.test(value || "");
-export function signManifest(files, hash) {
+export function signManifest(
+  files,
+  hash,
+  resource = "/signatures/sign/sign.js",
+) {
+  if (![notice, "/signatures/sign/sign.js"].includes(resource))
+    throw Error("Invalid asset");
   const result = makeManifest(files, hash, resource);
   if (
     files.length !== Object.keys(result).length ||
@@ -30,10 +36,19 @@ export function signManifest(files, hash) {
       [resource],
     )
   )
-    throw Error("Expected exactly one changed sign.js");
+    throw Error("Expected exactly one changed asset");
   return result;
 }
 export async function releaseSign(args) {
+  const adminNotice = args[0] === "--admin-notice";
+  if (adminNotice) args = args.slice(1);
+  const resource = adminNotice ? notice : "/signatures/sign/sign.js";
+  const before = adminNotice
+    ? "803870ed9bb4501d7ee65b81edb2ae9abbc2a39c263c746617243f6f3f1412bb"
+    : initialBefore;
+  const after = adminNotice
+    ? "1fb3b0ab9cff6780ad5136c268fe14c4697b6c803c8d0b8397126645c3891705"
+    : initialAfter;
   const requested = args
     .find((arg) => arg.startsWith("--expected-version="))
     ?.slice(19);
@@ -78,7 +93,7 @@ export async function releaseSign(args) {
 
   const file = path.join(root, "core" + resource);
   const source = fs.readFileSync(file);
-  if (sha(source) !== after) throw Error("Reviewed sign.js changed");
+  if (sha(source) !== after) throw Error("Reviewed asset changed");
   const verifyLive = async (hash) => {
     for (const origin of [
       "https://core.archivepilates.com",
@@ -91,7 +106,7 @@ export async function releaseSign(args) {
       });
       if (!r.ok || sha(Buffer.from(await r.arrayBuffer())) !== hash)
         throw Error(
-          "Live sign.js mismatch on " + origin + "; reconcile before retry",
+          "Live asset mismatch on " + origin + "; reconcile before retry",
         );
     }
   };
@@ -192,7 +207,7 @@ export async function releaseSign(args) {
     throw Error("Missing signing service rewrite");
   const bytes = gzipSync(source, { level: 9 }),
     hash = sha(bytes);
-  const manifest = signManifest(files, hash);
+  const manifest = signManifest(files, hash, resource);
   const evidence = {
     site: SITE,
     sourceCommit: commit,
@@ -207,7 +222,12 @@ export async function releaseSign(args) {
     mode: apply ? "apply" : "plan",
   };
   if (!apply) return evidence;
-  const dir = path.join(root, "artifacts/archive-sign/core-completed-release");
+  const dir = path.join(
+    root,
+    adminNotice
+      ? "artifacts/archive-sign/core-notice-release"
+      : "artifacts/archive-sign/core-completed-release",
+  );
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
   if (
@@ -300,7 +320,7 @@ export async function releaseSign(args) {
     const released = await request(
       `sites/${SITE}/releases?versionName=${created.name}`,
       "POST",
-      { message: `Archive Sign completed state only (${commit.slice(0, 12)})` },
+      { message: `Archive Sign ${resource} only (${commit.slice(0, 12)})` },
     );
     if (!validRelease(released.name)) throw Error("Invalid release receipt");
     evidence.releaseName = released.name;
@@ -311,7 +331,15 @@ export async function releaseSign(args) {
       current?.version?.name !== created.name
     )
       throw Error("Release outcome requires reconciliation");
-    await verifyLive(after);
+    for (let i = 0; ; i++) {
+      try {
+        await verifyLive(after);
+        break;
+      } catch (error) {
+        if (i >= 6) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
     assertManifest(await filesFor(created.name), manifest);
     if (
       !isDeepStrictEqual((await request(created.name)).config, version.config)
