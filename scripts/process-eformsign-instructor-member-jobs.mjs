@@ -360,6 +360,7 @@ async function claimJob(ref) {
       transaction.get(registrationRef),
     ]);
     if (!snapshot.exists || !["pending", "retry"].includes(String(snapshot.data()?.status || ""))) return null;
+    if (registrationSnapshot.data()?.archiveSignFlow || snapshot.data()?.archiveSignFlow || registrationSnapshot.data()?.archiveSign || snapshot.data()?.archiveSign) return null;
     if (registrationSnapshot.data()?.cancellation?.jobId) return null;
     const data = snapshot.data();
     if (data.nextSourceCheckAt && timestampMillis(data.nextSourceCheckAt) > Date.now()) return null;
@@ -1052,7 +1053,7 @@ async function writeSendClaimedState(ref, claimToken, allowedStatuses, jobPatch,
     }
     if (!registrationSnapshot.exists) throw new Error("강사레슨 등록 원본을 찾지 못했습니다.");
     const registration = registrationSnapshot.data() || {};
-    if (jobPatch.status === "sending" && (registration.cancellation || registration.externalOrderReviewRequired
+    if (jobPatch.status === "sending" && (registration.archiveSignFlow || current.archiveSignFlow || registration.archiveSign || current.archiveSign || registration.cancellation || registration.externalOrderReviewRequired
       || !['waiting_signature', 'processing', 'action_required', 'confirmation_pending', 'memo_pending'].includes(registration.status)
       || registration.steps?.member?.status !== "verified" || registration.steps?.ticket?.status !== "verified"
       || registration.evidence?.eformsignDocumentId

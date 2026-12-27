@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { signupCutover } from "./lib/archive-sign-cutover.mjs";
 import { captureStudioMateNativeApiClient, readExactStudioMateMember } from "./lib/studiomate-native-contract-source.mjs";
 import { sameMemberDisplayName } from "./lib/member-display-name.mjs";
 
@@ -658,6 +659,10 @@ async function preparePostTicketSteps(ref, claimToken, job) {
     }
     const now = FieldValue.serverTimestamp();
     const newMember = String(job.mode || currentJob.mode || "") === "new_member";
+    const policy = (await transaction.get(db.doc("archiveSignPolicy/combined"))).data();
+    const selection = signupCutover(registrationData, policy, eformSnapshot.exists);
+    const flow = newMember || (selection?.mode === "instructor-v1" && registrationData.evidence?.returningFirstConfirmation)
+      ? selection : null;
     const eformStep = currentSteps.eformsign || {};
     const memoStep = currentSteps.memo || {};
     const confirmationStep = currentSteps.confirmation || {};
@@ -666,7 +671,8 @@ async function preparePostTicketSteps(ref, claimToken, job) {
       eformsign: newMember
         ? (eformStep.status && eformStep.status !== "pending"
           ? eformStep
-          : stepValue("queued", "강사회원 가입서", "수강권 발급 뒤 이폼싸인 브라우저 큐 등록"))
+          : flow?.mode === "review" ? stepValue("review_required", "강사회원 가입서", "개별 주문·회원 대조 필요 · 자동 발송 보류")
+          : stepValue("queued", "강사회원 가입서", flow ? "아카이브 전자서명 · 통합 안내 대기" : "수강권 발급 뒤 이폼싸인 브라우저 큐 등록"))
         : stepValue("not_required", "강사회원 가입서", "재수강 강사회원은 재발송하지 않음"),
       memo: newMember
         ? (memoStep.status && memoStep.status !== "pending"
@@ -680,6 +686,7 @@ async function preparePostTicketSteps(ref, claimToken, job) {
         : stepValue("pending", "예약확정 안내", "수강권 발급 확인 후 알림톡 자동 등록"),
     };
     transaction.update(registrationRef, {
+      ...(flow ? { archiveSignFlow: flow } : {}),
       mode: job.mode || currentJob.mode,
       steps,
       nextAction: newMember ? "강사회원 가입서 발송·작성 대기" : "없음",
@@ -696,7 +703,8 @@ async function preparePostTicketSteps(ref, claimToken, job) {
         studiomateMemberId: job.studiomateMemberId,
         ticketName: INSTRUCTOR_LESSON_TICKET_NAME,
         ticketPrice: paidOrder?.assessment.paidAmount ?? INSTRUCTOR_LESSON_TICKET_PRICE,
-        status: "pending",
+        ...(flow ? { archiveSignFlow: flow } : {}),
+        status: flow ? (flow.mode === "review" ? "archive_review" : "archive_waiting") : "pending",
         attempts: 0,
         maxAttempts: 3,
         externalEffectStarted: false,

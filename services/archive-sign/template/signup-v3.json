@@ -1,0 +1,14 @@
+{
+  "name": "아카이브 강사회원 가입서 작성 안내",
+  "messageType": "BA",
+  "emphasizeType": "IMAGE",
+  "content": "아카이브\n강사회원 가입서\n작성 안내\n\n신청하신 강사레슨 참여를 위해\n강사회원 가입서를 작성해 주세요.\n\n수강일  #{수강일}\n작성 기한  #{만료일시} (한국시간)\n\n아래 버튼을 눌러 가입서 내용을 확인하고\n서명해 주세요.\n\n링크는 발급 후 24시간 동안 유효합니다.\n다른 사람에게 공유하지 마세요.",
+  "buttons": [
+    {
+      "buttonType": "WL",
+      "buttonName": "가입서 작성하기",
+      "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+      "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "archive-sign",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "preview": "node preview.mjs",
+    "browser": "node browser.mjs",
+    "test:combined": "node combined-emulator.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "firebase-admin": "^12.7.0",
+    "pdf-lib": "^1.17.1",
+    "subset-font": "^2.10.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "spoqa-han-sans": "^3.3.0"
+  },
+  "private": true
+}

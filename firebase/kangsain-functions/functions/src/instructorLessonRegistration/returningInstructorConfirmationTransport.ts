@@ -84,6 +84,11 @@ export async function claimReturningConfirmationTransport(candidate: Candidate, 
       || stableHash([live.memberId, live.memberName, live.memberPhone, live.studioId, live.payload])
         !== stableHash([candidate.memberId, candidate.memberName, candidate.memberPhone, candidate.studioId, candidate.payload])
       || (await tx.get(claim)).exists || (await tx.get(refs.alimtalkSend(candidate.candidateId))).exists) return null;
+    const combinedRoute = (await tx.get(db.doc("archiveSignRoutes/" + candidate.payload!.registrationId))).data();
+    const combinedClaim = (candidate as Candidate & {combinedClaim?: string}).combinedClaim;
+    if ((live as Candidate & {combinedClaim?: string}).combinedClaim !== combinedClaim ||
+      (combinedRoute ? !combinedClaim || combinedRoute.claim !== combinedClaim || combinedRoute.status !== "reserved"
+        || combinedRoute.candidateId !== live.candidateId : !!combinedClaim)) return null;
     const maySend = await currentSourceMatches(live, ref => tx.get(ref), false);
     if (!maySend) return null;
     const freshSource = scheduled && await currentSourceMatches(live, ref => tx.get(ref), true);

@@ -1,0 +1,296 @@
+[
+  {
+    "kind": "kids",
+    "title": "키즈회원가입서",
+    "version": "5",
+    "issuer": [
+      ["텍스트 1", "InputText", true],
+      ["텍스트 3", "InputText", true],
+      ["숫자 1", "InputText", true],
+      ["텍스트 6", "InputText", true],
+      ["날짜 1", "DateTimePicker", true],
+      ["날짜 2", "DateTimePicker", true],
+      ["날짜 3", "DateTimePicker", true],
+      ["숫자 2", "InputText", true],
+      ["텍스트 7", "InputText", true],
+      ["서명 2", "SignPad", true]
+    ],
+    "recipient": [
+      ["텍스트 2", "InputText", true],
+      ["텍스트 4", "InputText", true],
+      ["텍스트 5", "InputText", true],
+      ["서명 1", "SignPad", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "8efc84a4682b907e79ca9328743224ec64ca889c5ab74a2bd4d42f495300ad94"
+    ]
+  },
+  {
+    "kind": "employment",
+    "title": "아카이브필라테스 근로계약서",
+    "version": "6",
+    "issuer": [
+      ["날짜 4", "DateTimePicker", true],
+      ["숫자 3", "InputText", true],
+      ["텍스트 6", "InputText", true],
+      ["숫자 4", "InputText", true],
+      ["날짜 6", "DateTimePicker", true],
+      ["텍스트 7", "InputText", true],
+      ["서명 3", "SignPad", true]
+    ],
+    "recipient": [
+      ["텍스트 8", "InputText", true],
+      ["텍스트 10", "InputText", true],
+      ["텍스트 9", "InputText", true],
+      ["서명 4", "SignPad", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "9247de3db332271254cba8d8c072465d225d5dd37e0d1b9d18d73381daa1be93",
+      "8b44597d5fc05ad1e97bf72eae091815d685e417b88c621c06054b07e9970326",
+      "83435ed5310ab22ef564ec5ea401f254978d85adbe260a1841a1890619c2ae54"
+    ]
+  },
+  {
+    "kind": "membership",
+    "title": "아카이브 회원가입서",
+    "version": "9",
+    "issuer": [
+      ["회원이름", "InputText", true],
+      ["성별", "InputRadioGroup", true],
+      ["연락처", "InputText", true],
+      ["등록유형", "InputRadioGroup", true],
+      ["가입구분", "InputRadioGroup", true],
+      ["상품이름", "InputText", true],
+      ["결제금액", "InputText", true],
+      ["결제방법", "InputRadioGroup", true],
+      ["계약서작성일", "DateTimePicker", true],
+      ["회사 도장 1", "SignPad", true],
+      ["접수자이름", "InputText", true],
+      ["접수자서명", "SignPad", true]
+    ],
+    "recipient": [
+      ["회원이름", "InputText", true],
+      ["생년월일", "InputText", true],
+      ["약관 확인", "SignPad", true],
+      ["회원서명", "SignPad", true],
+      ["개인정보 동의", "SignPad", true]
+    ],
+    "channels": ["sms", "kakao"],
+    "pages": [
+      "9938796daa757cac85f7e91c24dc3b2766d75fa7d1e565e9e8eba4791a4c0b76",
+      "8cb46da4db793c8d770ac979c097abd1e07ba6dab9f801cd654cc6c729fa8183"
+    ]
+  },
+  {
+    "kind": "attendance",
+    "title": "수강확인서",
+    "version": "7",
+    "issuer": [
+      ["가입 상품", "InputText", true],
+      ["결제금액", "InputText", true],
+      ["날짜 1", "DateTimePicker", true],
+      ["회사 도장 1", "SignPad", true],
+      ["접수자", "InputText", true],
+      ["서명 2", "SignPad", true]
+    ],
+    "recipient": [
+      ["회원명", "InputText", true],
+      ["성별", "InputRadioGroup", true],
+      ["생년월일", "InputText", true],
+      ["연락처", "InputText", true],
+      ["운동시작일", "DateTimePicker", true],
+      ["운동종료일", "DateTimePicker", true],
+      ["서명 1", "SignPad", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "d0ec45f8d25c4dc10ccd80d8cab299517f73537efa63a3d6ea31254771bec101"
+    ]
+  },
+  {
+    "kind": "fixed",
+    "title": "고정예약-상품-약관",
+    "version": "6",
+    "issuer": [
+      ["텍스트 2", "InputText", true],
+      ["텍스트 3", "InputText", true],
+      ["날짜 1", "DateTimePicker", true],
+      ["날짜 2", "DateTimePicker", true],
+      ["텍스트 1", "InputText", true]
+    ],
+    "recipient": [["서명 2", "SignPad", true]],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "432846715204ea483b4a44369391acbfa72f2ce17875ad3809f1ecca49f3cce5"
+    ]
+  },
+  {
+    "kind": "freelance",
+    "title": "프리랜서계약서",
+    "version": "7",
+    "issuer": [
+      ["계약시작일", "DateTimePicker", true],
+      ["계약종료일", "DateTimePicker", true],
+      ["계약일", "DateTimePicker", true],
+      ["회사 도장", "SignPad", true],
+      ["대표자명", "InputText", true]
+    ],
+    "recipient": [
+      ["강사이름", "InputText", true],
+      ["강사서명", "SignPad", true],
+      ["주민번호", "InputText", true],
+      ["휴대폰번호", "InputText", true],
+      ["텍스트 1", "InputText", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "3fcd32fff0ac4a2a9e05a81db9a7a8cd82ff4c25f41f2430e45b167123831ab7",
+      "9baca12ba763dc2235fde12d95c10576d0c2c55c20383a5214c8f1d5ea6b3252",
+      "74440c4d54a5b166a42432be8124ade67bcf7d1e0f5854b6447dcb175bfbf754",
+      "38f5451eaeea0deef5f9c4908917788c2a7d7169bc5945b16d4f9b8017b27dba",
+      "56f96408c1c513ec04ebf058b88831078a5b5548a5ac5560bcc301ea36321e09",
+      "29a76a3e36ea622096ad8572bc2d9425b23ab4f2c4d91aed54747a3a38c4b5a7"
+    ]
+  },
+  {
+    "kind": "remote",
+    "title": "아카이브 회원가입서 (비대면)",
+    "version": "1",
+    "issuer": [
+      ["회원이름", "InputText", true],
+      ["성별", "InputRadioGroup", true],
+      ["연락처", "InputText", true],
+      ["등록유형", "InputRadioGroup", true],
+      ["가입구분", "InputRadioGroup", true],
+      ["상품이름", "InputText", true],
+      ["결제금액", "InputText", true],
+      ["결제방법", "InputRadioGroup", true],
+      ["계약서작성일", "DateTimePicker", true],
+      ["회사 도장 1", "SignPad", true],
+      ["접수자이름", "InputText", true],
+      ["접수자서명", "SignPad", true]
+    ],
+    "recipient": [
+      ["회원이름", "InputText", true],
+      ["생년월일", "InputText", true],
+      ["약관 확인", "SignPad", true],
+      ["회원서명", "SignPad", true],
+      ["개인정보 동의", "SignPad", true]
+    ],
+    "channels": ["sms", "kakao"],
+    "pages": [
+      "9938796daa757cac85f7e91c24dc3b2766d75fa7d1e565e9e8eba4791a4c0b76",
+      "8cb46da4db793c8d770ac979c097abd1e07ba6dab9f801cd654cc6c729fa8183"
+    ]
+  },
+  {
+    "kind": "employment2026",
+    "title": "아카이브필라테스 정규직 근로계약서 (2026)",
+    "version": "5",
+    "issuer": [
+      ["근로계약시작일", "InputText", true],
+      ["근로계약종료일", "InputText", true],
+      ["계약체결일", "InputText", true],
+      ["회사도장", "SignPad", true]
+    ],
+    "recipient": [
+      ["근로자성명", "InputText", true],
+      ["근로자생년월일", "InputText", true],
+      ["근로자연락처", "InputText", true],
+      ["근로자주소", "InputText", true],
+      ["근로자전자서명", "SignPad", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "b0bf7fd685e85484779c7107e9a8b8688477039de57e17a064a007401f24481d",
+      "f805bc8cf95ba478531d91cf24b5f83ce966dd16ab52bce7f3fb87313f2d50c6",
+      "deef82b4fee9b71c8b5d6494df70543ffd004b358d3cec4993dfdee925c74136"
+    ]
+  },
+  {
+    "kind": "instructor",
+    "title": "강사회원가입서",
+    "version": "31",
+    "issuer": [
+      ["가입상품명", "InputText", true],
+      ["결제금액", "InputText", true]
+    ],
+    "recipient": [
+      ["이름", "InputText", true],
+      ["생년월일", "InputText", true],
+      ["연락처", "InputText", true],
+      ["소속센터", "InputText", true],
+      ["공식홈페이지가입완료", "InputRadioGroup", true],
+      ["필수촬영콘텐츠동의", "InputRadioGroup", true],
+      ["필수개인정보수집이용동의", "InputRadioGroup", true],
+      ["성명", "InputText", true],
+      ["서명", "SignPad", true],
+      ["작성일", "DateTimePicker", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "3ac37d2d837731fb7da28823ec8f4931f74b117862665f4d43f6f0a76ac20e3b",
+      "b4b2f2421193d2feda6a47d2f83a292edacd07feec47220827b2e18016589549",
+      "9700ee2a861bf789872af9ea771af9e310e129486c787e364b55be3fa175c5f9"
+    ]
+  },
+  {
+    "kind": "director",
+    "title": "프리랜서계약서(부원장)",
+    "version": "1",
+    "issuer": [
+      ["계약시작일", "DateTimePicker", true],
+      ["계약종료일", "DateTimePicker", true],
+      ["계약일", "DateTimePicker", true],
+      ["계약자명", "InputText", true],
+      ["서명 2", "SignPad", true]
+    ],
+    "recipient": [
+      ["강사이름", "InputText", true],
+      ["주소", "InputText", true],
+      ["주민번호", "InputText", true],
+      ["연락처", "InputText", true],
+      ["계좌번호", "InputText", true],
+      ["서명 3", "SignPad", true],
+      ["서명 1", "SignPad", true],
+      ["서명 4", "SignPad", true]
+    ],
+    "channels": ["sms", "kakao"],
+    "pages": [
+      "f61048bdb5863b1e3dce0306c8946fcaff817e2294b270721b27b1ea42fcc316",
+      "864fdfef9987aaf2829250d9b85ef5591cd1d4cee684af863d346924aae52d07",
+      "dc562eb1633f39169fc41c16e5ad19c80f3230f7e37367fcf63e6320babbac5e",
+      "8c3f070b2120f39727aaac88a8ce7aab5cda1242aa9facffa0b3b11e7f32c453"
+    ]
+  },
+  {
+    "kind": "refund",
+    "title": "환불동의서",
+    "version": "10",
+    "issuer": [
+      ["텍스트 1", "InputText", true],
+      ["텍스트 4", "InputText", true],
+      ["텍스트 6", "InputText", true],
+      ["텍스트 8", "InputText", true],
+      ["텍스트 12", "InputText", true],
+      ["날짜 1", "DateTimePicker", true],
+      ["텍스트 11", "InputText", true],
+      ["서명 2", "SignPad", true]
+    ],
+    "recipient": [
+      ["텍스트 1", "InputText", true],
+      ["텍스트 2", "InputText", true],
+      ["텍스트 3", "InputText", true],
+      ["텍스트 5", "InputText", true],
+      ["텍스트 9", "InputText", true],
+      ["텍스트 10", "InputText", true],
+      ["서명 1", "SignPad", true]
+    ],
+    "channels": ["mail", "kakao"],
+    "pages": [
+      "fbdfa7fd765347e1e40be5eb3b9c9aa2f4e511a187de38a16576c673fc48e750"
+    ]
+  }
+]

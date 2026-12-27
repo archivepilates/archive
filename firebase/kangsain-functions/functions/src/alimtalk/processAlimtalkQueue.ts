@@ -1,3 +1,5 @@
+import { inspectSignup } from "./instructorSign";
+import { sendCombined } from "./combinedConfirmation";
 import { ticketNoticeProof, claimNativeTicketNoticeTransport, TicketNoticeNativeTransportBlocked } from "./ticketNoticeNativeGuard";
 import { NATIVE_TRANSPORT_AGE_MS } from "./ticketNoticeNativeEvidence";
 import { createHmac, randomBytes } from "node:crypto";
@@ -364,7 +366,7 @@ export async function processAlimtalkQueue({ scheduledReturning = false } = {}):
           memberId: claimed.memberId,
           memberName: claimed.memberName,
           memberPhone: claimed.memberPhone,
-          templateCode: claimed.templateCode,
+          templateCode: result.providerTemplateCode || claimed.templateCode,
           dedupeKey,
           dedupePolicy: dedupePolicy.label,
           dedupeWindowDays: dedupePolicy.windowDays,
@@ -764,7 +766,7 @@ async function processClaimedCandidateOutcome(claimed: AlimtalkCandidateDoc,
         memberId: claimed.memberId,
         memberName: claimed.memberName,
         memberPhone: claimed.memberPhone,
-        templateCode: claimed.templateCode,
+        templateCode: result.providerTemplateCode || claimed.templateCode,
         dedupeKey,
         dedupePolicy: dedupePolicy.label,
         dedupeWindowDays: dedupePolicy.windowDays,
@@ -1512,8 +1514,24 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
       if (!readNative || !validLongAbsenceNativeTarget(current) || longAbsenceQueuePreflight(current as DispatchCandidate)
         || (await tx.get(refs.alimtalkSend(current.candidateId))).exists) return null;
     }
+    const signup = /^ilr_[a-f0-9]{24}$/.test(confirmationRegistration)
+      ? await inspectSignup(tx, db, current, isFirstReturningConfirmation(current)) : {kind:"legacy"} as const;
+    if (signup.kind === "wait") return null;
+    if (signup.kind === "cancelled") {
+      if (current.status === "queued") tx.update(ref,{status:"skipped",reasonCode:"archive_sign_cancelled",updatedAt:nowTimestamp()});
+      return null;
+    }
+    if (signup.kind === "hold") {
+      if (current.status === "queued") {
+        tx.update(ref, {status:"reviewed",reasonCode:"archive_sign_review_required",
+          lastError:"가입서 발급 전 회원·원장·기존 서명 대조 필요",updatedAt:nowTimestamp()});
+        tx.update(db.doc("instructorLessonRegistrations/"+confirmationRegistration), {
+          status:"action_required",nextAction:"통합 안내 보류 · 회원·원장·서명 이력 대조 필요",updatedAt:nowTimestamp()});
+      }
+      return null;
+    }
     const window = await candidateDispatchWindow(current, ref => tx.get(ref));
-    const nightReturning = !window.allowed && scheduledReturning && isFirstReturningConfirmation(current)
+    const nightReturning = !window.allowed && signup.kind !== "combined" && !(current as any).combinedClaim && scheduledReturning && isFirstReturningConfirmation(current)
       && await mayQueueFirstReturningConfirmation(current, tx);
     if (!window.allowed && !nightReturning) {
       if (current.status === "queued") tx.update(db.doc(ref.path), quietHoursPatch(window));
@@ -1618,6 +1636,7 @@ export async function claimCandidate(candidate: AlimtalkCandidateDoc, readNative
     const next = {
       ...current,
       status: "processing" as const,
+      ...(signup.kind === "combined" ? { combinedClaim: signup.reserve() } : {}),
       ...(isTicketExpiryNotice(current.type) ? { ticketExpiryQueueGuarded: true } : {}),
       ...(current.type === "private_lesson_report" ? { privateReportTransportStartedAt: null } : {}),
       attempts: current.attempts || 0,
@@ -1639,7 +1658,7 @@ export async function sendSolapiAlimtalk(
   candidate: AlimtalkCandidateDoc,
   readNative?: NativeHoldingReader,
   scheduledReturning = false,
-): Promise<{ messageId: string; variables: Record<string, string> }> {
+): Promise<{ messageId: string; variables: Record<string, string>; providerTemplateCode?: string }> {
   if (!(scheduledReturning && isFirstReturningConfirmation(candidate))) await assertCandidateDispatchAllowed(candidate);
   if (needsNativeHolding(candidate)) {
     if (!readNative || !validLongAbsenceNativeTarget(candidate)) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
@@ -1652,7 +1671,7 @@ export async function sendSolapiAlimtalk(
   return sendSolapiMessage(candidate, undefined, scheduledReturning);
 }
 
-async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader, scheduledReturning = false): Promise<{ messageId: string; variables: Record<string, string> }> {
+async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: NativeHoldingReader, scheduledReturning = false): Promise<{ messageId: string; variables: Record<string, string>; providerTemplateCode?: string }> {
   if (needsNativeHolding(candidate) && !readNative) throw new LongAbsenceHoldingBlock(HOLDING_READER_REQUIRED);
   const to = normalizePhone(candidate.memberPhone);
   if (!to) throw new Error("member phone is empty");
@@ -1702,11 +1721,21 @@ async function sendSolapiMessage(candidate: AlimtalkCandidateDoc, readNative?: N
       throw new InstructorOrderAttendeePreflightError("instructor_order_attendee_source_read_failed");
     }
   }
+  const combined = candidate.type === "instructor_lesson_confirmation" &&
+    !!(candidate as AlimtalkCandidateDoc & {combinedClaim?: string}).combinedClaim;
+  if (combined) {
+    if (!isFirstReturningConfirmation(candidate)) throw new Error("통합 예약 안내 최초 발송 대상 확인 필요");
+    assertMemberDispatchAllowed();
+  }
   if (candidate.type === "instructor_lesson_confirmation" && isFirstReturningConfirmation(candidate)) {
     const nightSourceVerified = await claimReturningConfirmationTransport(candidate, scheduledReturning);
     if (!nightSourceVerified) assertMemberDispatchAllowed();
   } else {
     await assertCandidateDispatchAllowed(candidate, true);
+  }
+  if (combined) {
+    return sendCombined({db, c:candidate, channel:ALIMTALK_TEMPLATE_CHANNEL_IDS[candidate.templateCode],
+      authorization:solapiAuthHeader, variables, windowCheck:()=>assertMemberDispatchAllowed()});
   }
   if (isTicketExpiryNotice(candidate.type)) {
     const releaseProvenUnsent = await claimTicketExpiryTransport(candidate);

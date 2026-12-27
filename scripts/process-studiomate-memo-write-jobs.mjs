@@ -12,6 +12,7 @@ import { ensureStudioMateLoggedIn } from "./lib/studiomate-login.mjs";
 import { appendIdleHeartbeatIfDue } from "./lib/idle-heartbeat.mjs";
 import { deriveInstructorLessonRegistrationState } from "./lib/instructor-lesson-registration-contract.mjs";
 import { applySignupBirthDate, assertSignupProfileSource, signupProfileMemoPresent } from "./lib/instructor-signup-profile.mjs";
+import { isArchiveJob, readArchiveSignup, settleArchiveSignup } from "./lib/archive-signup-worker.mjs";
 import { assertSignupProfileV2Source } from "./lib/instructor-signup-profile-v2.mjs";
 import { instructorCompletionNativeMemo, INSTRUCTOR_SUMMARY_BACKFILL_SOURCE } from "./lib/instructor-signup-professional-summary.mjs";
 import { applySignupProfileV2 } from "./lib/instructor-signup-profile-v2-writer.mjs";
@@ -176,6 +177,17 @@ try {
             lastError: null,
             updatedAt: admin.firestore.Timestamp.now(),
           };
+        if (activeData.source === "instructor_member_archive_sign") {
+          const settled = await db.runTransaction(async tx => {
+            const current = (await tx.get(ref)).data();
+            return settleArchiveSignup(db,tx,ref,activeData,current,donePatch,admin.firestore.Timestamp.now());
+          });
+          item.status = settled ? "done" : "review_required";
+          if (settled) result.written += 1;
+          else result.failed += 1;
+          result.jobs.push(item);
+          continue;
+        }
         if (activeData.profileUpdate?.version === 2) {
           await db.runTransaction(async tx=>{const current=await tx.get(ref);
             if(current.get('claimToken')!==activeData.claimToken||current.get('status')!=='processing')throw new Error('Signup profile writer lease changed');
@@ -221,6 +233,18 @@ try {
           ...(activeData.profileUpdate?.version===2?{failureStage:error?.failureStage || 'memo_read_or_write',failureCode:error?.failureCode || 'unknown'}:{}),
           updatedAt: admin.firestore.Timestamp.now(),
         };
+      if (isArchiveJob(activeData,ref.id)) {
+        const settled = claimedThisRun && await db.runTransaction(async tx => {
+          const current = (await tx.get(ref)).data();
+          if (current?.claimToken!==activeData.claimToken || current?.status!=="processing") return false;
+          return settleArchiveSignup(db,tx,ref,activeData,current,failurePatch,admin.firestore.Timestamp.now());
+        });
+        item.status = settled ? status : "review_required";
+        item.error = "가입서 후속 처리 원본 및 저장 결과 확인 필요";
+        result.failed += 1;
+        result.jobs.push(item);
+        continue;
+      }
       if (activeData.profileUpdate?.version === 2) {
         const owned=await db.runTransaction(async tx=>{
           const current=await tx.get(ref);
@@ -297,6 +321,18 @@ async function claimMemoJob(ref) {
     if (!snapshot.exists || !["pending", "retry"].includes(String(snapshot.data()?.status || ""))) return null;
     const data = snapshot.data() || {};
     if (data.source === INSTRUCTOR_SUMMARY_BACKFILL_SOURCE) return null;
+    if (isArchiveJob(data,ref.id)) {
+      try {
+        await readArchiveSignup(db,transaction,data,data,ref.id);
+      } catch (error) {
+        if (!error.nonRetryable) throw error;
+        transaction.update(ref, {
+          status: error.message === "archive_signup_cancelled" ? "cancelled" : "failed",
+          lastError:"가입서 원본 또는 취소 여부 확인 필요",updatedAt:admin.firestore.Timestamp.now()
+        });
+        return null;
+      }
+    }
     if (data.source === "holding_notice_delivery") {
       const id=String(data.holdingNoticeId || "");
       if (!/^holding_operator_notice_[a-f0-9]{64}$/.test(id)) throw new Error("holding_delivery_memo_source_mismatch");
@@ -588,12 +624,22 @@ async function writeMemo(page, job, authorization) {
   if (job.profileUpdate) {
     let profileStage='signed_source_read';
     try {
-      const source = (await db.collection("eformsignInstructorMemberJobs").doc(String(job.profileSourceJobId || job.registrationId || "")).get()).data();
-      const registration = job.registrationId ? (await db.collection("instructorLessonRegistrations").doc(String(job.registrationId)).get()).data() : null;
+      const archive = job.source === "instructor_member_archive_sign";
+      const source = archive ? null : (await db.collection("eformsignInstructorMemberJobs").doc(String(job.profileSourceJobId || job.registrationId || "")).get()).data();
+      const registration = !archive && job.registrationId ? (await db.collection("instructorLessonRegistrations").doc(String(job.registrationId)).get()).data() : null;
       if (job.profileUpdate.version === 2) {
         profileStage='signed_source_validation';
-        const signedProfile = assertSignupProfileV2Source(job, source, registration);
-        content = instructorCompletionNativeMemo(content, signedProfile, job.profileUpdate.memoFormat);
+        if (archive) {
+          content = await db.runTransaction(async tx => {
+            const current = (await tx.get(db.doc(`studiomateMemoWriteJobs/${job.jobId}`))).data();
+            if (!job.claimToken || current?.claimToken !== job.claimToken || current.status !== "processing")
+              throw new Error("Archive signup writer lease changed");
+            return (await readArchiveSignup(db,tx,job,current)).content;
+          });
+        } else {
+          const signedProfile = assertSignupProfileV2Source(job, source, registration);
+          content = instructorCompletionNativeMemo(content, signedProfile, job.profileUpdate.memoFormat);
+        }
         profileStage='native_profile_read_or_save';
         const native = await verifiedMemoMember(page, job, config.baseUrl);
         profileStatus = await applySignupProfileV2(page, { ...job, memberName: native.name }, studiomateMemberId, config.baseUrl, { recordProgress: async progress => {
@@ -601,9 +647,13 @@ async function writeMemo(page, job, authorization) {
           const ref=db.doc(`studiomateMemoWriteJobs/${job.jobId}`);
           await db.runTransaction(async tx=>{const snap=await tx.get(ref);if(snap.get('claimToken')!==job.claimToken||snap.get('status')!=='processing')throw new Error('Signup profile writer lease changed');
             profileStage='profile_progress_source';
-            const sourceNow=(await tx.get(db.doc(`eformsignInstructorMemberJobs/${job.profileSourceJobId}`))).data();
-            const registrationNow=job.registrationId?(await tx.get(db.doc(`instructorLessonRegistrations/${job.registrationId}`))).data():null;
-            assertSignupProfileV2Source(job,sourceNow,registrationNow);
+            if (archive) {
+              await readArchiveSignup(db,tx,job,snap.data());
+            } else {
+              const sourceNow=(await tx.get(db.doc(`eformsignInstructorMemberJobs/${job.profileSourceJobId}`))).data();
+              const registrationNow=job.registrationId?(await tx.get(db.doc(`instructorLessonRegistrations/${job.registrationId}`))).data():null;
+              assertSignupProfileV2Source(job,sourceNow,registrationNow);
+            }
             profileStage='profile_progress_write';
             tx.update(ref,{profileStatus:progress,updatedAt:admin.firestore.Timestamp.now()});});
           profileStage='native_profile_read_or_save';
@@ -636,6 +686,7 @@ async function writeMemo(page, job, authorization) {
         const snap=await tx.get(ref);
         if(snap.get('claimToken')!==job.claimToken||snap.get('status')!=='processing'||snap.get('memoWriteState')==='intent')
           throw Object.assign(new Error('가입서 완료 메모 저장 선점이 변경되어 중단했습니다.'),{nonRetryable:true});
+        if (job.source === "instructor_member_archive_sign") await readArchiveSignup(db,tx,job,snap.data());
         tx.update(ref,{memoWriteState:'intent',memoWriteIntentAt:admin.firestore.Timestamp.now(),updatedAt:admin.firestore.Timestamp.now()});
       });
     }});

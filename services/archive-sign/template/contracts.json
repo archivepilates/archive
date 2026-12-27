@@ -1,0 +1,142 @@
+{
+  "kids": {
+    "name": "키즈회원가입서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "키즈회원가입서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "employment": {
+    "name": "아카이브필라테스 근로계약서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "아카이브필라테스 근로계약서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "membership": {
+    "name": "아카이브 회원가입서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "아카이브 회원가입서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "attendance": {
+    "name": "수강확인서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "수강확인서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "fixed": {
+    "name": "고정예약-상품-약관 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "고정예약-상품-약관 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "freelance": {
+    "name": "프리랜서계약서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "프리랜서계약서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "remote": {
+    "name": "아카이브 회원가입서 (비대면) 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "아카이브 회원가입서 (비대면) 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "employment2026": {
+    "name": "아카이브필라테스 정규직 근로계약서 (2026) 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "아카이브필라테스 정규직 근로계약서 (2026) 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "director": {
+    "name": "프리랜서계약서(부원장) 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "프리랜서계약서(부원장) 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  },
+  "refund": {
+    "name": "환불동의서 작성 안내",
+    "messageType": "BA",
+    "emphasizeType": "NONE",
+    "content": "환불동의서 작성 안내\n\n요청하신 문서의 내용을 확인하고\n본인 인증 후 서명해 주세요.\n\n작성 기한  #{만료일시} (한국시간)\n\n본인 확인 링크는 24시간 동안\n한 번만 사용할 수 있습니다.\n다른 사람에게 공유하지 마세요.",
+    "buttons": [
+      {
+        "buttonType": "WL",
+        "buttonName": "문서 확인하기",
+        "linkMo": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}",
+        "linkPc": "https://core.archivepilates.com/signatures/sign/#v1.#{서명키}"
+      }
+    ]
+  }
+}

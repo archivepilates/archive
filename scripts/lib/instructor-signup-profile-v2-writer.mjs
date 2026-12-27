@@ -141,7 +141,10 @@ export async function readSignupProfileEditor(target,job,memberId,baseUrl) {
 }
 
 export async function applySignupProfileV2(page,job,memberId,baseUrl,{recordProgress=async()=>{},lookupApproved=SIGNUP_ADDRESS_LOOKUP_APPROVED}={}) {
-  assert(job.source==='instructor_member_eformsign'&&job.profileUpdate?.version===2&&job.studioId==='5330'
+  assert((job.source==='instructor_member_eformsign' ||
+    (job.source==='instructor_member_archive_sign' && job.provider==='archive' && /^[a-f0-9]{64}$/.test(job.profileSourceJobId)
+      && job.profileUpdate?.documentId===job.profileSourceJobId && job.jobId==='instructor_archive_completion_'+job.profileSourceJobId))
+    &&job.profileUpdate?.version===2&&job.studioId==='5330'
     &&/^[1-9]\d*$/.test(memberId)&&memberId===String(job.studiomateMemberId)&&new URL(baseUrl).origin==='https://arcpilates.studiomate.kr');
   const detailUrl=new URL(`/users/detail?id=${memberId}`,baseUrl).href;
   const field=p=>signupProfileField(page,p);

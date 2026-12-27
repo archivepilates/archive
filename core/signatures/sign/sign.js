@@ -12,6 +12,11 @@ $("request").onclick = () =>
     if (top !== self || !link) throw Error("전용 링크를 다시 확인해 주세요.");
     const r = await api({ op: "open", id, link });
     link = null;
+    if (r.alreadySigned === true) {
+      $("identity").replaceChildren();
+      add($("identity"),"p","이미 서명 완료된 가입서입니다.");
+      return;
+    }
     session = r.session;
 
     sourceHash = r.sourceHash;
