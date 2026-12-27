@@ -1,3 +1,4 @@
+import { inspectSignup } from "../../firebase/kangsain-functions/functions/src/alimtalk/instructorSign";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -84,7 +85,7 @@ function harness(quantity = 2) {
   };
   const snap = (path: string) => {
     reads.push(path);
-    assert.ok(path === LEDGER || /^(instructorLessonRegistrations|alimtalkCandidates|alimtalkSends|instructorLessonConfirmationTransports)\/[^/]+$/.test(path));
+    assert.ok(path === "archiveSignPolicy/combined" || path === LEDGER || /^(instructorLessonRegistrations|alimtalkCandidates|alimtalkSends|instructorLessonConfirmationTransports)\/[^/]+$/.test(path));
     if (readFailure && path.startsWith(readFailure)) throw new Error("private raw failure must not escape");
     const data = get(path);
     return { exists: data !== undefined, id: path.split("/").at(-1), ref: doc(path), data: () => clone(data) };
@@ -207,6 +208,8 @@ function harness(quantity = 2) {
     "./ticketNoticePolicy": evaluate("alimtalk/ticketNoticePolicy", { "node:crypto": crypto }),
     "./approvalStore": { alimtalkApprovalClaimIssue: async () => "" },
     "../mealPlan/recommendedMealProgram": {}, "../mealPlan/recommendedMealSurvey": {},
+    "./instructorSign": { inspectSignup },
+    "./combinedConfirmation": { sendCombined: () => fail("single-order signature on allocated candidate") },
     "../instructorLessonRegistration/returningInstructorConfirmationTransport": {
       isFirstReturningConfirmation: () => false,
       returningConfirmationTransportRef: (id: string) => doc(`instructorLessonConfirmationTransports/${id}`),
