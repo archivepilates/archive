@@ -176,6 +176,8 @@ function harness(at = DAY) {
   });
   const display = load("utils/memberDisplayName.ts");
   const queue = load("alimtalk/processAlimtalkQueue.ts", {
+    "./instructorSign": {inspectSignup:()=>assert.fail("non-instructor candidate entered signup")},
+    "./combinedConfirmation": {sendCombined:()=>assert.fail("non-instructor candidate entered signup transport")},
     "./longAbsenceLifecycle": load("alimtalk/longAbsenceLifecycle.ts"),
     "../privateLessonChart/privateReportRecipient": load("privateLessonChart/privateReportRecipient.ts", {
       "../config/firebase": { db: h.db }, "../firestore/refs": { refs }, "../utils/memberDisplayName": display,

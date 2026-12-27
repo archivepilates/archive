@@ -61,6 +61,9 @@ function reviewedQueue(expected, file) {
     ['02a8f277aa7a184787d95832f74574c97169b7b6', ['processAlimtalkQueue', 'processClaimedCandidateOutcome',
       'reviewBlockedTicketExpiry', 'claimCandidate', 'sendSolapiMessage']],
     ['45c19c3d039bc8feb7653bed003ab9e8021df59f', ['claimCandidate']],
+    // Archive Sign: preserve one transport, never use the overnight booking exception for a signature.
+    ['225e775487381f49754315ea292de3daf32ca9a2', ['processAlimtalkQueue', 'processClaimedCandidateOutcome',
+      'claimCandidate', 'sendSolapiAlimtalk', 'sendSolapiMessage']],
   ]) {
     const reviewed = declarations(atRevision(revision, file));
     assert.deepEqual([...reviewed.keys()].filter(k => previous.get(k) !== reviewed.get(k)), allowed);
@@ -69,6 +72,8 @@ function reviewedQueue(expected, file) {
     previous = reviewed;
   }
   assert.match(previous.get('closeStaleLongAbsenceCandidate'), /preview = true/);
+  assert.match(previous.get('claimCandidate'), /signup.kind !== "combined" && !\(current as any\).combinedClaim/);
+  assert.match(previous.get('sendSolapiMessage'), /if \(combined\) \{[^}]+assertMemberDispatchAllowed\(\);/);
   assert.deepEqual(declarations(read(file)), previous);
 }
 

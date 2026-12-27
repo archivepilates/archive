@@ -1,3 +1,4 @@
+import { signupCutover } from '../lib/archive-sign-cutover.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -431,7 +432,7 @@ for (const scenario of ['first', 'crossing', 'deferred', 'prepared', 'attempted'
     const api = evaluate(parsed(WORKER), ['claimJob','eligibleNightJob','restoreFields','timestampMillis','processStudioMateRegistration',
       'createInstructorMember','startExternalEffect','completeStep','commitClaimedState','stepValue','stepLabel','nextStepLabel',
       'preparePostTicketSteps','completeStudioMateRegistration','freshInstructorTicketOrder','nightOrderReadback'], {
-      ...globals, issueInstructorLessonTicket: async (_, ref, job, verified) => {
+      ...globals, signupCutover, issueInstructorLessonTicket: async (_, ref, job, verified) => {
         assert.equal(verified, true);
         const proof = await api.freshInstructorTicketOrder(ref, job, await verify(db, job));
         assert.equal(proof.policy, policy.NEW_CONFIRMATION_POLICY);
@@ -650,7 +651,7 @@ test('post-ticket preparation verifies the whole family first and queues the act
     Object.assign(f.db.rows.get(f.jobPath), { status: 'processing', claimToken: 'owned' });
     if (blocked) f.db.rows.get(f.registrationPath).externalOrderReviewRequired = true;
     const { preparePostTicketSteps } = evaluate(parsed(WORKER), ['preparePostTicketSteps', 'stepValue'], {
-      db: f.db, verifyInstructorPaidOrder: f.verify, registration: id => f.db.doc(`instructorLessonRegistrations/${id}`),
+      signupCutover, db: f.db, verifyInstructorPaidOrder: f.verify, registration: id => f.db.doc(`instructorLessonRegistrations/${id}`),
       FieldValue: f.db.fieldValue, INSTRUCTOR_LESSON_TICKET_NAME, INSTRUCTOR_LESSON_TICKET_PRICE, normalizeInstructorLessonPhone,
       isInstructorLessonWaitlist,
     });
@@ -706,4 +707,21 @@ test('all worker order reads use the shared verifier and completion binding reta
   assert.match(source, /const \{ order, attendeeResolution \} = await verifyInstructorPaidOrder\(db, registration\)/);
   assert.match(source, /buildOrderContactBinding\(\{ job, registration, order, attendeeResolution, member, document/);
   assert.ok(source.indexOf('await memberContext?.close()') < source.indexOf('await verifyInstructorPaidOrder'));
+});
+
+
+test('signup switch uses registration and payment times, preserves legacy claims and isolates uncertain recipients', () => {
+  const cutoff = NOW.valueOf();
+  const ts = value => ({toMillis: () => value});
+  const policy = {enabled:true, mode:'instructor-v1', activatedAt:ts(cutoff)};
+  const r = {studioId:'5330',createdAt:ts(cutoff+1),source:{type:'imweb_paid_order'},
+    externalOrder:{paymentCompleteTime:new Date(cutoff+1).toISOString()}};
+  const selected = signupCutover(r,policy,false);
+  assert.deepEqual(selected,{cutoff,mode:'instructor-v1'});
+  assert.equal(signupCutover(r,undefined,false),null);
+  assert.equal(signupCutover(r,policy,true),null);
+  assert.equal(signupCutover({...r,createdAt:ts(cutoff-1)},policy,false),null);
+  assert.equal(signupCutover({...r,externalOrder:{paymentCompleteTime:new Date(cutoff-1).toISOString()}},policy,false),null);
+  assert.equal(signupCutover({...r,externalOrder:{...r.externalOrder,attendeeResolutionKey:'allocated'}},policy,false).mode,'review');
+  assert.equal(signupCutover({...r,archiveSignFlow:selected},{...policy,enabled:false},true),selected);
 });
