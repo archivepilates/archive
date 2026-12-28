@@ -55,7 +55,7 @@ function fixture(raw = evidence(), settings = config(), now = NOW) {
   const request = async (url, method = "GET") => {
     requests.push({ url, method }); assert.equal(method, "GET");
     const send = [...docs.values()].find(row => row.solapiMessageId === "synthetic-change-message");
-    return { messageList: [{ messageId: send.solapiMessageId, to: send.memberPhone,
+    return { messageList: [{ type: "ATA", messageId: send.solapiMessageId, groupId: send.solapiGroupId, to: send.memberPhone,
       status: send.providerStatus, statusCode: send.providerStatusCode, text: send.message,
       kakaoOptions: { templateId: HOLDING_NOTICE_TEMPLATE_ID, disableSms: true, variables: send.variables } }] };
   };

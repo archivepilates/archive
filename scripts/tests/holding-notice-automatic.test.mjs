@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { HOLDING_NOTICE_TEMPLATE, HOLDING_NOTICE_TEMPLATE_ID } from "../lib/holding-allowance-notice.mjs";
 import { holdingOperatorNoticeId } from "../lib/holding-notice-identity.mjs";
+import { followUpHoldingReceipts } from "../lib/holding-receipt-followup.mjs";
 import { assertHoldingExpansionEligible } from "../lib/holding-notice-live-readback.mjs";
 import { HOLDING_SOURCE, holdingFingerprint, normalizeHoldingObservation, sourceInstant } from "../lib/studiomate-holding-source.mjs";
 import {
@@ -125,7 +126,7 @@ function harness({ raw = evidence(), plan = planFor(raw), failure = "", provider
   db.docs.set("settings/holdingNotice", settings);
   db.docs.set(`memberProfiles/${MEMBER.memberId}`, structuredClone(MEMBER));
   db.docs.set(eventPath, automaticHoldingEvent(plan, selected, settings));
-  const row = { messageId: "synthetic-automatic-message", groupId: "synthetic-automatic-group", to: MEMBER.phone,
+  const row = { type: "ATA", messageId: "synthetic-automatic-message", groupId: "synthetic-automatic-group", to: MEMBER.phone,
     status: "COMPLETE", statusCode: "4000", text: plan.message,
     kakaoOptions: { templateId: HOLDING_NOTICE_TEMPLATE_ID, disableSms: true, variables: structuredClone(plan.variables) } };
   const request = async (url, method, body) => {
@@ -161,8 +162,128 @@ function harness({ raw = evidence(), plan = planFor(raw), failure = "", provider
   const run = (overrides = {}) => dispatchVerifiedOperatorHolding({ db, stamp: () => NOW.toISOString(), plan,
     template: template(), request, automatic: true, recipientIssue, readLatest: async () => structuredClone(raw),
     now: () => new Date(NOW), ...overrides });
-  return { db, plan, posts, calls, exclusions, eventPath, request, run };
+  return { db, plan, posts, calls, exclusions, eventPath, request, run, row };
 }
+
+async function freshReceipt(status = "PENDING") {
+  const h = harness();
+  Object.assign(h.row, { status, statusCode: "2000" });
+  const attempt = await h.run();
+  const before = h.calls.length, waits = [], controller = new AbortController();
+  const check = (options = {}) => followUpHoldingReceipts({
+    attempts: [attempt, attempt], db: h.db, stamp: () => NOW.toISOString(), request: h.request,
+    deadline: { remaining: () => 90_000, signal: controller.signal },
+    wait: async ms => { waits.push(ms); }, ...options,
+  });
+  const verify = n => {
+    assert.equal(h.posts.length, 1);
+    assert.deepEqual(h.calls.slice(before).map(call => call.method), Array(n).fill("GET"));
+  };
+  return { ...h, attempt, check, waits, controller, verify, id: attempt.id };
+}
+
+test("new PENDING receipt becomes delivered in the same run with one POST and one follow-up GET", async () => {
+  const h = await freshReceipt();
+  const send = () => h.db.docs.get(`alimtalkSends/${h.id}`);
+  assert.equal(send().status, "processing");
+  const observedAt = send().observedAt;
+  Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+  assert.equal((await h.check()).get(h.id).status, "delivered");
+  assert.deepEqual(h.waits, [8000]);
+  assert.equal(send().observedAt, observedAt);
+  assert.equal(send().status, "done");
+  assert.equal(send().holdingMemoStatus, "ready");
+  assert.equal(h.db.docs.get(`alimtalkCandidates/${h.id}`).status, "sent");
+  assert.equal(h.db.docs.get(`holdingNoticeClaims/${h.id}`).status, "delivered");
+  assert.equal(h.db.docs.get(h.eventPath).status, "delivered");
+  h.verify(1);
+});
+
+test("pending then SENDING is acceptance only; concurrent completion is idempotent", async () => {
+  const h = await freshReceipt();
+  h.row.status = "SENDING";
+  assert.equal((await h.check()).get(h.id).status, "accepted");
+  assert.deepEqual(h.waits, [8000, 12000]);
+  assert.equal(h.db.docs.get(`holdingNoticeClaims/${h.id}`).status, "accepted");
+  assert.notEqual(h.db.docs.get(h.eventPath).status, "delivered");
+  Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+  for (const updates of await Promise.all([h.check(), h.check()])) assert.equal(updates.get(h.id).status, "delivered");
+  h.verify(4);
+});
+
+test("initially accepted receipt may finish on the second lookup without changing the first sentAt", async () => {
+  const h = await freshReceipt("SENDING");
+  const candidate = () => h.db.docs.get(`alimtalkCandidates/${h.id}`);
+  const sentAt = candidate().sentAt;
+  const updates = await h.check({ wait: async ms => {
+    if (ms === 12000) Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+  } });
+  assert.equal(updates.get(h.id).status, "delivered");
+  assert.equal(candidate().sentAt, sentAt);
+  h.verify(2);
+});
+
+test("still pending stays intact for the regular lookup; deadline and non-post results skip waits", async () => {
+  const h = await freshReceipt(), before = structuredClone(h.db.docs);
+  await h.check({ attempts: [{ ...h.attempt, deliveryComplete: true }, { ...h.attempt, providerPostCount: 0 },
+    { ...h.attempt, duplicateBlocked: true }, { ...h.attempt, solapiMessageId: "" }] });
+  await h.check({ deadline: { remaining: () => 37_999, signal: h.controller.signal } });
+  assert.deepEqual(h.waits, []);
+  assert.equal((await h.check()).size, 0);
+  assert.deepEqual(h.waits, [8000, 12000]);
+  await h.check({ wait: async () => { h.controller.abort(); throw new Error("aborted"); } });
+  assert.deepEqual(h.db.docs, before);
+  h.verify(2);
+  Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+  const later = await reconcileVerifiedOperatorHolding({ db: h.db, stamp: () => NOW.toISOString(), id: h.id, request: h.request });
+  assert.equal(later.deliveryComplete, true);
+  h.verify(3);
+});
+
+test("a transient provider lookup can recover only within the two shared checks", async () => {
+  for (const unavailable of [1, 2]) {
+    const h = await freshReceipt();
+    Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+    let reads = 0;
+    const updates = await h.check({ request: async (url, method) => {
+      assert.equal(method, "GET");
+      if (++reads <= unavailable) throw new DOMException("timed out", "TimeoutError");
+      return h.request(url, method);
+    } });
+    assert.equal(reads, 2);
+    assert.equal(updates.get(h.id).status, unavailable === 1 ? "delivered" : "review");
+    assert.equal(h.posts.length, 1);
+  }
+});
+
+test("immediate and scheduled checks reject the same wrong automatic channel or group", async () => {
+  for (const invalid of [{ type: "SMS" }, { type: undefined }, { groupId: "wrong" }]) {
+    const h = await freshReceipt();
+    Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" }, invalid);
+    assert.equal((await h.check()).get(h.id).status, "review");
+    await assert.rejects(reconcileVerifiedOperatorHolding({ db: h.db, stamp: () => NOW.toISOString(),
+      id: h.id, request: h.request }), /holding_automatic_receipt_mismatch/);
+    assert.equal(h.db.docs.get(`alimtalkSends/${h.id}`).status, "processing");
+    h.verify(2);
+  }
+});
+
+test("terminal, unknown and mismatched receipts require review without retries or memo release", async () => {
+  for (const change of [{ status: "FAILED" }, { status: "COMPLETE", statusCode: "3000" }, { status: "UNKNOWN" },
+    { type: "SMS" }, { to: "wrong" }, { groupId: "another" }, { text: "changed" }, { messageId: "other" }]) {
+    const h = await freshReceipt(), before = structuredClone(h.db.docs);
+    Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" }, change);
+    assert.equal((await h.check()).get(h.id).status, "review");
+    assert.deepEqual(h.db.docs, before);
+    h.verify(1);
+  }
+  const h = await freshReceipt();
+  const timeout = await h.check({ request: async () => { throw new Error("timeout"); } });
+  assert.equal(timeout.get(h.id).status, "review");
+  h.db.docs.get(`alimtalkSends/${h.id}`).solapiMessageId = "changed";
+  assert.equal((await h.check()).get(h.id).reason, "holding_fresh_receipt_changed");
+  h.verify(0);
+});
 
 function assertUnclaimed(h) {
   assert.equal(h.posts.length, 0);

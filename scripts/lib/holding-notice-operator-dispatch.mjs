@@ -102,13 +102,15 @@ export function verifiedOperatorHoldingPlan(raw, member, approval, now = new Dat
     ...changeFields, approval, sourceEvidence: raw };
 }
 
-function verifiedReceipt(provider, plan, messageId) {
+function verifiedReceipt(provider, plan, messageId, automatic = plan.payload?.deliveryMode === "automatic_live_readback", groupId = plan.solapiGroupId) {
   const rows = completeProviderRows(provider).filter(row => row.messageId === messageId);
   const row = rows.length === 1 ? rows[0] : null;
   if (!row || row.messageId !== messageId || row.to !== plan.memberPhone || row.kakaoOptions?.templateId !== HOLDING_NOTICE_TEMPLATE_ID ||
       row.kakaoOptions?.disableSms !== true || row.text !== plan.message ||
       JSON.stringify(Object.entries(row.kakaoOptions?.variables || {}).sort()) !== JSON.stringify(Object.entries(plan.variables).sort()))
     throw new Error("operator_receipt_identity_or_content_mismatch");
+  if (automatic && (row.type !== "ATA" || groupId && row.groupId !== groupId))
+    throw new Error("holding_automatic_receipt_mismatch");
   return row;
 }
 
@@ -268,7 +270,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
       batch.update(sendRef, { ...receipt, providerOutcome: "accepted_pending_readback", updatedAt: stamp() });
       batch.update(claimRef, { ...receipt, status: "accepted_pending_readback", updatedAt: stamp() });
       await batch.commit();
-      const row = verifiedReceipt(await request(receiptLookup(plan)), plan, receipt.solapiMessageId);
+      const row = verifiedReceipt(await request(receiptLookup(plan)), plan, receipt.solapiMessageId, automatic, receipt.solapiGroupId);
       const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
       const accepted = delivered || row.status === "SENDING" && /^[23]\d{3}$/.test(String(row.statusCode));
       if (memoPolicy === HOLDING_ACCEPTANCE_MEMO_POLICY && !accepted) {
@@ -356,7 +358,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
   }
 }
 
-export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request }) {
+export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request, freshAttempt }) {
   const sendRef = db.doc(`alimtalkSends/${id}`), ledger = (await sendRef.get()).data();
   if (!ledger || ledger.isTest !== false || !["operator_verified_one_off", "automatic_live_readback"].includes(ledger.payload?.deliveryMode) ||
       ledger.templateCode !== HOLDING_NOTICE_TEMPLATE_ID || !ledger.solapiMessageId || ledger.id !== id)
@@ -366,6 +368,9 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
        holdingPeriodChangeFingerprint(ledger.periodChange) !== ledger.changeFingerprint ||
        ledger.originalNoticeId !== holdingOperatorNoticeId({ ...ledger, noticePurpose: undefined, changeFingerprint: undefined })))
     throw new Error("matching_operator_receipt_required");
+  if (freshAttempt && (ledger.payload.deliveryMode !== "automatic_live_readback" || freshAttempt.id !== id ||
+      ledger.solapiMessageId !== freshAttempt.solapiMessageId || ledger.solapiGroupId !== freshAttempt.solapiGroupId))
+    throw new Error("holding_fresh_receipt_changed");
   const row = verifiedReceipt(await request(receiptLookup(ledger)), ledger, ledger.solapiMessageId);
   const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
   const recoverableAcceptance = ledger.holdingMemoPolicy===HOLDING_ACCEPTANCE_MEMO_POLICY &&
@@ -380,7 +385,7 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
     const candidate = (await tx.get(candidateRef)).data(), claim = (await tx.get(claimRef)).data();
     const identityKeys = ["id", "candidateId", "sendId", "memberId", "memberPhone", "studioId", "templateCode", "isTest",
       "message", "variables", "issuanceFingerprint", "creationEvidenceFingerprint", "payload", "observedAt", "solapiMessageId", "holdingMemoPolicy",
-      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId", "nativeIdentity", "bindingHash"];
+      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId", "nativeIdentity", "bindingHash", "solapiGroupId"];
     if (!current || identityKeys.some(key => holdingFingerprint(current[key] ?? null) !== holdingFingerprint(ledger[key] ?? null)) ||
         !candidate || !claim || candidate.candidateId !== id || claim.candidateId !== id ||
         !sameChangeMetadata(candidate, current) || !sameChangeMetadata(claim, current, true) ||

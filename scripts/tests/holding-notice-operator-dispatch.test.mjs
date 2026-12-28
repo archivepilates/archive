@@ -63,7 +63,7 @@ function harness({ failure = false, providerPrior = false, issue = "" } = {}) {
   const db = new Store(), plan = planFor(evidence()), posts = [];
   db.docs.set("settings/holdingNotice", { autoSendEnabled: false, canonicalSourcePromoted: false, templateId: HOLDING_NOTICE_TEMPLATE_ID });
   db.docs.set(`memberProfiles/${member.memberId}`, structuredClone(member));
-  const row = { messageId: "fixture-message", groupId: "fixture-group", to: member.phone, status: "COMPLETE", statusCode: "4000", text: plan.message,
+  const row = { type: "ATA", messageId: "fixture-message", groupId: "fixture-group", to: member.phone, status: "COMPLETE", statusCode: "4000", text: plan.message,
     kakaoOptions: { templateId: HOLDING_NOTICE_TEMPLATE_ID, disableSms: true, variables: structuredClone(plan.variables) } };
   const request = async (url, method, body) => {
     if (method === "POST") {

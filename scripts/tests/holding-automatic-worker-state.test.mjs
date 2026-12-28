@@ -231,6 +231,9 @@ test("worker wires warning/email, read-only collector, promotion gating and a sh
   assert.match(worker, /if \(requireBinding && !raw.nativeBinding\) throw new Error\("holding_native_binding_required"\)/);
   assert.match(worker, /if \(apply && eventId && await eventStatus/);
   assert.match(worker, /await readback.close\(\)/);
+  assert.match(worker, /if \(apply && freshAttempts.length\) \{\s+await readback.close\(\);\s+const updates = await followUpHoldingReceipts/);
+  assert.ok(worker.indexOf("await dispatchVerifiedOperatorHolding") < worker.indexOf("freshAttempts.push(result)"));
+  assert.ok(worker.indexOf("await followUpHoldingReceipts") < worker.indexOf("const receiptReviews"));
   assert.doesNotMatch(worker, /collect-studiomate-holding-source/);
   assert.match(worker, /let promoted = false/);
   assert.match(worker, /eventStatus\(eventId, "reconciliation_required", promoted\)/);
