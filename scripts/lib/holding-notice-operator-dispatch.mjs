@@ -356,7 +356,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
   }
 }
 
-export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request }) {
+export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request, freshAttempt }) {
   const sendRef = db.doc(`alimtalkSends/${id}`), ledger = (await sendRef.get()).data();
   if (!ledger || ledger.isTest !== false || !["operator_verified_one_off", "automatic_live_readback"].includes(ledger.payload?.deliveryMode) ||
       ledger.templateCode !== HOLDING_NOTICE_TEMPLATE_ID || !ledger.solapiMessageId || ledger.id !== id)
@@ -366,7 +366,12 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
        holdingPeriodChangeFingerprint(ledger.periodChange) !== ledger.changeFingerprint ||
        ledger.originalNoticeId !== holdingOperatorNoticeId({ ...ledger, noticePurpose: undefined, changeFingerprint: undefined })))
     throw new Error("matching_operator_receipt_required");
+  if (freshAttempt && (ledger.payload.deliveryMode !== "automatic_live_readback" || freshAttempt.id !== id ||
+      ledger.solapiMessageId !== freshAttempt.solapiMessageId || ledger.solapiGroupId !== freshAttempt.solapiGroupId))
+    throw new Error("holding_fresh_receipt_changed");
   const row = verifiedReceipt(await request(receiptLookup(ledger)), ledger, ledger.solapiMessageId);
+  if (freshAttempt && (row.type !== "ATA" || ledger.solapiGroupId && row.groupId !== ledger.solapiGroupId))
+    throw new Error("holding_fresh_receipt_mismatch");
   const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
   const recoverableAcceptance = ledger.holdingMemoPolicy===HOLDING_ACCEPTANCE_MEMO_POLICY &&
     ledger.holdingMemoStatus==="waiting_acceptance" && !ledger.holdingMemoAcceptedMessageId &&
@@ -380,7 +385,7 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request 
     const candidate = (await tx.get(candidateRef)).data(), claim = (await tx.get(claimRef)).data();
     const identityKeys = ["id", "candidateId", "sendId", "memberId", "memberPhone", "studioId", "templateCode", "isTest",
       "message", "variables", "issuanceFingerprint", "creationEvidenceFingerprint", "payload", "observedAt", "solapiMessageId", "holdingMemoPolicy",
-      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId", "nativeIdentity", "bindingHash"];
+      "noticePurpose", "changeFingerprint", "periodChange", "originalNoticeId", "nativeIdentity", "bindingHash", "solapiGroupId"];
     if (!current || identityKeys.some(key => holdingFingerprint(current[key] ?? null) !== holdingFingerprint(ledger[key] ?? null)) ||
         !candidate || !claim || candidate.candidateId !== id || claim.candidateId !== id ||
         !sameChangeMetadata(candidate, current) || !sameChangeMetadata(claim, current, true) ||

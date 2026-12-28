@@ -17,6 +17,7 @@ import { holdingBrowserBusyState } from "./lib/holding-browser-retry.mjs";
 import { createHoldingWorkerDeadline, selectHoldingWorkerJobs, loadHoldingReceiptCandidates,
   recordHoldingReceiptCheck, transitionHoldingWorkerEvent, runHoldingWorkerChild, holdingReadbackFailure } from "./lib/holding-automatic-worker-state.mjs";
 import { selectHoldingWorkerNoticePlan } from "./lib/holding-worker-notice-plan.mjs";
+import { followUpHoldingReceipts } from "./lib/holding-receipt-followup.mjs";
 
 const apply = process.argv.includes("--apply");
 const settingsRef = db.doc("settings/holdingNotice");
@@ -98,6 +99,7 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
     .where("downloadedAt", "==", baseline.downloadedAt).where("status", "==", "review").limit(401).get();
   const reviewJobs: any[] = discoveryReviews.docs.map(doc => ({ ...doc.data(), jobId: doc.id }));
   const results: any[] = holdingDiscoveryReviewWarnings(reviewJobs, baseline);
+  const freshAttempts: Awaited<ReturnType<typeof dispatchVerifiedOperatorHolding>>[] = [];
   // A duplicate name cannot displace a pending read or bypass the 10-job batch limit.
   if (discoveryReviews.size < 401) {
     const candidates = reviewJobs.filter(job => duplicateHoldingReadAllowed(job) &&
@@ -261,8 +263,11 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
       if (result.deliveryComplete) await eventStatus(plan.id, "delivered");
       await mark(job, "observed", result.deliveryComplete ? "holding_delivered" :
         result.receiptPending ? "holding_pending_check_receipt_only" : "holding_accepted_check_receipt_only", {}, incident);
+      const followUp = result.providerPostCount === 1 && result.deliveryComplete === false && !!result.solapiMessageId;
       results.push({ memberId: job.memberId, status: result.deliveryComplete ? "delivered" :
-        result.duplicateBlocked ? "duplicate_blocked" : result.receiptPending ? "receipt_pending" : "accepted", id: result.id });
+        result.duplicateBlocked ? "duplicate_blocked" : result.receiptPending ? "receipt_pending" : "accepted", id: result.id,
+        ...(followUp ? { freshReceipt: true } : {}) });
+      if (followUp) freshAttempts.push(result);
     } catch (error: any) {
       const reason = error.message || "holding_automatic_failed";
       if (error.code === "STUDIOMATE_BROWSER_BUSY" && !eventId) {
@@ -313,7 +318,15 @@ async function run(deadline: ReturnType<typeof createHoldingWorkerDeadline>, rea
       }
     }
   }
-  const receiptReviews = results.filter(row => row.status === "review" && !row.memberId && !row.discoveryOnly);
+  if (apply && freshAttempts.length) {
+    await readback.close();
+    const updates = await followUpHoldingReceipts({ attempts: freshAttempts, db, stamp: nowTimestamp, request, deadline });
+    for (const [id, update] of updates) {
+      const row = results.find(item => item.id === id && item.freshReceipt);
+      if (row) Object.assign(row, update);
+    }
+  }
+  const receiptReviews = results.filter(row => row.status === "review" && (!row.memberId || row.freshReceipt) && !row.discoveryOnly);
   if (apply && receiptReviews.length && deadline.remaining() > 5_000) {
     try {
       await child(process.execPath, ["firebase/kangsain-functions/macmini-studiomate/send-automation-report.mjs"], 45000, { ...process.env,
