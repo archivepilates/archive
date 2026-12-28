@@ -18,7 +18,8 @@ export async function followUpHoldingReceipts({ attempts, db, stamp, request, de
     return request(url, "GET");
   };
   const canCheck = (delay = 0) => !deadline.signal.aborted && deadline.remaining() >= delay + 30_000;
-  for (const delay of [8_000, 12_000]) {
+  const delays = [8_000, 12_000];
+  for (const [round, delay] of delays.entries()) {
     if (!pending.size || !canCheck(delay)) break;
     try { await wait(delay, undefined, { signal: deadline.signal }); }
     catch (error) {
@@ -44,6 +45,9 @@ export async function followUpHoldingReceipts({ attempts, db, stamp, request, de
         }
       } catch (error) {
         if (deadline.signal.aborted) return outcomes;
+        const transient = error.name === "TimeoutError" || error.message === "fetch failed" ||
+          /^holding_provider_http_(408|5\d\d)$/.test(error.message);
+        if (transient && round + 1 < delays.length) continue;
         const reason = /^(holding_|operator_)[a-z_0-9]+(:\d{4})?$/.test(error.message) ? error.message : "holding_receipt_check_failed";
         outcomes.set(id, { status: "review", reason });
         pending.delete(id);

@@ -102,13 +102,15 @@ export function verifiedOperatorHoldingPlan(raw, member, approval, now = new Dat
     ...changeFields, approval, sourceEvidence: raw };
 }
 
-function verifiedReceipt(provider, plan, messageId) {
+function verifiedReceipt(provider, plan, messageId, automatic = plan.payload?.deliveryMode === "automatic_live_readback", groupId = plan.solapiGroupId) {
   const rows = completeProviderRows(provider).filter(row => row.messageId === messageId);
   const row = rows.length === 1 ? rows[0] : null;
   if (!row || row.messageId !== messageId || row.to !== plan.memberPhone || row.kakaoOptions?.templateId !== HOLDING_NOTICE_TEMPLATE_ID ||
       row.kakaoOptions?.disableSms !== true || row.text !== plan.message ||
       JSON.stringify(Object.entries(row.kakaoOptions?.variables || {}).sort()) !== JSON.stringify(Object.entries(plan.variables).sort()))
     throw new Error("operator_receipt_identity_or_content_mismatch");
+  if (automatic && (row.type !== "ATA" || groupId && row.groupId !== groupId))
+    throw new Error("holding_automatic_receipt_mismatch");
   return row;
 }
 
@@ -268,7 +270,7 @@ export async function dispatchVerifiedOperatorHolding({ db, stamp, plan, templat
       batch.update(sendRef, { ...receipt, providerOutcome: "accepted_pending_readback", updatedAt: stamp() });
       batch.update(claimRef, { ...receipt, status: "accepted_pending_readback", updatedAt: stamp() });
       await batch.commit();
-      const row = verifiedReceipt(await request(receiptLookup(plan)), plan, receipt.solapiMessageId);
+      const row = verifiedReceipt(await request(receiptLookup(plan)), plan, receipt.solapiMessageId, automatic, receipt.solapiGroupId);
       const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
       const accepted = delivered || row.status === "SENDING" && /^[23]\d{3}$/.test(String(row.statusCode));
       if (memoPolicy === HOLDING_ACCEPTANCE_MEMO_POLICY && !accepted) {
@@ -370,8 +372,6 @@ export async function reconcileVerifiedOperatorHolding({ db, stamp, id, request,
       ledger.solapiMessageId !== freshAttempt.solapiMessageId || ledger.solapiGroupId !== freshAttempt.solapiGroupId))
     throw new Error("holding_fresh_receipt_changed");
   const row = verifiedReceipt(await request(receiptLookup(ledger)), ledger, ledger.solapiMessageId);
-  if (freshAttempt && (row.type !== "ATA" || ledger.solapiGroupId && row.groupId !== ledger.solapiGroupId))
-    throw new Error("holding_fresh_receipt_mismatch");
   const delivered = row.status === "COMPLETE" && String(row.statusCode) === "4000";
   const recoverableAcceptance = ledger.holdingMemoPolicy===HOLDING_ACCEPTANCE_MEMO_POLICY &&
     ledger.holdingMemoStatus==="waiting_acceptance" && !ledger.holdingMemoAcceptedMessageId &&

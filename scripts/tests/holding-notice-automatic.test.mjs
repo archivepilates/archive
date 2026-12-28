@@ -240,6 +240,34 @@ test("still pending stays intact for the regular lookup; deadline and non-post r
   h.verify(3);
 });
 
+test("a transient provider lookup can recover only within the two shared checks", async () => {
+  for (const unavailable of [1, 2]) {
+    const h = await freshReceipt();
+    Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" });
+    let reads = 0;
+    const updates = await h.check({ request: async (url, method) => {
+      assert.equal(method, "GET");
+      if (++reads <= unavailable) throw new DOMException("timed out", "TimeoutError");
+      return h.request(url, method);
+    } });
+    assert.equal(reads, 2);
+    assert.equal(updates.get(h.id).status, unavailable === 1 ? "delivered" : "review");
+    assert.equal(h.posts.length, 1);
+  }
+});
+
+test("immediate and scheduled checks reject the same wrong automatic channel or group", async () => {
+  for (const invalid of [{ type: "SMS" }, { type: undefined }, { groupId: "wrong" }]) {
+    const h = await freshReceipt();
+    Object.assign(h.row, { status: "COMPLETE", statusCode: "4000" }, invalid);
+    assert.equal((await h.check()).get(h.id).status, "review");
+    await assert.rejects(reconcileVerifiedOperatorHolding({ db: h.db, stamp: () => NOW.toISOString(),
+      id: h.id, request: h.request }), /holding_automatic_receipt_mismatch/);
+    assert.equal(h.db.docs.get(`alimtalkSends/${h.id}`).status, "processing");
+    h.verify(2);
+  }
+});
+
 test("terminal, unknown and mismatched receipts require review without retries or memo release", async () => {
   for (const change of [{ status: "FAILED" }, { status: "COMPLETE", statusCode: "3000" }, { status: "UNKNOWN" },
     { type: "SMS" }, { to: "wrong" }, { groupId: "another" }, { text: "changed" }, { messageId: "other" }]) {
