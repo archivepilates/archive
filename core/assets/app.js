@@ -1236,6 +1236,23 @@ async function getCollectionBy(db, firestore, collectionName, orderField = "upda
   }
 }
 
+// Only a direct memberProfiles document can establish the StudioMate destination.
+// Neither a mirror nor a resolved hint on an Excel alias is sufficient.
+function memberCareProfile(snapshot) {
+  const data = snapshot.data();
+  const id = snapshot.id;
+  const matchesId = value => value === id || (Number.isSafeInteger(value) && String(value) === id);
+  const verified = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites &&
+    typeof id === "string" && /^[1-9]\d{0,63}$/.test(id) && String(data.studioId) === STUDIO_ID &&
+    matchesId(data.memberId) && (data.id == null || matchesId(data.id)) &&
+    [data.studiomateMemberId, data.studioMateMemberId].every(value => value == null || matchesId(value)) &&
+    !data.mergedInto && !data.mergedIntoMemberId && !data.supersededByMemberId && !data.canonicalMemberId &&
+    !["merged", "superseded"].includes(data.status) && data.externalActionEligible !== false &&
+    !data.isTest && !data.testMode && !data.syntheticTest && !data.synthetic && !data.isSynthetic && !data.isFallback &&
+    !/excel|fallback|synthetic|test/i.test([data.source, data.sourceType, data.memberIdSource].join(" "));
+  return { id, ...data, careMemberId: verified ? id : "" };
+}
+
 async function getCollectionDocumentsByIds(db, firestore, collectionName, documentIds, maxItems = 1000) {
   const ids = [...new Set((documentIds || []).map((value) => String(value || "").trim()).filter(Boolean))].slice(
     0,
@@ -1256,7 +1273,9 @@ async function getCollectionDocumentsByIds(db, firestore, collectionName, docume
   );
   return snapshots.flatMap((snapshot) => {
     if (snapshot.metadata?.fromCache) throw new Error("서버에서 최신 회원 수강권을 확인하지 못했습니다.");
-    return snapshot.docs.map((docSnapshot) => ({ id: docSnapshot.id, ...docSnapshot.data() }));
+    return snapshot.docs.map(docSnapshot => collectionName === "memberProfiles"
+      ? memberCareProfile(docSnapshot)
+      : { id: docSnapshot.id, ...docSnapshot.data() });
   });
 }
 
@@ -1363,7 +1382,7 @@ async function loadMemberDetail(runtime, memberId) {
   return {
     id: memberId,
     missing: !profileSnapshot.exists() && !memberSnapshot.exists() && !cardSnapshot.exists(),
-    profile: profileSnapshot.exists() ? { id: profileSnapshot.id, ...profileSnapshot.data() } : null,
+    profile: profileSnapshot.exists() ? memberCareProfile(profileSnapshot) : null,
     member: memberSnapshot.exists() ? { id: memberSnapshot.id, ...memberSnapshot.data() } : null,
     card: cardSnapshot.exists() ? { id: cardSnapshot.id, ...cardSnapshot.data() } : null,
     summary: summarySnapshot.exists() ? summarySnapshot.data() : null,
@@ -2012,8 +2031,8 @@ function renewalCaseRows(referenceDate = new Date()) {
       member,
     ]),
   );
-  const verifiedMemberIds = new Set(
-    (state.renewalMembers || []).filter(hasProfileActiveTicketsField).map((member) => String(member.memberId || member.id || "")),
+  const verifiedProfiles = new Map(
+    (state.renewalMembers || []).filter(hasProfileActiveTicketsField).map((member) => [String(member.memberId || member.id || ""), member]),
   );
   const rows = state.renewalCases
     .filter((item) => {
@@ -2022,7 +2041,8 @@ function renewalCaseRows(referenceDate = new Date()) {
     .map((item) => {
       const member = memberById.get(String(item.memberId || "")) || {};
       const memberId = item.memberId || member.memberId || member.id || "";
-      const sourceVerified = verifiedMemberIds.has(String(memberId)) && !readUnavailable("renewalMemberProfiles");
+      const profile = verifiedProfiles.get(String(memberId));
+      const sourceVerified = Boolean(profile) && !readUnavailable("renewalMemberProfiles");
       const recovered = sourceVerified && !renewalCaseIsCurrent(item, member, referenceDate);
       const terminal = item.active === false || ["resolved", "excluded"].includes(item.workflowStatus) || recovered;
       const planned = ["contacted", "considering"].includes(item.workflowStatus) ||
@@ -2041,6 +2061,10 @@ function renewalCaseRows(referenceDate = new Date()) {
         href: coreHref(memberId ? `members/detail/?id=${encodeURIComponent(memberId)}` : "members/"),
         action: item.recommendation || "최근 이용 패턴 기준 재등록 상담",
         predictedDepletionDate: item.predictedDepletionDate || "",
+        remainingCount: item.remainingCount,
+        careMemberId: sourceVerified && profile.careMemberId === String(item.memberId) &&
+          !item.syntheticTest && !item.isTest && !item.testMode && !item.synthetic && !item.isFallback
+          ? profile.careMemberId : "",
         weeklyUsagePace: toNumber(item.weeklyUsagePace),
         nextBookingDate: String(item.nextBookingDate || "").slice(0, 10) >= dateKey(referenceDate) ? item.nextBookingDate : "",
         workflowStatus: item.workflowStatus || "open",
@@ -4759,8 +4783,48 @@ function renderMiniList(id, items, options = {}) {
     .join("");
 }
 
+async function renderMemberCareLink(container, id, name, qualityBlocked) {
+  if (!container || document.documentElement.dataset.coreAccess !== "manager") return;
+  const note = document.createElement("span");
+  note.className = "member-care-note";
+  container.replaceChildren(note);
+  const blocked = "StudioMate 회원 원본 확인 필요";
+  if (!id || qualityBlocked || !["success", "empty"].includes(readState("dataQualityIssues").status) ||
+      !/^[1-9]\d{0,63}$/.test(id)) {
+    note.textContent = blocked;
+    return;
+  }
+  // The dashboard samples recent issues. Check just the selected member independently.
+  note.textContent = "회원 원본 확인 중";
+  try {
+    const { db, or, where, collection, query, limit, getDocsFromServer } = state.firebaseRuntime;
+    const matches = [where("memberId", "==", id), where("profileId", "==", id)];
+    if (Number.isSafeInteger(Number(id))) {
+      matches.push(where("memberId", "==", Number(id)), where("profileId", "==", Number(id)));
+    }
+    if (name) matches.push(where("memberName", "==", name), where("name", "==", name));
+    const result = await getDocsFromServer(query(collection(db, "dataQualityIssues"), or(...matches), limit(1)));
+    if (!result.empty || result.metadata.fromCache || result.metadata.hasPendingWrites) {
+      note.textContent = blocked;
+      return;
+    }
+  } catch {
+    note.textContent = blocked;
+    return;
+  }
+  if (!note.isConnected || document.documentElement.dataset.coreAccess !== "manager") return;
+  container.innerHTML = `<div class="member-care">
+    <a href="https://arcpilates.studiomate.kr/users/detail?id=${id}" target="_blank" rel="noopener noreferrer">StudioMate 회원 상세 열기 <span>(새 탭)</span></a>
+    <span class="member-care-note">열린 화면에서 ‘AI 회원케어’ 탭 선택</span>
+  </div>`;
+}
+
 function renderMemberDetail(detail) {
   if (!qs("memberDetailName")) return;
+  const care = qs("memberDetailCare");
+  care?.replaceChildren();
+  const warnings = qs("memberDetailWarnings");
+  if (warnings) warnings.hidden = true;
   if (detail?.missingId) {
     setText("memberDetailName", "회원 선택 필요");
     setText("memberDetailSubtitle", "Members 목록에서 회원을 선택하면 상세 정보를 표시합니다.");
@@ -4816,31 +4880,21 @@ function renderMemberDetail(detail) {
   setText("memberDetailAlimtalkCount", formatCount(alimtalkLogs.length));
   setText("memberDetailQualityCount", formatCount(relatedIssues.length));
 
-  const lastVisitText = member.recentVisitAt ? compactDateTime(member.recentVisitAt) : "최근 방문 없음";
-  if (relatedIssues.length) {
-    setPillText("memberDetailPrimaryActionTone", "warning");
-    setText("memberDetailPrimaryAction", "품질 이슈 먼저 확인");
-    setText("memberDetailPrimaryActionNote", "전화번호, 임시 ID, 중복 기록 여부를 확인하기 전에는 외부 실행으로 넘기지 않습니다.");
-  } else if (openSignals.length) {
-    setPillText("memberDetailPrimaryActionTone", "warning");
-    setText("memberDetailPrimaryAction", "주의 신호 확인");
-    setText("memberDetailPrimaryActionNote", "수강권, 메모, 알림톡 상태를 먼저 확인하고 필요하면 운영자가 직접 판단합니다.");
-  } else {
-    setPillText("memberDetailPrimaryActionTone", "success");
-    setText("memberDetailPrimaryAction", "긴급 신호 낮음");
-    setText("memberDetailPrimaryActionNote", "현재 기준으로 즉시 멈춰야 할 품질/주의 신호는 보이지 않습니다.");
+  const qualityBlocked = relatedIssues.length > 0;
+  if (care && detail?.id) {
+    renderMemberCareLink(care, profile.careMemberId === detail.id ? detail.id : "", member.name || member.memberName, qualityBlocked);
   }
-  setPillText("memberDetailCareActionTone", activeTicketCount ? "active" : "warning");
-  setText("memberDetailCareAction", activeTicketCount ? "수강권 기반 케어" : "수강권 상태 확인");
-  setText(
-    "memberDetailCareActionNote",
-    activeTicketCount
-      ? `${activeTicketCount}개 활성 수강권 · 최근 방문 ${lastVisitText} · 메모 ${memos.length}건`
-      : `활성 수강권 요약 없음 · 최근 방문 ${lastVisitText} · 상담/만료/미등록 여부 확인`,
-  );
-  setPillText("memberDetailGuardrailTone", "success");
-  setText("memberDetailGuardrail", "검토용");
-  setText("memberDetailGuardrailNote", "알림톡, 연락처, StudioMate 반영 전에는 회원 매칭 상태를 다시 확인합니다.");
+  const notes = [];
+  if (!detail || readUnavailable("dataQualityIssues")) notes.push("회원 정보 또는 품질 이슈를 불러오지 못했습니다.");
+  if (relatedIssues.length) notes.push("전화번호, 임시 ID, 중복 기록 여부를 확인하기 전에는 외부 실행으로 넘기지 않습니다.");
+  if (openSignals.length) notes.push(`주의 신호 ${openSignals.length}개 · 수강권, 메모, 알림톡 상태를 확인하세요.`);
+  if (detail && !activeTicketCount) notes.push("활성 수강권 요약 없음 · 상담, 미등록, 만료 여부를 확인하세요.");
+  if (warnings && notes.length) {
+    setPillText("memberDetailPrimaryActionTone", "warning");
+    setText("memberDetailPrimaryAction", relatedIssues.length ? "품질 이슈 먼저 확인" : "확인 필요");
+    setText("memberDetailPrimaryActionNote", notes.join(" "));
+    warnings.hidden = false;
+  }
 
   const signalList = qs("memberDetailSignals");
   if (signalList) {
@@ -4853,43 +4907,6 @@ function renderMemberDetail(detail) {
           })
           .join("")
       : `<span class="pill">신호 없음</span>`;
-  }
-
-  const decisionList = qs("memberDetailDecisionList");
-  if (decisionList) {
-    const rows = [
-      {
-        title: openSignals.length ? "주의 신호 확인" : "주의 신호 낮음",
-        detail: openSignals.length
-          ? `${openSignals.length}개 신호가 있습니다. 수강권, 메모, 알림톡 상태를 먼저 확인하세요.`
-          : "현재 기준 긴급 신호는 보이지 않습니다.",
-        status: openSignals.length ? "warning" : "success",
-      },
-      {
-        title: activeTicketCount ? "수강권 보유" : "수강권 확인 필요",
-        detail: activeTicketCount
-          ? "현재 수강권 요약이 있어 최근 예약/출석과 함께 보면 됩니다."
-          : "활성 수강권 요약이 없으므로 상담/미등록/만료 상태를 확인하세요.",
-        status: activeTicketCount ? "active" : "warning",
-      },
-      {
-        title: relatedIssues.length ? "데이터 품질 이슈 있음" : "품질 이슈 없음",
-        detail: relatedIssues.length
-          ? "전화번호, 임시 ID, 중복 기록 등 외부 실행 전 확인이 필요합니다."
-          : "최근 열린 품질 이슈와 직접 연결된 항목은 보이지 않습니다.",
-        status: relatedIssues.length ? "warning" : "success",
-      },
-    ];
-    decisionList.innerHTML = rows
-      .map(
-        (row) => `
-          <div class="status-row">
-            <div><strong>${escapeHtml(row.title)}</strong><p>${escapeHtml(row.detail)}</p></div>
-            ${pill(row.status)}
-          </div>
-        `,
-      )
-      .join("");
   }
 
   const nextList = qs("memberDetailNextList");
@@ -4919,10 +4936,11 @@ function renderMemberDetail(detail) {
     detail: (item) => {
       const remain = item.remainingCount ?? item.remaining ?? item.remainCount;
       const max = item.maxCount ?? item.totalCount ?? "";
-      const expires = item.expiresAt || item.expireAt || item.endAt;
+      const expires = item.expiresAt || item.expireAt || item.endAt || item.expiryDate;
       return [
         `잔여 ${remain ?? "-"}${max ? ` / ${max}` : ""}`,
         expires ? `만료 ${shortDate(expires)}` : "",
+        item.predictedDepletionDate ? `예상 소진 ${item.predictedDepletionDate}` : "",
         item.classType || item.status || "",
       ]
         .filter(Boolean)
@@ -4976,7 +4994,7 @@ function renderMemberDetail(detail) {
   }
 
   renderMiniList("memberDetailQualityList", relatedIssues, {
-    empty: "이 회원과 직접 연결된 열린 품질 이슈가 없습니다.",
+    empty: readUnavailable("dataQualityIssues") ? "품질 이슈 조회 실패" : "이 회원과 직접 연결된 열린 품질 이슈가 없습니다.",
     title: (item) => item.title || item.issueType || item.id,
     detail: (item) => [item.summary || item.description || "상세 기록 없음", qualityActionText(item)].filter(Boolean).join(" · "),
     status: (item) => item.severity || item.status,
@@ -5920,6 +5938,16 @@ function renderHomeDecisions({ readFailed = false } = {}) {
     `<a href="${href}">${escapeHtml(title)} <span aria-hidden="true">→</span></a>`).join("");
 }
 
+function renderRenewalCareLink(container, row) {
+  // The list groups by phone, which can be shared by distinct members.
+  const id = row.careMemberId;
+  const consistent = id && readState("renewalMemberProfiles").status === "success" &&
+    row.cases.every(item => item.sourceVerified && item.careMemberId === id);
+  const blocked = state.qualityIssues.some(issue => [issue.memberId, issue.profileId].some(value => String(value) === id) ||
+    [issue.memberName, issue.name].includes(row.name));
+  renderMemberCareLink(container, consistent ? id : "", row.name, blocked);
+}
+
 function renderRenewalPipeline(rows = renewalCandidateRows()) {
   const list = qs("renewalPipelineList");
   if (!list) return;
@@ -5947,19 +5975,31 @@ function renderRenewalPipeline(rows = renewalCandidateRows()) {
     <details class="renewal-member-row">
       <summary><span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.phone ? formatPhoneNumber(row.phone) : "연락처 확인 필요")}</small></span><span>${escapeHtml(row.reason)}${row.cases.length > 1 ? ` · 수강권 ${row.cases.length}건` : ""}</span>${pill(row.recovered ? "재등록 확인됨" : renewalWorkflowStatusLabel(row.workflowStatus))}</summary>
       <div class="renewal-member-body">
-        <a class="renewal-member-link" href="${escapeHtml(row.href)}">회원 상세</a>
-        ${row.cases.map(renderRenewalCaseDetail).join("")}
+        <div class="renewal-member-links">
+          <a class="renewal-member-link" href="${escapeHtml(row.href)}">회원 상세</a>
+          <div class="renewal-care"></div>
+        </div>
+        ${row.cases.map(item => renderRenewalCaseDetail(item, row.cases.length > 1)).join("")}
       </div>
     </details>`).join("") || `<div class="empty-state">${renewalView === "today" ? "오늘 연락할 회원이 없습니다." : "이 분류에 해당하는 상담이 없습니다."}</div>`;
   if (visible.length > renewalVisibleLimit) list.innerHTML += `<button class="secondary-action" type="button" data-renewal-more>20명 더 보기 (${renewalVisibleLimit}/${visible.length})</button>`;
+  document.querySelectorAll("#renewalPipelineList .renewal-member-row").forEach((details, index) => {
+    const container = details.querySelector(".renewal-care");
+    details.addEventListener("toggle", () => {
+      if (details.open) renderRenewalCareLink(container, visible[index]);
+      else container.replaceChildren();
+    });
+  });
 }
 
-function renderRenewalCaseDetail(row) {
-  const parts = [row.ticketName, row.reason];
+function renderRenewalCaseDetail(row, multiple) {
+  const parts = [row.ticketName];
+  if (multiple) parts.push(row.reason);
+  if (Number.isInteger(row.remainingCount) && !row.reason.includes(`잔여 ${row.remainingCount}회`)) parts.push(`잔여 ${row.remainingCount}회`);
   if (row.weeklyUsagePace) parts.push(`주 ${row.weeklyUsagePace}회`);
   if (row.predictedDepletionDate && !row.reason.includes(row.predictedDepletionDate)) parts.push(`예상 소진 ${row.predictedDepletionDate}`);
   if (row.nextBookingDate) parts.push(`다음 예약 ${row.nextBookingDate}`);
-  else if (row.member.recentVisitAt) parts.push(`최근 방문 ${compactDateTime(row.member.recentVisitAt)}`);
+  if (row.member.recentVisitAt) parts.push(`최근 방문 ${compactDateTime(row.member.recentVisitAt)}`);
   if (row.nextActionAt) parts.push(`다시 연락 ${formatDate(row.nextActionAt)}`);
   const canEdit = row.renewalCaseId && row.view !== "history" && row.sourceVerified;
   return `<div class="renewal-case-detail"><p>${escapeHtml(parts.filter(Boolean).join(" · "))}</p>
