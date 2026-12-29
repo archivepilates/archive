@@ -1246,7 +1246,8 @@ function memberCareProfile(snapshot) {
     typeof id === "string" && /^[1-9]\d{0,63}$/.test(id) && String(data.studioId) === STUDIO_ID &&
     matchesId(data.memberId) && (data.id == null || matchesId(data.id)) &&
     [data.studiomateMemberId, data.studioMateMemberId].every(value => value == null || matchesId(value)) &&
-    !data.mergedInto && !data.canonicalMemberId && data.status !== "merged" && data.externalActionEligible !== false &&
+    !data.mergedInto && !data.mergedIntoMemberId && !data.supersededByMemberId && !data.canonicalMemberId &&
+    !["merged", "superseded"].includes(data.status) && data.externalActionEligible !== false &&
     !data.isTest && !data.testMode && !data.syntheticTest && !data.synthetic && !data.isSynthetic && !data.isFallback &&
     !/excel|fallback|synthetic|test/i.test([data.source, data.sourceType, data.memberIdSource].join(" "));
   return { id, ...data, careMemberId: verified ? id : "" };
@@ -4782,13 +4783,37 @@ function renderMiniList(id, items, options = {}) {
     .join("");
 }
 
-function memberCareLink(id, qualityBlocked = false) {
-  if (document.documentElement.dataset.coreAccess !== "manager") return "";
+async function renderMemberCareLink(container, id, name, qualityBlocked) {
+  if (!container || document.documentElement.dataset.coreAccess !== "manager") return;
+  const note = document.createElement("span");
+  note.className = "member-care-note";
+  container.replaceChildren(note);
+  const blocked = "StudioMate 회원 원본 확인 필요";
   if (!id || qualityBlocked || !["success", "empty"].includes(readState("dataQualityIssues").status) ||
       !/^[1-9]\d{0,63}$/.test(id)) {
-    return '<span class="member-care-note">StudioMate 회원 원본 확인 필요</span>';
+    note.textContent = blocked;
+    return;
   }
-  return `<div class="member-care">
+  // The dashboard samples recent issues. Check just the selected member independently.
+  note.textContent = "회원 원본 확인 중";
+  try {
+    const { db, or, where, collection, query, limit, getDocsFromServer } = state.firebaseRuntime;
+    const matches = [where("memberId", "==", id), where("profileId", "==", id)];
+    if (Number.isSafeInteger(Number(id))) {
+      matches.push(where("memberId", "==", Number(id)), where("profileId", "==", Number(id)));
+    }
+    if (name) matches.push(where("memberName", "==", name), where("name", "==", name));
+    const result = await getDocsFromServer(query(collection(db, "dataQualityIssues"), or(...matches), limit(1)));
+    if (!result.empty || result.metadata.fromCache || result.metadata.hasPendingWrites) {
+      note.textContent = blocked;
+      return;
+    }
+  } catch {
+    note.textContent = blocked;
+    return;
+  }
+  if (!note.isConnected || document.documentElement.dataset.coreAccess !== "manager") return;
+  container.innerHTML = `<div class="member-care">
     <a href="https://arcpilates.studiomate.kr/users/detail?id=${id}" target="_blank" rel="noopener noreferrer">StudioMate 회원 상세 열기 <span>(새 탭)</span></a>
     <span class="member-care-note">열린 화면에서 ‘AI 회원케어’ 탭 선택</span>
   </div>`;
@@ -4857,7 +4882,7 @@ function renderMemberDetail(detail) {
 
   const qualityBlocked = relatedIssues.length > 0;
   if (care && detail?.id) {
-    care.innerHTML = memberCareLink(profile.careMemberId === detail.id ? detail.id : "", qualityBlocked);
+    renderMemberCareLink(care, profile.careMemberId === detail.id ? detail.id : "", member.name || member.memberName, qualityBlocked);
   }
   const notes = [];
   if (!detail || readUnavailable("dataQualityIssues")) notes.push("회원 정보 또는 품질 이슈를 불러오지 못했습니다.");
@@ -5913,14 +5938,14 @@ function renderHomeDecisions({ readFailed = false } = {}) {
     `<a href="${href}">${escapeHtml(title)} <span aria-hidden="true">→</span></a>`).join("");
 }
 
-function renewalCareLink(row) {
+function renderRenewalCareLink(container, row) {
   // The list groups by phone, which can be shared by distinct members.
   const id = row.careMemberId;
   const consistent = id && readState("renewalMemberProfiles").status === "success" &&
     row.cases.every(item => item.sourceVerified && item.careMemberId === id);
   const blocked = state.qualityIssues.some(issue => [issue.memberId, issue.profileId].some(value => String(value) === id) ||
     [issue.memberName, issue.name].includes(row.name));
-  return memberCareLink(consistent ? id : "", blocked);
+  renderMemberCareLink(container, consistent ? id : "", row.name, blocked);
 }
 
 function renderRenewalPipeline(rows = renewalCandidateRows()) {
@@ -5952,12 +5977,19 @@ function renderRenewalPipeline(rows = renewalCandidateRows()) {
       <div class="renewal-member-body">
         <div class="renewal-member-links">
           <a class="renewal-member-link" href="${escapeHtml(row.href)}">회원 상세</a>
-          ${renewalCareLink(row)}
+          <div class="renewal-care"></div>
         </div>
         ${row.cases.map(item => renderRenewalCaseDetail(item, row.cases.length > 1)).join("")}
       </div>
     </details>`).join("") || `<div class="empty-state">${renewalView === "today" ? "오늘 연락할 회원이 없습니다." : "이 분류에 해당하는 상담이 없습니다."}</div>`;
   if (visible.length > renewalVisibleLimit) list.innerHTML += `<button class="secondary-action" type="button" data-renewal-more>20명 더 보기 (${renewalVisibleLimit}/${visible.length})</button>`;
+  document.querySelectorAll("#renewalPipelineList .renewal-member-row").forEach((details, index) => {
+    const container = details.querySelector(".renewal-care");
+    details.addEventListener("toggle", () => {
+      if (details.open) renderRenewalCareLink(container, visible[index]);
+      else container.replaceChildren();
+    });
+  });
 }
 
 function renderRenewalCaseDetail(row, multiple) {

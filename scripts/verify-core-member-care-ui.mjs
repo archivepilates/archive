@@ -34,6 +34,10 @@ const profiles = {
   "90000009": profile("90000009", { signals: [{ level: "warning", label: "신호 예시" }] }),
   "90000010": profile(id),
   "90000014": profile("90000014"),
+  "90000015": profile("90000015", { supersededByMemberId: id }),
+  "90000016": profile("90000016"),
+  "90000017": profile("90000017"),
+  "90000018": profile("90000018"),
 };
 const renewal = (memberId, extra = {}) => ({
   memberId, ticketName: ticket.name, kind: "group", ticketIdentity: "user:qa-ticket", reason: "만료 임박",
@@ -49,6 +53,7 @@ const docs = {
     today: renewal(id, { predictedDepletionDate: "2027-01-03", nextBookingDate: "2099-01-01" }),
     alias: renewal("excel_123"), shared1: renewal("90000007"), shared2: renewal("90000008"),
     synthetic: renewal("90000014", { syntheticTest: true }),
+    old: renewal("90000016"), superseded: renewal("90000015"),
     missing: renewal("90000011"), planned: renewal(tabIds[1], { workflowStatus: "considering" }),
     waiting: renewal(tabIds[2], { priority: "waiting" }), history: renewal(id, { workflowStatus: "resolved" }),
   },
@@ -66,7 +71,16 @@ export const httpsCallable = (_, name) => async () => {
 };
 export const collection = (_, ...parts) => parts.join("/"), doc = collection;
 export const documentId = () => "id", where = (field, op, value) => ({field, op, value});
-export const orderBy = () => ({}), limit = () => ({}), query = (key, ...filters) => ({key, filters});
+export const or = (...matches) => ({matches});
+export const orderBy = () => ({}), limit = count => ({count}), query = (key, ...filters) => ({key, filters});
+export const getDocsFromServer = async ({key, filters}) => {
+  const matches = filters[0].matches;
+  if (key !== "dataQualityIssues" || filters[1].count !== 1) throw Error("unexpected lookup");
+  if (matches.some(m => m.value === "90000017")) throw Error("unavailable");
+  // Older than the recent issues returned by getDocs; include a numeric profile ID.
+  const conflict = matches.some(m => m.field === "profileId" && m.value === 90000016);
+  return {empty:!conflict, metadata:{fromCache:matches.some(m => m.value === "90000018")}};
+};
 const snapshot = (id, value) => ({id, metadata:{fromCache:id==="90000014"}, exists:()=>!!value, data:()=>value});
 export const getDoc = async key => {
   const [table, id] = key.split("/");
@@ -154,6 +168,12 @@ async function verify(browser, engine, role) {
       await visit((width === 768 ? "/core/" : "/") + "#renewalPipeline");
       const panel = page.locator("#renewalPipeline");
       const tabs = panel.getByRole("tab");
+      for (const blocked of ["90000015", "90000016"]) {
+        const row = panel.locator(".renewal-member-row").filter({ hasText: "가상 " + blocked });
+        await row.locator("summary").click();
+        await row.getByText("StudioMate 회원 원본 확인 필요").waitFor();
+        assert.equal(await row.locator(".member-care a").count(), 0);
+      }
       assert.ok(await tabs.evaluateAll(buttons =>
         buttons.every(b => b.offsetTop === buttons[0].offsetTop && b.offsetHeight >= 44)));
       assert.deepEqual(await tabs.allTextContents(), ["오늘 연락", "예정", "복귀 대기", "처리 이력"]);
@@ -171,9 +191,9 @@ async function verify(browser, engine, role) {
       }
       console.log(engine, width, "detail + four renewal views passed");
     }
-    for (const key of ["excel_123", "90000002", "90000003", "90000004", "90000005", "90000006", "90000009", "90000010", "90000011", "90000014"]) {
+    for (const key of ["excel_123", "90000002", "90000003", "90000004", "90000005", "90000006", "90000009", "90000010", "90000011", "90000014", "90000015", "90000016", "90000017", "90000018"]) {
       await visit(detail + key);
-      await page.locator("#memberDetailCare .member-care-note").waitFor();
+      await page.locator("#memberDetailCare").getByText("StudioMate 회원 원본 확인 필요").waitFor();
       assert.equal(await page.locator(".member-care a").count(), 0);
       if (key === "90000009") assert.match(await page.locator("#memberDetailWarnings").innerText(), /품질 이슈.*주의 신호/s);
     }
