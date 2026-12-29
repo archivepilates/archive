@@ -48,7 +48,7 @@
         </header>
 
         <section class="panel profile-hero compact-profile-hero">
-          <div><h2>현재 상태</h2></div>
+          <div><h2>현재 상태</h2><div id="memberDetailCare"></div></div>
           <div class="tag-row" id="memberDetailSignals"><span class="pill">신호 확인 중</span></div>
         </section>
 
@@ -59,7 +59,7 @@
           <article class="panel metric"><div class="metric-label">최근 방문</div><div class="metric-value" id="memberDetailRecentVisit">-</div></article>
         </section>
 
-        <section class="grid action-grid single-action-grid" aria-label="회원 운영 액션">
+        <section class="grid action-grid single-action-grid" aria-label="회원 운영 액션" id="memberDetailWarnings" hidden>
           <article class="panel detail-card action-card">
             <span class="pill warn" id="memberDetailPrimaryActionTone">확인</span>
             <h2 id="memberDetailPrimaryAction">우선 확인 준비</h2>
@@ -69,18 +69,13 @@
 
         <section class="grid overview-grid">
           <article class="panel">
-            <div class="panel-header"><div><h2>운영 판단</h2></div></div>
-            <div class="list" id="memberDetailDecisionList"><div class="empty-state">데이터 연결 후 판단 항목을 표시합니다.</div></div>
+            <div class="panel-header"><div><h2>현재 수강권</h2></div></div>
+            <div class="list" id="memberDetailTicketsList"><div class="empty-state">데이터 연결 후 표시합니다.</div></div>
           </article>
           <aside class="panel">
             <div class="panel-header"><div><h2>다음 확인</h2></div></div>
             <div class="list" id="memberDetailNextList"><div class="empty-state">회원 정보 연결 후 표시합니다.</div></div>
           </aside>
-        </section>
-
-        <section class="panel">
-            <div class="panel-header"><div><h2>현재 수강권</h2></div></div>
-            <div class="list" id="memberDetailTicketsList"><div class="empty-state">데이터 연결 후 표시합니다.</div></div>
         </section>
 
         <details class="panel diagnostic-panel member-history-disclosure">
