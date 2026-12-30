@@ -17,6 +17,7 @@ export async function exerciseTerms({
   width,
   pageDigest,
   selected,
+  id,
 }) {
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:48080");
   const server = preview().listen(0, "127.0.0.1");
@@ -41,7 +42,7 @@ export async function exerciseTerms({
     await page.route("**/*", async (route) => {
       const req = route.request();
       assert(
-        req.url().startsWith(base + "/") && !req.url().includes(open.link),
+        req.url().startsWith(base + "/") && !req.url().includes(open.compact),
       );
       if (req.url() !== base + "/api/archive-sign") return route.continue();
       const body = req.postDataJSON();
@@ -54,22 +55,21 @@ export async function exerciseTerms({
         assert.equal(
           hash(Buffer.from(response.pages[1], "base64")),
           pageDigest,
-          selected,
         );
         return route.fulfill({ json: response });
       }
       assert.equal(body.op, "sign");
-      assert.equal(body.id, open.id);
+      assert.equal(body.id, id);
       assert.equal(body.sourceHash, response.sourceHash);
       signed = await api(body);
       return route.fulfill({ json: signed });
     });
     const url = new URL(
-      spec.buttons[2].linkMo.replace("#{서명키}", open.id + "." + open.link),
+      spec.buttons[2].linkMo.replace("#{서명키}", open.compact),
     );
     assert.equal(url.origin, "https://core.archivepilates.com");
     await page.goto(base + url.pathname + url.hash);
-    assert(!page.url().includes(open.link));
+    assert(!page.url().includes(open.compact));
     assert.equal(calls.length, 0);
     await page.locator("#request").click();
     await page.locator("#document").waitFor();

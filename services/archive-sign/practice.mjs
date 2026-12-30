@@ -6,7 +6,7 @@ export function practice(body, load, env, now = Date.now()) {
     body.op === "practice" &&
       Object.keys(body).length === 2 &&
       typeof body.key === "string" &&
-      /^[a-f0-9]{64}$/.test(body.key) &&
+      /^[a-f0-9]{40}$/.test(body.key) &&
       hash(body.key) === env.ARCHIVE_PRACTICE_HASH &&
       Number.isSafeInteger(expires) &&
       now < expires &&

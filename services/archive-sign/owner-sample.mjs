@@ -54,7 +54,7 @@ export function checkOwner(t, { native, detail, list }) {
     );
 }
 export function plan(remote, key) {
-  check(typeof key === "string" && /^[a-f0-9]{64}$/.test(key));
+  check(typeof key === "string" && /^[a-f0-9]{40}$/.test(key));
   const variables = { ...fixed, "#{서명키}": "OWNER-" + key };
   confirmationContract(remote, channel);
   const fill = (text) =>
@@ -67,7 +67,8 @@ export function plan(remote, key) {
     return fill(b.linkMo);
   });
   check(
-    links[0] === TEAM_EVENT.url &&
+    links.every((url) => url.length <= 100) &&
+      links[0] === TEAM_EVENT.url &&
       links[1] === "https://archivepilates.notion.site/visitin" &&
       links[2] ===
         "https://core.archivepilates.com/signatures/sign/#v1.OWNER-" + key,

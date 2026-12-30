@@ -82,6 +82,8 @@ createServer(async (req, res) => {
     const body = JSON.parse(Buffer.concat(chunks).toString());
     if (body?.op === "practice")
       return reply(200, practice(body, loadPages, process.env));
+    if (body?.op === "open" && body.compact !== undefined)
+      return reply(200, await api(body, null));
     if (["open", "sign", "copy", "withdraw"].includes(body?.op)) {
       check(/^[a-f0-9]{64}$/.test(body.id) && typeof body.id === "string");
       const credential = body.op === "open" ? body.link : body.session;

@@ -6,14 +6,14 @@ import { demoPages } from "./demo.mjs";
 import { hash } from "./pilot.mjs";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-const key = "a".repeat(64),
+const key = "a".repeat(40),
   env = {
     ARCHIVE_PRACTICE_HASH: hash(key),
     ARCHIVE_PRACTICE_UNTIL: Date.now() + 300000,
   };
 const body = { op: "practice", key };
 for (const patch of [
-  { key: "b".repeat(64) },
+  { key: "b".repeat(40) },
   { op: "open" },
   { id: "bad" },
   { session: "bad" },

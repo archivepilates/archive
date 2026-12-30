@@ -28,11 +28,11 @@ function fixture() {
   const calls = [];
   const input = {
     apply: true,
-    key: "a".repeat(64),
+    key: "a".repeat(40),
     recipient: t,
     remote,
     identity: async () => proof,
-    verifyLinks: async (links) => assert.match(links[2], /#v1\.OWNER-a{64}$/),
+    verifyLinks: async (links) => assert.match(links[2], /#v1\.OWNER-a{40}$/),
     prior: async () => locked,
     history: async () => ({ messageList: {} }),
     claim: async (data, fresh) => {

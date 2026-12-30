@@ -70,6 +70,18 @@ export function service({
   };
   return async function api(b, user) {
     const { op, key } = b;
+    if (op === "open" && b.compact !== undefined) {
+      check(Object.keys(b).length === 2 && typeof b.compact === "string" &&
+        /^[a-f0-9]{24}\.[A-Za-z0-9_-]{22}$/.test(b.compact));
+      const registration = "ilr_" + b.compact.slice(0,24);
+      const route = await db.run(tx => tx.get("archiveSignRoutes/" + registration));
+      check(route?.registrationId === registration && route.status === "sent" &&
+        ["sign","completed"].includes(route.route));
+      // The ordinary one-use open transaction still verifies the source, route,
+      // message, member and expiry and consumes the credential atomically.
+      const opened = await api({op:"open",id:route.id,link:hash(b.compact)},null);
+      return opened.alreadySigned ? opened : {...opened,id:route.id};
+    }
     check(!["otp", "verify"].includes(op));
     const admin = !publicOps.includes(op);
     if (admin)

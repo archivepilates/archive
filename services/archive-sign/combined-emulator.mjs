@@ -440,7 +440,9 @@ async function run(scenario) {
     assert.equal(m.kakaoOptions.templateId, spec.templateId);
     assert.equal(m.to, c.memberPhone);
     assert.equal(Object.keys(m.kakaoOptions.variables).length, 6);
-    link = m.kakaoOptions.variables["#{서명키}"].split(".")[1];
+    link = m.kakaoOptions.variables["#{서명키}"];
+    assert.equal(spec.buttons[2].linkMo.replace("#{서명키}", link).length, 99);
+    assert.equal(link.slice(0, 24), key.slice(4));
     if (scenario === "unknown") throw Error("timeout");
     return Response.json({
       messageList: [{ messageId: "test-accepted", statusCode: "2000" }],
@@ -533,7 +535,17 @@ async function run(scenario) {
     now,
     loadPages: demoPages,
   });
-  const open = { op: "open", id, link };
+  const open =
+    scenario === "auto-new"
+      ? { op: "open", id, link: hash(link) }
+      : { op: "open", compact: link };
+  await assert.rejects(() =>
+    api({ op: "open", compact: link.slice(0, 25) + "A".repeat(22) }),
+  );
+  await assert.rejects(() =>
+    api({ op: "open", compact: "f".repeat(24) + link.slice(24) }),
+  );
+  await assert.rejects(() => api({ op: "open", compact: link, id }));
   await assert.rejects(() => api({ ...open, link: "0".repeat(64) }));
   await db
     .doc(p.registration)
@@ -565,7 +577,7 @@ async function run(scenario) {
             await route.fulfill({ json: response });
           });
           const url = new URL(
-            spec.buttons[2].linkMo.replace("#{서명키}", id + "." + link),
+            spec.buttons[2].linkMo.replace("#{서명키}", link),
           );
           assert.equal(url.origin, "https://core.archivepilates.com");
           await page.goto(
@@ -621,6 +633,7 @@ async function run(scenario) {
         open,
         spec,
         name: r.memberName,
+        id,
         selected,
         width: scenario.endsWith("mobile") ? 390 : 1366,
         pageDigest: demoPages("instructor", "31-inline-2").map(hash)[1],
