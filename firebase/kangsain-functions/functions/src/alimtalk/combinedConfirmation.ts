@@ -73,8 +73,18 @@ export async function sendCombined({
       vars["#{수업시간}"] === c.payload.lessonTimeText &&
       vars["#{수업구성}"] === c.payload.lessonComposition,
   );
-  const secret = randomBytes(32).toString("hex"),
+  // 52 fixed URL characters + 24 route digits + dot + 22 base64url
+  // characters. The locator is not a credential. Keep 128 independent random bits.
+  const compact = key.slice(4) + "." + randomBytes(16).toString("base64url");
+  const secret = digest(compact),
     attempt = randomBytes(24).toString("hex");
+  const values: Record<string,string> = { ...vars, "#{서명키}": compact };
+  for (const btn of spec.buttons) {
+    for (const raw of [btn.linkMo,btn.linkPc]) {
+      const url = raw.replace(/#\{[^}]+\}/g, k => values[k] || "");
+      guard(url.length <= 100 && /^[\x21-\x7e]+$/.test(url));
+    }
+  }
   windowCheck();
   const reserved = await db.runTransaction(async (tx) => {
     const read = async (path: string) => (await tx.get(db.doc(path))).data();
@@ -229,7 +239,7 @@ export async function sendCombined({
             pfId: channel,
             templateId,
             disableSms: true,
-            variables: { ...vars, "#{서명키}": reserved.id + "." + secret },
+            variables: values,
           },
         },
       ],
@@ -254,7 +264,7 @@ export async function sendCombined({
       result.messageList?.length === 1 &&
       typeof msg?.messageId === "string" &&
       /^[A-Za-z0-9_-]{1,100}$/.test(msg.messageId) &&
-      !msg.messageId.includes(secret) &&
+      !msg.messageId.includes(secret) && !msg.messageId.includes(compact.split(".")[1]) &&
       (!msg.to || msg.to === c.memberPhone) &&
       (!msg.statusCode || /^(2|3|4000$)/.test(String(msg.statusCode)))
     )
