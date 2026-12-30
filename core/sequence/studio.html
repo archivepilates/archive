@@ -402,6 +402,7 @@ function setReaderVisible(visible){
 }
 function leaveReader(){
  if(reader.hidden||$('readerBack').disabled)return;
+ readVersion++;
  $('readerBack').disabled=true;
  readerHost.history.back();
 }

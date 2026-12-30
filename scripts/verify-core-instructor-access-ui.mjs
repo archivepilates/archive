@@ -910,6 +910,26 @@ async function commonSequenceCase(page, frame, name) {
   await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = false; window.__coreFirebaseQA.commonEmpty = true; });
   await frame.locator("#commonRetry").click();
   await frame.getByText("등록된 공통 시퀀스가 없어요.").waitFor();
+  if (mobile) {
+    await frame.locator("#tab-library").click();
+    await page.evaluate(() => { window.__coreFirebaseQA.commonEmpty = false; });
+    await tab.click();
+    await open.waitFor();
+    await armNavigationAccess(page);
+    await failNext("unauthenticated");
+    const prior = await commonCalls();
+    await open.click();
+    await page.waitForFunction(() => window.__coreNavigationGate?.started);
+    // Resolve access within the Back click, before the asynchronous popstate event.
+    await frame.evaluate(() => {
+      document.getElementById("readerBack").click();
+      window.parent.__coreNavigationGate.release();
+    });
+    await viewer.waitFor({ state: "hidden" });
+    await frame.waitForFunction(() => document.activeElement?.matches("#commonLibrary [data-act=open]"));
+    assert.equal(await commonCalls(), prior + 1, "Back cancels the pending detail replay immediately");
+    assert.equal(await frame.locator("#readerContent .finished-sheet").count(), 0);
+  }
   await frame.locator("#tab-write").click();
   assert.deepEqual(await frame.evaluate(() => window.ARCHIVE_TEST.getState()), before);
 }
