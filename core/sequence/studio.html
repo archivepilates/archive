@@ -455,8 +455,9 @@ async function showReader(id){
  }
 }
 async function viewForeignSequence(id){
- if(!reader.hidden)return;
+ if(!reader.hidden||document.querySelector('dialog.sequence-readonly[open]'))return;
  const tab=currentTab, version=commonVersion;
+ const request=++readVersion;
  try{
   if(matchMedia('(max-width: 760px)').matches){
    // Push during the tap, before the read. Only an opaque navigation key leaves memory.
@@ -466,7 +467,7 @@ async function viewForeignSequence(id){
    return showReader(id);
   }
   const content=await savedSequenceHTML(id,tab);
-  if(!reader.hidden||currentTab!==tab||(tab==='common'&&version!==commonVersion))return;
+  if(request!==readVersion||!reader.hidden||currentTab!==tab||(tab==='common'&&version!==commonVersion))return;
   const dialog=document.createElement('dialog');
   dialog.className='sequence-readonly';
   dialog.setAttribute('aria-label','시퀀스 읽기 전용');
@@ -476,7 +477,7 @@ async function viewForeignSequence(id){
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.appendChild(dialog);
   dialog.showModal();
- }catch(error){notify(error.message);}
+ }catch(error){if(request===readVersion&&currentTab===tab)notify(error.message);}
 }
 $('libSearch').oninput=renderLibrary;
 const PROMPT=`아래 시퀀스 메모를 짧은 설문 응답으로 정리해줘.\n\n출력 순서:\n1. 수업명 / 사용 기구 / 수업 목표\n2. WARM UP\n3. MAIN\n4. COOL DOWN\n5. 핵심 큐 3개\n\n각 구간은 동작당 한 줄로:\n동작명 | 간단 설명 | 주요 근육·힘 | 동작 목적\n\n기준:\n- 내가 쓴 순서, 동작 이름, 큐를 보존해줘.\n- 설명은 한 문장, 근육과 목적은 짧게 써줘.\n- 메모에 없는 근육, 세팅, 반복 횟수, 수행법은 추측하지 말고 빈칸으로 둬.\n- 목적도 메모에서 확인할 수 있을 때만 넣어줘.\n- 잘 읽히지 않는 부분은 별도로 확인 질문해줘.\n- 창작한 수업 대신 내 메모를 정리해줘.\n\n내 메모:\n[여기에 직접 작성한 수업 메모를 붙여넣기]`;

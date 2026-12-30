@@ -25,15 +25,24 @@ async function authorMatches(tx: Transaction, uid: string, studioId: string) {
 
 async function listCommon(tx: Transaction, studioId: string) {
   // '*' immediately follows ')' in the title index, including titles with no space after the marker.
-  const result = await tx.get(db.collection("sequenceNotes").orderBy("title")
-    .startAt(prefix).endBefore("(공통*").limit(201)
-    .select("ownerUid", "studioId", "title", "deleted", "teacher", "equipment", "date", "goal", "moveCount", "updatedAt"));
-  if (result.size > 200) throw new AppError("INVALID_ARGUMENT", "공통 시퀀스 조회 범위를 초과했습니다.");
-  const notes = result.docs.map(doc => ({ id: doc.id, note: doc.data() }))
-    .filter(({ id, note }) => shared(note, id, studioId));
-  const owners = [...new Set<string>(notes.map(({ note }) => note.ownerUid))];
-  const allowed = new Set(await Promise.all(owners.map(async uid => await authorMatches(tx, uid, studioId) ? uid : null)));
-  return { notes: notes.filter(({ note }) => allowed.has(note.ownerUid))
+  const pageSize = 100;
+  const query = db.collection("sequenceNotes").orderBy("title").endBefore("(공통*").limit(pageSize)
+    .select("ownerUid", "studioId", "title", "deleted", "teacher", "equipment", "date", "goal", "moveCount", "updatedAt");
+  const notes: { id: string; note: DocumentData }[] = [];
+  const owners = new Map<string, boolean>();
+  let page = await tx.get(query.startAt(prefix));
+  for (;;) {
+    for (const doc of page.docs) {
+      const note = doc.data();
+      if (!shared(note, doc.id, studioId)) continue;
+      if (!owners.has(note.ownerUid)) owners.set(note.ownerUid, await authorMatches(tx, note.ownerUid, studioId));
+      if (owners.get(note.ownerUid)) notes.push({ id: doc.id, note });
+    }
+    if (page.size < pageSize) break;
+    // Include the ID in the cursor, even if the entire page contains identical deleted titles.
+    page = await tx.get(query.startAfter(page.docs[page.size - 1]));
+  }
+  return { notes: notes
     .sort((a, b) => (b.note.updatedAt?.toMillis() || 0) - (a.note.updatedAt?.toMillis() || 0))
     .map(({ id, note }) => ({ id, title: note.title, teacher: text(note.teacher), equipment: text(note.equipment),
       date: text(note.date), goal: text(note.goal), moveCount: note.moveCount })) };
@@ -70,7 +79,7 @@ async function readCommon(tx: Transaction, studioId: string, id: string) {
     }));
   }
   return { state: { id, schema: raw.schema, title: note.title, teacher: text(raw.teacher),
-    equipment: text(raw.equipment), equipmentOther: text(raw.equipmentOther), date: text(raw.date),
+    equipment: text(raw.equipment), equipmentOther: raw.equipment === "기타" ? text(raw.equipmentOther) : "", date: text(raw.date),
     duration: text(raw.duration), goal: text(raw.goal), cues: [0, 1, 2].map(i => text(raw.cues?.[i])), positions, moves } };
 }
 

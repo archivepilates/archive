@@ -667,6 +667,7 @@ function commonFixture(current = staff()) {
   const id = "shared", hash = "a".repeat(64), title = "(공통)기초";
   const asset = { ownerUid: "author", noteId: id, dataUrl: "data:image/jpeg;base64,AQID" };
   const raw = { schema: "archive.sequence.v1", id, title, audience: "hidden", memo: "hidden", source: "hidden",
+    equipment: "체어", equipmentOther: "hidden",
     moves: { warm: [], main: [{ name: "QA 동작", image: hash, positionId: "a", private: "hidden" }], cool: [] },
     positions: { main: [{ id: "a", label: "QA 자세", private: "hidden" }] } };
   const note = { ownerUid: "author", title, deleted: false, moveCount: 1, payload: JSON.stringify(raw) };
@@ -675,12 +676,13 @@ function commonFixture(current = staff()) {
   const reads: string[] = [];
   function collection(path: string) {
     const q = {
-      path, key: "", fields: [] as string[], max: 0, start: "", end: "", owner: "",
+      path, key: "", fields: [] as string[], max: 0, start: "", end: "", owner: "", after: "",
       where(field: string, op: string, value: string) {
         assert.equal(field, "uid"); assert.equal(op, "=="); this.owner = value; return this;
       },
       orderBy(field: string) { assert.equal(field, "title"); return this; },
       startAt(v: string) { this.start = v; return this; },
+      startAfter(doc: { id: string }) { this.after = doc.id; return this; },
       endBefore(v: string) { this.end = v; return this; },
       limit(v: number) { this.max = v; return this; },
       select(...fields: string[]) { this.fields = fields; return this; },
@@ -701,7 +703,10 @@ function commonFixture(current = staff()) {
     assert.equal(q.path, "sequenceNotes");
     if (q.key) return { data: () => notes.get(q.key) };
     assert.ok(!q.fields.includes("payload"));
-    const docs = [...notes].filter(([, n]) => n.title >= q.start && n.title < q.end).slice(0, q.max)
+    const matches = [...notes].filter(([, n]) => n.title >= q.start && n.title < q.end);
+    const offset = q.after ? matches.findIndex(([key]) => key === q.after) + 1 : 0;
+    if (q.after) assert.ok(offset > 0);
+    const docs = matches.slice(offset, offset + q.max)
       .map(([key, n]) => ({ id: key, data: () => Object.fromEntries(q.fields.map(f => [f, n[f]])) }));
     return { docs, size: docs.length };
   } };
@@ -733,6 +738,19 @@ test("common sequences: only explicit current same-studio notes, no private fiel
   assert.doesNotMatch(JSON.stringify(state), /hidden|ownerUid|payload|author|memo|audience/);
   for (let i = 0; i < 102; i++) notes.set("qa" + i, { ...note, title: "(공통) " + i });
   assert.equal((await read(call())).notes.length, 103);
+});
+
+test("common sequences: pages of deleted and unrelated notes never hide a later active note", async () => {
+  const { read, note, notes, raw } = commonFixture();
+  notes.clear();
+  for (let i = 0; i < 201; i++) notes.set("old" + i, { ...note, deleted: true });
+  for (let i = 0; i < 100; i++) notes.set("other" + i, { ...note, ownerUid: "foreign" });
+  notes.set("shared", note);
+  const { notes: visible } = await read(call());
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].id, "shared");
+  note.payload = JSON.stringify({ ...raw, equipment: "기타", equipmentOther: "사용 기구" });
+  assert.equal((await read(call({ id: "shared" }))).state.equipmentOther, "사용 기구");
 });
 
 test("common sequences: recheck removal, title, payload binding, attachments and request shape", async () => {
