@@ -13,9 +13,9 @@ import { makeManifest, assertManifest } from "./release-e261017-classroom.mjs";
 const SITE = "archive-pilates-core";
 const notice = "/signatures/index.html";
 const initialBefore =
-  "54a94d04120118c00ebd0db876be2c6fc9ab18efc1e0791debc412f94abf89e0";
-const initialAfter =
   "8254d8ed699cd44f221b481fd768a18fec64be3d0386195ed4c7d47cf4ccebdf";
+const initialAfter =
+  "60301bf1e1c271652498b0ecf733758471e43dd928b7d9f58762f60e885d293f";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validVersion = (value) =>
   /^sites\/archive-pilates-core\/versions\/[A-Za-z0-9_-]+$/.test(value || "");
