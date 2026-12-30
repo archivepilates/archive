@@ -35,7 +35,7 @@ function fixture(role = 'manager') {
   const state = id => ({ id, title: 'Fixture', teacher: 'Teacher', equipment: '체어', date: '', goal: '', moves: { main: [] } });
   const seed = (id, ownerUid, deleted = false, updatedAt = 1) => records.set(`sequenceNotes/${id}`,
     { ownerUid, deleted, updatedAt, revision: 1, payload: JSON.stringify(state(id)), title: 'Fixture' });
-  return { store: createSequenceStore(runtime, { uid: 'operator' }, { role }), runtime, records, writes, queries, seed, state };
+  return { store: createSequenceStore(runtime, runtime.authClient.currentUser, { role, staffId: 's1', mustChangePassword: false }), runtime, records, writes, queries, seed, state };
 }
 
 test('manager all and own queries retain deleted filter and bounded pagination', async () => {
@@ -102,6 +102,93 @@ test('common lesson reads use only the instructor callable and discard results o
   assert.deepEqual(calls, [{}, { id: 'one' }, { id: 'one' }]);
   assert.deepEqual(f.queries, []);
   assert.deepEqual(f.writes, []);
+});
+
+function recoveryFixture({ failure = 'functions/unauthenticated', persistent = false, change = () => {} } = {}) {
+  const f = fixture('instructor'), calls = [];
+  const session = { role: 'instructor', staffId: 's1', mustChangePassword: false };
+  let first = true;
+  const step = name => change(name, f.runtime.authClient, session);
+  f.runtime.authClient.currentUser.getIdToken = async force => {
+    calls.push(['refresh', force]);
+    step('refresh');
+    return 'synthetic';
+  };
+  f.runtime.httpsCallable = (_, name) => async payload => {
+    calls.push([name, payload]);
+    if (name === 'getCoreAccessSession') {
+      step('access');
+      return { data: session };
+    }
+    assert.equal(name, 'getCoreCommonSequences');
+    if (first || persistent) {
+      first = false;
+      step('failure');
+      throw Object.assign(new Error(failure.slice(10)), { code: failure });
+    }
+    step('response');
+    return { data: payload.id ? { state: payload } : { notes: [{ id: 'one' }] } };
+  };
+  return { ...f, calls };
+}
+
+test('common list and detail retry only the same read once after revalidating access', async () => {
+  for (const id of [undefined, 'one']) {
+    const f = recoveryFixture(), read = ['getCoreCommonSequences', id ? { id } : {}];
+    assert.deepEqual(await f.store.readCommon(id), id ? { state: { id }, readOnly: true } : [{ id: 'one' }]);
+    assert.deepEqual(f.calls, [read, ['refresh', true], ['getCoreAccessSession', {}], read]);
+    assert.deepEqual([f.queries, f.writes], [[], []]);
+  }
+  const f = recoveryFixture({ persistent: true });
+  await assert.rejects(f.store.readCommon(), { code: 'functions/unauthenticated' });
+  assert.equal(f.calls.length, 4);
+  const masked = recoveryFixture({ failure: 'functions/internal' });
+  await masked.store.readCommon();
+  assert.equal(masked.calls.filter(([name]) => name === 'getCoreCommonSequences').length, 2);
+});
+
+test('common recovery stops on auth change, navigation, revocation, or changed staff access', async () => {
+  for (const phase of ['failure', 'refresh', 'access', 'response']) {
+    for (const mutation of ['logout', 'other', 'same-id-new-login', 'leave']) {
+      let current = true;
+      const f = recoveryFixture({ change(step, auth) {
+        if (step !== phase) return;
+        if (mutation === 'leave') current = false;
+        else auth.currentUser = mutation === 'logout' ? null : { uid: mutation === 'other' ? 'other' : 'operator' };
+      } });
+      await assert.rejects(f.store.readCommon('one', () => current));
+      assert.equal(f.calls.length, ['failure', 'refresh', 'access', 'response'].indexOf(phase) + 1);
+    }
+  }
+  for (const changed of [{ role: 'manager' }, { staffId: 's2' }, { mustChangePassword: true }, { mustChangePassword: undefined }]) {
+    const f = recoveryFixture({ change(step, auth, session) { if (step === 'access') Object.assign(session, changed); } });
+    await assert.rejects(f.store.readCommon());
+    assert.equal(f.calls.length, 3);
+  }
+  for (const phase of ['access', 'refresh']) {
+    const f = recoveryFixture({ change(step) { if (step === phase) throw Error('revoked'); } });
+    await assert.rejects(f.store.readCommon());
+    assert.equal(f.calls.length, phase === 'refresh' ? 2 : 3);
+  }
+});
+
+test('authorization denials, business errors and invalid responses are not retried', async () => {
+  for (const failure of ['functions/permission-denied', 'functions/not-found', 'functions/invalid-argument', 'functions/resource-exhausted']) {
+    const f = recoveryFixture({ failure });
+    await assert.rejects(f.store.readCommon(), { code: failure });
+    assert.equal(f.calls.length, 1);
+  }
+  for (const reply of [{ data: {} }, { data: { state: { id: 'other' } } }, new Error('internal')]) {
+    const f = fixture('instructor');
+    let count = 0;
+    f.runtime.httpsCallable = () => async () => {
+      count++;
+      if (reply instanceof Error) throw Object.assign(reply, { code: 'functions/internal', details: { reason: 'server' } });
+      return reply;
+    };
+    await assert.rejects(f.store.readCommon('one'));
+    assert.equal(count, 1);
+  }
 });
 
 test('session swap prevents manager reads and ownership fields never determine access', async () => {

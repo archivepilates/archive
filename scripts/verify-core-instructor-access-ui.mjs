@@ -122,7 +122,12 @@ export function denied(message) {
 const listeners = new Set();
 export const authClient = {
   currentUser: localStorage.getItem("core-ui-user") === fixture.uid
-    ? { uid: fixture.uid, phoneNumber: fixture.phone, email: fixture.email, displayName: fixture.email } : null,
+    ? { uid: fixture.uid, phoneNumber: fixture.phone, email: fixture.email, displayName: fixture.email,
+        async getIdToken(force) {
+          if (!force || fixture.mode !== "instructor" || !state.commonFailures) throw denied("Unexpected refresh");
+          state.commonRefreshes = (state.commonRefreshes || 0) + 1;
+          return "synthetic";
+        } } : null,
 };
 export function changeAuth(user) {
   authClient.currentUser = user;
@@ -317,6 +322,8 @@ function firebaseModule(kind) {
       }
       if (name === "getCoreCommonSequences") {
         if (state.session?.role !== "instructor" || fixture.mustChangePassword || state.commonOffline) throw denied("Unavailable");
+        const failure = state.commonFailures?.shift();
+        if (failure) throw Object.assign(new Error(failure), { code: "functions/" + failure });
         const note = { id: "shared-note", title: "(공통)기본 동작", teacher: "QA B", equipment: "체어", date: "", goal: "QA 목표", moveCount: 1 };
         if (!Object.keys(payload).length) return { data: { notes: state.commonEmpty ? [] : [note] } };
         if (payload.id !== note.id || Object.keys(payload).length !== 1) throw denied("Invalid note");
@@ -842,10 +849,16 @@ async function sequenceChromeLayout(page, frame, name, manager = false) {
 async function commonSequenceCase(page, frame, name) {
   const tab = frame.getByRole("tab", { name: "공통 시퀀스" });
   const before = await frame.evaluate(() => window.ARCHIVE_TEST.getState());
+  const failNext = (...codes) => page.evaluate(codes => { window.__coreFirebaseQA.commonFailures = codes; }, codes);
+  const commonCalls = () => page.evaluate(() => window.__coreFirebaseQA.callables
+    .filter(c => c.name === "getCoreCommonSequences").length);
+  await failNext("unauthenticated");
   await visibleFocus(tab);
   await tab.press("Enter");
   const open = frame.getByRole("button", { name: "(공통)기본 동작 보기" });
   await open.waitFor();
+  assert.equal(await commonCalls(), 2);
+  assert.equal(await page.evaluate(() => window.__coreFirebaseQA.commonRefreshes), 1);
   assert.equal(await frame.locator("#commonLibrary button").count(), 1);
   assert.equal(await frame.getByRole("contentinfo").isVisible(), false);
   assert.equal(await frame.locator('#pickSource option[value="shared-note"]').count(), 0);
@@ -856,26 +869,67 @@ async function commonSequenceCase(page, frame, name) {
   await search.fill("없는 수업");
   await frame.getByText("검색 결과가 없어요.").waitFor();
   await search.fill("체어");
+  await failNext("internal");
   await open.click();
   const mobile = await frame.evaluate(() => matchMedia("(max-width:760px)").matches);
   const viewer = frame.locator(mobile ? "#sequenceReader" : "dialog.sequence-readonly");
   await viewer.getByText("QA 호흡").waitFor();
+  assert.equal(await commonCalls(), 4);
+  assert.equal(await page.evaluate(() => window.__coreFirebaseQA.commonRefreshes), 1);
   await viewer.getByText("QA 동작").click();
   await viewer.getByText("QA 설명").waitFor();
   assert.equal(await viewer.getByText("수업 후 메모").count(), 0);
   assert.equal(await viewer.locator("input,textarea,[contenteditable]").count(), 0);
   await viewer.getByRole("button", { name: mobile ? "목록으로" : "시퀀스 보기 닫기" }).click();
   await viewer.waitFor({ state: "hidden" });
+  if (mobile) await frame.waitForFunction(() => document.activeElement?.matches("#commonLibrary [data-act=open]"));
   assert.equal(await search.inputValue(), "체어");
-  await search.fill("");
+  await search.click();
+  await search.selectText();
+  await search.press("Backspace");
+  assert.equal(await search.inputValue(), "");
   await frame.locator("#tab-library").click();
   assert.equal(await frame.locator("#commonLibrary button").count(), 0);
-  await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = true; });
+  await failNext("unauthenticated");
+  await armNavigationAccess(page);
+  await tab.click();
+  await page.waitForFunction(() => window.__coreNavigationGate?.started);
+  await frame.locator("#tab-library").click();
+  await page.evaluate(() => window.__coreNavigationGate.release());
+  await page.waitForFunction(() => window.__coreFirebaseQA.callables.at(-1)?.resolved === true);
+  assert.equal(await commonCalls(), 5, "Leaving the tab cancels the replay");
+  assert.equal(await frame.locator("#commonLibrary button").count(), 0);
+  await failNext("unauthenticated", "unauthenticated");
   await tab.click();
   await frame.locator("#commonRetry").waitFor();
+  assert.equal(await commonCalls(), 7);
+  await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = true; });
+  await frame.locator("#commonRetry").click();
+  await frame.locator("#commonRetry").waitFor();
+  assert.equal(await commonCalls(), 8, "Permission denied must not trigger automatic recovery");
   await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = false; window.__coreFirebaseQA.commonEmpty = true; });
   await frame.locator("#commonRetry").click();
   await frame.getByText("등록된 공통 시퀀스가 없어요.").waitFor();
+  if (mobile) {
+    await frame.locator("#tab-library").click();
+    await page.evaluate(() => { window.__coreFirebaseQA.commonEmpty = false; });
+    await tab.click();
+    await open.waitFor();
+    await armNavigationAccess(page);
+    await failNext("unauthenticated");
+    const prior = await commonCalls();
+    await open.click();
+    await page.waitForFunction(() => window.__coreNavigationGate?.started);
+    // Resolve access within the Back click, before the asynchronous popstate event.
+    await frame.evaluate(() => {
+      document.getElementById("readerBack").click();
+      window.parent.__coreNavigationGate.release();
+    });
+    await viewer.waitFor({ state: "hidden" });
+    await frame.waitForFunction(() => document.activeElement?.matches("#commonLibrary [data-act=open]"));
+    assert.equal(await commonCalls(), prior + 1, "Back cancels the pending detail replay immediately");
+    assert.equal(await frame.locator("#readerContent .finished-sheet").count(), 0);
+  }
   await frame.locator("#tab-write").click();
   assert.deepEqual(await frame.evaluate(() => window.ARCHIVE_TEST.getState()), before);
 }

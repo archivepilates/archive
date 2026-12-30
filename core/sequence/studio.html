@@ -361,7 +361,7 @@ async function loadCommon(){
  const version=commonVersion;
  $('commonStatus').textContent='공통 시퀀스를 불러오는 중입니다.';
  try{
-  const rows=await cloud.readCommon();
+  const rows=await cloud.readCommon(undefined,()=>version===commonVersion&&currentTab==='common');
   if(version!==commonVersion)return;
   commonRows=rows;
   renderCommon();
@@ -402,6 +402,7 @@ function setReaderVisible(visible){
 }
 function leaveReader(){
  if(reader.hidden||$('readerBack').disabled)return;
+ readVersion++;
  $('readerBack').disabled=true;
  readerHost.history.back();
 }
@@ -428,17 +429,21 @@ function restoreReader(event){
 }
 readerHost.addEventListener('popstate',restoreReader);
 window.addEventListener('pagehide',()=>{
+ readVersion++;
+ clearCommon();
  readerHost.removeEventListener('popstate',restoreReader);
  if(!reader.hidden)setReaderVisible(false);
 });
-async function savedSequenceHTML(id,tab){
- const loaded=tab==='common'?await cloud.readCommon(id):await cloud.get(id);
+async function savedSequenceHTML(id,tab,isCurrent){
+ const loaded=tab==='common'?await cloud.readCommon(id,isCurrent):await cloud.get(id);
  if(!loaded)throw Error('노트를 찾지 못했습니다.');
  await fontsReady;
  return finishedHTML(validState(loaded.state),'saved-finished',tab==='common');
 }
 async function showReader(id){
  const version=++readVersion;
+ const tab=readerEntry.tab, list=commonVersion;
+ const isCurrent=()=>version===readVersion&&currentTab===tab&&(tab!=='common'||list===commonVersion);
  readerEntry.scroll=window.scrollY;
  $('readerStatus').textContent='시퀀스를 불러오는 중입니다.';
  $('readerBack').disabled=false;
@@ -446,18 +451,19 @@ async function showReader(id){
  window.scrollTo({top:0,behavior:'instant'});
  $('readerBack').focus({preventScroll:true});
  try{
-  const content=await savedSequenceHTML(id,readerEntry.tab);
-  if(version!==readVersion)return;
+  const content=await savedSequenceHTML(id,tab,isCurrent);
+  if(!isCurrent())return;
   $('readerContent').innerHTML=content;
   $('readerStatus').textContent='';
  }catch(error){
-  if(version===readVersion)$('readerStatus').textContent=error.message;
+  if(isCurrent())$('readerStatus').textContent=tab==='common'?'목록으로 돌아가 다시 열어 주세요.':error.message;
  }
 }
 async function viewForeignSequence(id){
  if(!reader.hidden||document.querySelector('dialog.sequence-readonly[open]'))return;
  const tab=currentTab, version=commonVersion;
  const request=++readVersion;
+ const isCurrent=()=>request===readVersion&&reader.hidden&&currentTab===tab&&(tab!=='common'||version===commonVersion);
  try{
   if(matchMedia('(max-width: 760px)').matches){
    // Push during the tap, before the read. Only an opaque navigation key leaves memory.
@@ -466,8 +472,8 @@ async function viewForeignSequence(id){
    readerEntry={id,key,tab};
    return showReader(id);
   }
-  const content=await savedSequenceHTML(id,tab);
-  if(request!==readVersion||!reader.hidden||currentTab!==tab||(tab==='common'&&version!==commonVersion))return;
+  const content=await savedSequenceHTML(id,tab,isCurrent);
+  if(!isCurrent())return;
   const dialog=document.createElement('dialog');
   dialog.className='sequence-readonly';
   dialog.setAttribute('aria-label','시퀀스 읽기 전용');
@@ -477,7 +483,7 @@ async function viewForeignSequence(id){
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.appendChild(dialog);
   dialog.showModal();
- }catch(error){if(request===readVersion&&currentTab===tab)notify(error.message);}
+ }catch(error){if(isCurrent())notify(tab==='common'?'공통 시퀀스를 다시 열어 주세요.':error.message);}
 }
 $('libSearch').oninput=renderLibrary;
 const PROMPT=`아래 시퀀스 메모를 짧은 설문 응답으로 정리해줘.\n\n출력 순서:\n1. 수업명 / 사용 기구 / 수업 목표\n2. WARM UP\n3. MAIN\n4. COOL DOWN\n5. 핵심 큐 3개\n\n각 구간은 동작당 한 줄로:\n동작명 | 간단 설명 | 주요 근육·힘 | 동작 목적\n\n기준:\n- 내가 쓴 순서, 동작 이름, 큐를 보존해줘.\n- 설명은 한 문장, 근육과 목적은 짧게 써줘.\n- 메모에 없는 근육, 세팅, 반복 횟수, 수행법은 추측하지 말고 빈칸으로 둬.\n- 목적도 메모에서 확인할 수 있을 때만 넣어줘.\n- 잘 읽히지 않는 부분은 별도로 확인 질문해줘.\n- 창작한 수업 대신 내 메모를 정리해줘.\n\n내 메모:\n[여기에 직접 작성한 수업 메모를 붙여넣기]`;

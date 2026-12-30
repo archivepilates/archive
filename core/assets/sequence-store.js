@@ -69,14 +69,41 @@ export function createSequenceStore(runtime, user, access = {}) {
     }));
     return { state, revision: data.revision, readOnly: data.ownerUid !== user.uid };
   }
-  async function readCommon(id) {
-    assertSession();
+  async function readCommon(id, isCurrent = () => true) {
+    const assertCurrent = () => {
+      assertSession();
+      if (!isCurrent() || runtime.authClient?.currentUser !== user) {
+        throw Object.assign(Error('이전 조회가 취소되었습니다.'), { code: 'permission-denied' });
+      }
+    };
+    assertCurrent();
     if (access.role !== 'instructor' || (id !== undefined && (typeof id !== 'string' || !safeId.test(id)))) {
       throw Object.assign(Error('강사 전용 조회입니다.'), { code: 'permission-denied' });
     }
     const call = runtime.httpsCallable(runtime.functionsClient, 'getCoreCommonSequences');
-    const { data } = await call(id === undefined ? {} : { id });
-    assertSession();
+    const payload = id === undefined ? {} : { id };
+    let response;
+    try {
+      response = await call(payload);
+    } catch (error) {
+      assertCurrent();
+      // A gateway 401 without CORS headers appears as a bare 'internal' in the web SDK.
+      const unauthenticated = error?.code === 'functions/unauthenticated';
+      const opaque = error?.code === 'functions/internal' && error.message === 'internal' && error.details === undefined;
+      if ((!unauthenticated && !opaque) || !access.staffId || access.mustChangePassword !== false) throw error;
+      if (unauthenticated) {
+        await user.getIdToken(true);
+        assertCurrent();
+      }
+      const { data: fresh } = await runtime.httpsCallable(runtime.functionsClient, 'getCoreAccessSession')({});
+      assertCurrent();
+      if (fresh?.role !== 'instructor' || fresh.staffId !== access.staffId || fresh.mustChangePassword !== false) {
+        throw Object.assign(Error('강사 접근 정보를 다시 확인하세요.'), { code: 'permission-denied' });
+      }
+      response = await call(payload);
+    }
+    assertCurrent();
+    const { data } = response;
     if (id === undefined && Array.isArray(data?.notes)) return data.notes;
     if (id !== undefined && data?.state?.id === id) return { state: data.state, readOnly: true };
     throw Error('공통 시퀀스를 확인할 수 없습니다.');
