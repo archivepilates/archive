@@ -84,6 +84,26 @@ test('instructor foreign get remains blocked and manager rejects mismatched atta
   await assert.rejects(m.store.get('foreign'), /첨부 이미지/);
 });
 
+test('common lesson reads use only the instructor callable and discard results on session change', async () => {
+  const f = fixture('instructor');
+  assert.equal(fixture('manager').store.readCommon, undefined);
+  const calls = [];
+  f.runtime.httpsCallable = (_, name) => async data => {
+    assert.equal(name, 'getCoreCommonSequences');
+    calls.push(data);
+    return { data: data.id ? { state: { id: data.id } } : { notes: [{ id: 'one' }] } };
+  };
+  assert.deepEqual(await f.store.readCommon(), [{ id: 'one' }]);
+  assert.equal((await f.store.readCommon('one')).readOnly, true);
+  await assert.rejects(f.store.readCommon('../invalid'));
+  const pending = f.store.readCommon('one');
+  f.runtime.authClient.currentUser = null;
+  await assert.rejects(pending, { code: 'permission-denied' });
+  assert.deepEqual(calls, [{}, { id: 'one' }, { id: 'one' }]);
+  assert.deepEqual(f.queries, []);
+  assert.deepEqual(f.writes, []);
+});
+
 test('session swap prevents manager reads and ownership fields never determine access', async () => {
   const f = fixture(); f.seed('foreign', 'teacher');
   f.runtime.authClient.currentUser = { uid: 'someone-else' };

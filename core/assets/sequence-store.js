@@ -69,6 +69,18 @@ export function createSequenceStore(runtime, user, access = {}) {
     }));
     return { state, revision: data.revision, readOnly: data.ownerUid !== user.uid };
   }
+  async function readCommon(id) {
+    assertSession();
+    if (access.role !== 'instructor' || (id !== undefined && (typeof id !== 'string' || !safeId.test(id)))) {
+      throw Object.assign(Error('강사 전용 조회입니다.'), { code: 'permission-denied' });
+    }
+    const call = runtime.httpsCallable(runtime.functionsClient, 'getCoreCommonSequences');
+    const { data } = await call(id === undefined ? {} : { id });
+    assertSession();
+    if (id === undefined && Array.isArray(data?.notes)) return data.notes;
+    if (id !== undefined && data?.state?.id === id) return { state: data.state, readOnly: true };
+    throw Error('공통 시퀀스를 확인할 수 없습니다.');
+  }
   async function save(input, revision) {
     assertSession();
     const state = copy(input);
@@ -161,5 +173,7 @@ export function createSequenceStore(runtime, user, access = {}) {
       next(snapshot.exists() ? snapshot.data() : { deleted: true, revision: Infinity });
     }, error);
   }
-  return { get, save, remove, cleanupImages, list, subscribe, watch, canReadAll, compressImage: compressSequenceImage, uid: user.uid };
+  return { get, save, remove, cleanupImages, list, subscribe, watch, canReadAll,
+    ...(access.role === 'instructor' ? { readCommon } : {}),
+    compressImage: compressSequenceImage, uid: user.uid };
 }

@@ -107,6 +107,7 @@
         "getStudioMateReferralDashboard",
         "completeCoreFirstLogin",
         "getCoreInstructorWorkspace",
+        "getCoreCommonSequences",
         "loginStaffWithPin",
         "setupStaffPinWithTempCode",
         "submitBookingAttendance",

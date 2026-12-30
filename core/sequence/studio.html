@@ -22,14 +22,27 @@
   <link rel="stylesheet" href="../assets/core-desk-theme.css?v=20261207-a41" media="screen" />
   <link rel="stylesheet" href="./archive-editor.css?v=20261217-archive" media="screen" />
 <link rel="stylesheet" href="./archive-finished.css?v=20261220-reader" media="screen" />
+<style>
+ body[data-view="common"] .bottombar, #tab-common[hidden], #commonRetry[hidden], #sharedTitle[hidden] { display:none }
+ #view-common .record h3, #view-common .record p { overflow-wrap:anywhere }
+ #view-common .record .btn { min-width:64px; min-height:44px }
+ #view-common .record-actions { grid-template-columns:1fr }
+ #commonStatus:not(:empty) { margin:1rem 0; color:var(--muted) }
+ #sharedTitle { display:block; color:var(--accent); font-weight:700; margin-top:.5rem }
+ @media (max-width:480px) {
+  .tabs:has(#tab-common:not([hidden])) { padding:0 4px; justify-content:space-evenly }
+  .tabs:has(#tab-common:not([hidden])) button { padding:12px 4px; min-width:44px; white-space:nowrap }
+  .tabs:has(#tab-common:not([hidden])) .tab-count { display:none }
+ }
+</style>
 </head>
 <body>
 <header class="top"><div class="sequence-mast"><strong class="sequence-wordmark">ARCHIVE</strong><h1>시퀀스 노트</h1></div><div class="top-right"><span id="saveStatus" class="status" role="status">연결 중</span><button class="btn sm" id="newBtn">새 시퀀스</button><details class="tool-menu"><summary class="btn subtle" aria-label="시퀀스 도구" title="시퀀스 도구"><span data-note-icon="settings-2"></span></summary><div class="tool-options"><button class="btn" id="sampleBtn">체어 예시 불러오기</button><button class="btn" id="aiBtn">AI 정리 요청문</button><button class="btn" id="helpBtn">도움말·라이선스</button></div></details></div></header>
 <div id="cloudRecovery" hidden role="alert" style="padding:12px"><button class="btn sm" id="retryCloud">저장 재시도</button> <button class="btn sm" id="backupDraft">작성 내용 백업</button> <button class="btn sm" id="latestCloud">최신 기록 열기</button> <button class="btn sm" id="copyCloud">사본으로 저장</button></div>
-<nav class="tabs" aria-label="작업 화면" role="tablist"><button id="tab-write" role="tab" aria-selected="true" aria-controls="view-write" data-tab="write">작성</button><button id="tab-preview" role="tab" aria-selected="false" aria-controls="view-preview" data-tab="preview">미리보기</button><button id="tab-library" role="tab" aria-selected="false" aria-controls="view-library" data-tab="library">내 시퀀스<span class="tab-count" id="libCount">0</span></button></nav>
+<nav class="tabs" aria-label="작업 화면" role="tablist"><button id="tab-write" role="tab" aria-selected="true" aria-controls="view-write" data-tab="write">작성</button><button id="tab-preview" role="tab" aria-selected="false" aria-controls="view-preview" data-tab="preview">미리보기</button><button id="tab-library" role="tab" aria-selected="false" aria-controls="view-library" data-tab="library">내 시퀀스<span class="tab-count" id="libCount">0</span></button><button id="tab-common" role="tab" aria-label="공통 시퀀스" aria-selected="false" aria-controls="view-common" data-tab="common" hidden>공통</button></nav>
 <main class="mainwrap">
 <div id="view-write" class="view active" role="tabpanel" aria-labelledby="tab-write"><div class="builder"><form id="survey" autocomplete="off">
-<section class="q"><div class="qhead"><span class="qno">1</span><h2>수업 정보</h2></div><div class="grid2"><div><label for="title">수업명</label><input id="title" maxlength="70" placeholder="체어 · 흉추 가동성" data-field="title"></div><div><label for="teacher">작성 강사</label><input id="teacher" maxlength="30" placeholder="강사명" data-field="teacher"></div></div><div class="field"><label>사용 기구</label><div id="equipmentChips" class="chips" aria-label="사용 기구"></div><input id="equipmentOther" class="hidden field" maxlength="35" placeholder="기구 이름" aria-label="기타 기구명" data-field="equipmentOther"></div><details class="extra"><summary>수업일·시간·대상</summary><div class="grid3 field"><div><label for="date">수업일</label><input type="date" id="date" data-field="date"></div><div><label for="duration">수업 시간</label><input type="number" id="duration" min="1" max="240" placeholder="분" data-field="duration"></div><div><label for="audience">회원 대상</label><input id="audience" maxlength="50" placeholder="초중급 그룹" data-field="audience"></div></div></details></section>
+<section class="q"><div class="qhead"><span class="qno">1</span><h2>수업 정보</h2></div><div class="grid2"><div><label for="title">수업명</label><input id="title" maxlength="70" placeholder="체어 · 흉추 가동성" data-field="title" aria-describedby="sharedTitle"><small id="sharedTitle" role="status" hidden>저장 시 같은 센터 강사에게 공통으로 표시됩니다.</small></div><div><label for="teacher">작성 강사</label><input id="teacher" maxlength="30" placeholder="강사명" data-field="teacher"></div></div><div class="field"><label>사용 기구</label><div id="equipmentChips" class="chips" aria-label="사용 기구"></div><input id="equipmentOther" class="hidden field" maxlength="35" placeholder="기구 이름" aria-label="기타 기구명" data-field="equipmentOther"></div><details class="extra"><summary>수업일·시간·대상</summary><div class="grid3 field"><div><label for="date">수업일</label><input type="date" id="date" data-field="date"></div><div><label for="duration">수업 시간</label><input type="number" id="duration" min="1" max="240" placeholder="분" data-field="duration"></div><div><label for="audience">회원 대상</label><input id="audience" maxlength="50" placeholder="초중급 그룹" data-field="audience"></div></div></details></section>
 <section class="q"><div class="qhead"><span class="qno">2</span><h2>수업 목표</h2></div><label for="goal" class="sr-only">수업 목표</label><textarea id="goal" data-field="goal" maxlength="180" placeholder="하지 지지를 유지하며 흉추의 굴곡·신전·회전 경험하기"></textarea></section>
 <section class="q"><div class="qhead"><span class="qno">3</span><h2>동작 구성</h2></div><nav id="stageLinks" class="stage-links" aria-label="동작 구성 구간 바로가기"></nav><div id="stages"></div><div id="sourceLabel" class="source-box hidden"></div></section>
 <section class="q"><div class="qhead"><span class="qno">4</span><h2>핵심 큐</h2></div><div class="cue-row"><span>01</span><input aria-label="핵심 큐 1" id="cue0" data-cue="0" maxlength="65" placeholder="명치를 뒤로 보내요."></div><div class="cue-row"><span>02</span><input aria-label="핵심 큐 2" id="cue1" data-cue="1" maxlength="65" placeholder="등힘으로 지지면을 밀어요."></div><div class="cue-row"><span>03</span><input aria-label="핵심 큐 3" id="cue2" data-cue="2" maxlength="65" placeholder="복부힘으로 끌어와요."></div></section>
@@ -37,6 +50,13 @@
 </form></div></div>
 <div id="view-preview" class="view" role="tabpanel" aria-labelledby="tab-preview"><div class="preview-tools"><div class="preview-info"><span id="previewCount"></span><span>완성본</span></div><div class="preview-actions"><button class="btn" id="backEdit">수정</button><button class="btn main" id="pdfBtn">PDF 만들기</button></div></div><div id="previewNotice"></div><div id="pdfReady" class="export-ready"><b>PDF 준비 완료</b><div class="chips field"><a class="btn main" id="downloadPdf">PDF 저장</a><button class="btn" id="sharePdf">PDF 공유</button></div></div><div class="sequence-finished" id="finishedPreview"></div><details class="finished-proof"><summary>4:3 출력 미리보기</summary><div class="paper-stack" id="preview"></div></details><div class="exportbar"><button class="btn" id="saveRecord">내 시퀀스에 저장</button><details class="library-advanced"><summary data-testid="sequence-file-tools">파일·인쇄</summary><div class="maintenance-actions"><button class="btn" id="exportAnswer">응답 파일 저장 (.json)</button><button class="btn subtle" id="printBtn">인쇄</button></div></details></div></div>
 <div id="view-library" class="view" role="tabpanel" aria-labelledby="tab-library"><div class="preview-tools"><h2>저장한 시퀀스</h2><button class="btn main" id="newLib">새 시퀀스 만들기</button></div><div class="library-tools"><select id="libraryScope" aria-label="시퀀스 조회 범위" hidden><option value="all">전체 강사</option><option value="mine">내 시퀀스</option></select><input type="search" id="libSearch" aria-label="저장된 시퀀스 검색" placeholder="수업명, 강사, 기구, 동작명 검색"><details class="library-advanced"><summary data-testid="sequence-library-tools">불러오기·백업</summary><div class="maintenance-actions"><button class="btn" id="importBtn">응답 불러오기</button><button class="btn" id="backupBtn">최근 기록 백업</button><button class="btn" id="importLegacy">이전 브라우저 기록 가져오기</button></div></details></div><div id="library"></div><button class="btn" id="libraryMore" hidden>더 보기</button><button class="btn" id="libraryRetry" hidden>목록 다시 확인</button></div>
+<div id="view-common" class="view" role="tabpanel" aria-labelledby="tab-common">
+ <div class="preview-tools"><h2>공통 시퀀스</h2></div>
+ <input type="search" id="commonSearch" aria-label="공통 시퀀스 검색" placeholder="수업명, 강사, 기구 검색">
+ <p id="commonStatus" role="status"></p>
+ <div id="commonLibrary"></div>
+ <button type="button" class="btn" id="commonRetry" hidden>목록 다시 확인</button>
+</div>
 </main>
 <main id="sequenceReader" aria-label="시퀀스 읽기 전용" hidden>
   <div class="reader-bar">
@@ -106,7 +126,7 @@ async function saveDraft(){clearTimeout(savingTimer);savingTimer=null;if(savePro
  savePromise=(async()=>{try{const next=await cloud.save(snapshot,expected);if(state.id===snapshot.id){revision=next;cloudDirty=editVersion!==version;storageOK=true;setSaveStatus(cloudDirty?'pending':'saved',cloudDirty?'변경사항 저장 대기':'Firestore 저장 완료');$('cloudRecovery').hidden=true;}return true;}catch(error){saveError(error);return false;}})();
  const ok=await savePromise;savePromise=null;if(ok){const remote=deferredRemote;deferredRemote=null;watchCurrent();if(remote)remoteChanged(remote);if(cloudDirty)persist(false);}return ok;
 }
-function persist(changed=true){dirtyPdf=true;$('pdfReady').style.display='none';if(changed){cloudDirty=true;editVersion++;}setSaveStatus(cloudConflict?'error':'pending',cloudConflict?'다른 기기에서 변경됨':'변경사항 저장 대기');clearTimeout(savingTimer);savingTimer=setTimeout(()=>{saveDraft();updateStats();},2500);}
+function persist(changed=true){$('sharedTitle').hidden=!state.title.startsWith('(공통)');dirtyPdf=true;$('pdfReady').style.display='none';if(changed){cloudDirty=true;editVersion++;}setSaveStatus(cloudConflict?'error':'pending',cloudConflict?'다른 기기에서 변경됨':'변경사항 저장 대기');clearTimeout(savingTimer);savingTimer=setTimeout(()=>{saveDraft();updateStats();},2500);}
 async function flushCurrent(){if(!hasContent()&&!cloudDirty)return true;do{if(!(await saveDraft()))return false;}while(cloudDirty);return true;}
 window.archiveSequenceNavigation={prepare:flushCurrent};
 function resetEditor(next,nextRevision=0){const clean=validState(next);clearTimeout(savingTimer);savingTimer=null;unwatch?.();unwatch=null;watchedId=null;deferredRemote=null;state=clean;pickVersion++;if($('pickDialog').open)$('pickDialog').close();if($('positionDialog').open)$('positionDialog').close();for(const {key} of STAGES){const el=$('bulk-'+key);if(el){el.value='';el.closest('details').open=false;}}revision=nextRevision;cloudDirty=false;cloudConflict=false;storageOK=true;editVersion++;imageTarget=null;dirtyPdf=true;pdfBlob=null;if(pdfURL)URL.revokeObjectURL(pdfURL);pdfURL='';pdfName='';pages=[];$('pdfReady').style.display='none';$('preview').innerHTML='';$('finishedPreview').innerHTML='';$('preview').closest('details').open=false;$('previewNotice').replaceChildren();$('previewCount').textContent='';$('printPages').innerHTML='';renderFields();$('cloudRecovery').hidden=true;setSaveStatus(revision?'saved':'idle',revision?'Firestore 저장 완료':'새 시퀀스');watchCurrent();}
@@ -119,12 +139,12 @@ function setLibrary(rows,lastPage){library=rows.filter(d=>!d.deleted);moreAvaila
 function applyLibrary(rows){pendingLibraryRows=rows;if(!loadingLibrary)void refreshLoadedLibrary();}
 async function refreshLoadedLibrary(){if(loadingLibrary||!pendingLibraryRows)return;loadingLibrary=true;libraryReadFailed=false;let attemptedHead;renderLibrary();try{while(pendingLibraryRows){const generation=libraryGeneration,scope=libraryScope(),head=pendingLibraryRows;attemptedHead=head;pendingLibraryRows=null;let page=head,rows=[...head];for(let i=1;i<loadedPages&&page.length===100;i++){page=await cloud.list(scope,page.at(-1));rows.push(...page);}if(generation===libraryGeneration&&!pendingLibraryRows)setLibrary([...new Map(rows.map(row=>[row.id,row])).values()],page);}}catch(error){pendingLibraryRows||=attemptedHead;libraryReadFailed=true;notify(error.message);}finally{loadingLibrary=false;renderLibrary();}}
 async function loadLibrary(){const generation=++libraryGeneration,scope=libraryScope();unsubscribe?.();unsubscribe=null;pendingLibraryRows=null;loadedPages=1;library=[];moreAvailable=false;libraryReadFailed=false;loadingLibrary=true;renderLibrary();$('libraryScope').disabled=true;try{const rows=await cloud.list(scope);if(generation!==libraryGeneration)return;setLibrary(rows,rows);unsubscribe=cloud.subscribe(rows=>{if(generation===libraryGeneration)applyLibrary(rows);},error=>{libraryReadFailed=true;renderLibrary();notify(error.message);},scope);}catch(error){libraryReadFailed=true;throw error;}finally{loadingLibrary=false;$('libraryScope').disabled=false;renderLibrary();if(pendingLibraryRows)void refreshLoadedLibrary();}}
-async function startCloud(){document.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);setSaveStatus('pending','Firestore 연결 중');try{await loadLibrary();cloudReady=true;setSaveStatus('idle','새 시퀀스');document.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=false);$('libraryScope').hidden=!cloud.canReadAll;if(cloud.canReadAll)$('tab-library').firstChild.textContent='시퀀스';updateStats();renderLibrary();}catch(error){saveError(error);$('retryCloud').disabled=false;$('importLegacy').disabled=false;}}
+async function startCloud(){document.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);setSaveStatus('pending','Firestore 연결 중');try{await loadLibrary();cloudReady=true;setSaveStatus('idle','새 시퀀스');document.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=false);$('libraryScope').hidden=!cloud.canReadAll;$('tab-common').hidden=!cloud.readCommon;if(cloud.canReadAll)$('tab-library').firstChild.textContent='시퀀스';updateStats();renderLibrary();}catch(error){saveError(error);$('retryCloud').disabled=false;$('importLegacy').disabled=false;}}
 $('libraryScope').onchange=()=>loadLibrary().catch(error=>{library=[];renderLibrary();notify(error.message);});
 $('libraryRetry').onclick=()=>!cloudReady?startCloud():pendingLibraryRows?refreshLoadedLibrary():loadLibrary().catch(error=>notify(error.message));
 $('libraryMore').onclick=async()=>{if(loadingLibrary||!moreAvailable||!library.length)return;loadingLibrary=true;const generation=libraryGeneration;renderLibrary();try{const rows=await cloud.list(libraryScope(),library.at(-1));if(generation!==libraryGeneration)return;loadedPages++;const ids=new Set(library.map(d=>d.id));library.push(...rows.filter(d=>!ids.has(d.id)));moreAvailable=rows.length===100;updateStats();}catch(error){notify(error.message);}finally{loadingLibrary=false;renderLibrary();if(pendingLibraryRows)void refreshLoadedLibrary();}};
 function updateStats(){const n=STAGES.reduce((a,s)=>a+state.moves[s.key].length,0);$('bottomSummary').textContent=`${n}개 동작`;$('libCount').textContent=library.length;}
-function renderFields(){for(const el of document.querySelectorAll('[data-field]')){const f=el.dataset.field;if(el.type==='checkbox')el.checked=!!state[f];else el.value=state[f]??'';}for(let i=0;i<3;i++)$('cue'+i).value=state.cues[i]||'';renderEquip();renderStages();updateStats();$('sourceLabel').classList.toggle('hidden',!state.source);$('sourceLabel').textContent=state.source?'출처: '+state.source:'';}
+function renderFields(){for(const el of document.querySelectorAll('[data-field]')){const f=el.dataset.field;if(el.type==='checkbox')el.checked=!!state[f];else el.value=state[f]??'';}for(let i=0;i<3;i++)$('cue'+i).value=state.cues[i]||'';$('sharedTitle').hidden=!state.title.startsWith('(공통)');renderEquip();renderStages();updateStats();$('sourceLabel').classList.toggle('hidden',!state.source);$('sourceLabel').textContent=state.source?'출처: '+state.source:'';}
 function renderEquip(){const list=['체어','캐딜락','바렐','리포머','매트','기타'];$('equipmentChips').innerHTML=list.map(x=>`<button type="button" class="chip ${state.equipment===x?'on':''}" data-equip="${x}" aria-pressed="${state.equipment===x}">${x}</button>`).join('');$('equipmentOther').classList.toggle('hidden',state.equipment!=='기타');}
 function moveHTML(move,s,i,moveOptions){return `<details class="move" data-id="${esc(move.id)}" data-stage="${s}"><summary><span class="move-no">${String(i+1).padStart(2,'0')}</span><span class="move-summary"><strong>${esc(move.name||'새 동작 이름을 입력하세요')}</strong><small>${esc(move.description||'이름 · 설명 · 근육 · 목적 입력')}</small></span><span class="editflag">수정 +</span></summary><div class="move-body"><div class="field"><label for="n-${move.id}">동작명</label><input id="n-${move.id}" data-prop="name" maxlength="80" value="${esc(move.name)}" placeholder="예: 롤백 + 트위스트"></div><div class="field"><label for="d-${move.id}">간단한 동작 설명</label><input id="d-${move.id}" data-prop="description" maxlength="160" value="${esc(move.description)}" placeholder="예: 롤백 후 한쪽으로 회전"></div><div class="grid2"><div class="field"><label for="mu-${move.id}">주요 근육 · 힘</label><input id="mu-${move.id}" data-prop="muscles" maxlength="80" value="${esc(move.muscles)}" placeholder="예: 복부 · 복사근 / 모르겠으면 공란"></div><div class="field"><label for="p-${move.id}">동작 목적</label><input id="p-${move.id}" data-prop="purpose" maxlength="120" value="${esc(move.purpose)}" placeholder="예: 흉추 굴곡·회전"></div></div><div class="field"><label for="position-of-${move.id}">동작의 포지션</label><select id="position-of-${move.id}" data-move-position>${moveOptions}</select></div><div class="move-actions"><button type="button" class="btn sm" data-action="up" aria-label="동작 위로 이동">↑</button><button type="button" class="btn sm" data-action="down" aria-label="동작 아래로 이동">↓</button><button type="button" class="btn sm" data-action="image">스케치·사진 ${move.image?'바꾸기':'첨부'}</button>${move.image?`<img class="photo-thumb" src="${move.image}" alt="첨부한 동작 그림"><button type="button" class="btn sm" data-action="removeImage">그림 삭제</button>`:''}<button type="button" class="btn sm danger delete" data-action="delete">동작 삭제</button></div></div></details>`;}
 function renderStages(openId){
@@ -263,7 +283,7 @@ $('survey').addEventListener('click',e=>{
 async function showPick(){const version=++pickVersion,noteId=state.id,stage=pickStage,position=pickPosition;try{const source=$('pickSource').value==='sample'?null:await cloud.get($('pickSource').value);if(version!==pickVersion||noteId!==state.id)return;const entries=source?STAGES.flatMap(s=>source.state.moves[s.key]):STAGES.flatMap(s=>SAMPLE.moves[s.key]);$('pickList').innerHTML='';entries.forEach(x=>{const row=document.createElement('div');row.className='librarypick';row.innerHTML=`<div><b>${esc(x.name)}</b><p>${esc(x.description)}</p></div><button class="btn sm">가져오기</button>`;row.querySelector('button').onclick=()=>{if(version!==pickVersion||noteId!==state.id)return;if(state.moves[stage].length>=30)return notify('구간별 최대 30개예요.');if(position&&!state.positions[stage].some(g=>g.id===position))return notify('포지션이 바뀌었어요. 다시 선택해주세요.');const a={...clone(x),id:uid()};delete a.positionId;if(position)a.positionId=position;state.moves[stage].push(a);positions.sync(state,stage);renderStages(a.id);persist();$('pickDialog').close();};$('pickList').appendChild(row);});if(!$('pickDialog').open)$('pickDialog').showModal();}catch(error){notify(error.message);}}
 $('pickSource').onchange=showPick;
 $('imageFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f||!imageTarget)return;if(!/^image\/(jpeg|png|webp)$/.test(f.type)||f.size>10000000)return notify('10MB 이하 JPG·PNG·WebP 그림을 선택하세요.');const target={...imageTarget,noteId:state.id};try{const image=await cloud.compressImage(f);if(state.id!==target.noteId)return;const a=state.moves[target.stage].find(x=>x.id===target.id);if(a){a.image=image;renderStages(a.id);persist();notify('그림을 줄여 첨부했어요.');}}catch(err){notify('그림을 읽지 못했어요. 다른 이미지로 다시 시도하세요.');}});
-function changeTab(tab){currentTab=tab;document.body.dataset.view=tab;document.querySelectorAll('[role=tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+tab));if(tab==='library')renderLibrary();$('generate').textContent=tab==='preview'?'PDF 만들기':'미리보기';}
+function changeTab(tab){if(currentTab==='common')clearCommon();currentTab=tab;document.body.dataset.view=tab;document.querySelectorAll('[role=tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+tab));if(tab==='library')renderLibrary();if(tab==='common')void loadCommon();$('generate').textContent=tab==='preview'?'PDF 만들기':'미리보기';}
 async function gotoTab(tab){if(tab==='preview'){await generate();return;}changeTab(tab);window.scrollTo({top:0,behavior:'smooth'});}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>gotoTab(b.dataset.tab));
 function hasContent(){return !!(state.title||state.goal||STAGES.some(s=>state.moves[s.key].length||state.positions[s.key].length));}
@@ -297,14 +317,15 @@ async function exportLibraryPDF(id,button){
  finally{libraryPdfExports.delete(id);renderLibrary();}
 }
 $('exportAnswer').onclick=()=>exportJSON(payload(state),'ARCHIVE_'+safeName(state.title)+'_응답.json');$('backupBtn').onclick=async()=>{try{if(!(await flushCurrent()))return;const rows=await cloud.list(),records=[];for(const d of rows){const loaded=await cloud.get(d.id);records.push(loaded.state);}exportJSON({schema:'archive.library.v1',records},'ARCHIVE_시퀀스_최근100개백업.json');}catch(error){notify(error.message);}};$('importBtn').onclick=()=>{$('importFile').value='';$('importFile').click();};
-async function prepareImport(raw){const d=validState(raw);for(const move of STAGES.flatMap(s=>d.moves[s.key]))if(move.image)move.image=await cloud.compressImage(move.image);return d;}
+function privateCopy(d){return {...d,title:d.title.replace(/^(?:\(공통\)\s*)+/,'')};}
+async function prepareImport(raw){const d=validState(raw);for(const move of STAGES.flatMap(s=>d.moves[s.key]))if(move.image)move.image=await cloud.compressImage(move.image);return privateCopy(d);}
 async function importCopies(records,legacy=false){if(!cloudReady)throw Error('먼저 Firestore에 연결해주세요.');if(!(await flushCurrent()))return;let saved=0;for(const raw of records){const d=await prepareImport(raw);if(legacy){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(cloud.uid+':'+d.id));d.id='legacy_'+[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');if(await cloud.get(d.id))continue;}else d.id=uid();await cloud.save(payload(d),0);saved++;}notify(saved+'개 기록을 Firestore에 저장했어요.');}
 $('importFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;if(f.size>30000000)return notify('30MB 이하 응답 파일을 사용하세요.');try{const data=JSON.parse(await f.text());const records=data.schema==='archive.library.v1'?data.records:[data];if(!Array.isArray(records)||records.length>100)throw Error('최대 100개 기록까지 복원할 수 있어요.');if(!confirm(records.length+'개 기록을 새 사본으로 저장할까요?'))return;await importCopies(records);}catch(err){notify(err.message||'응답 파일을 읽지 못했어요.');}});
 $('importLegacy').onclick=async()=>{try{const old=JSON.parse(localStorage.getItem(LIBKEY)||'[]');if(!Array.isArray(old))throw Error('기존 보관함 형식을 확인해주세요.');const records=old.slice();const draft=localStorage.getItem(KEY);if(draft){const d=JSON.parse(draft);const saved=records.find(x=>x.id===d.id);if(!saved)records.push(d);else if(JSON.stringify(saved)!==JSON.stringify(d))records.push({...d,id:d.id+'_draft'});}if(!records.length)return notify('이 브라우저에 이전 기록이 없습니다.');if(records.length>100)throw Error('100개 이하로 나눠 가져와주세요.');if(!confirm('이 브라우저의 '+records.length+'개 기록을 현재 운영자 계정에 옮길까요? 기존 데이터는 보존합니다.'))return;await importCopies(records,true);}catch(error){notify(error.message);}};
 $('retryCloud').onclick=async()=>{if(!cloudReady)await startCloud();else await flushCurrent();};
 $('backupDraft').onclick=()=>exportJSON(payload(state),'ARCHIVE_'+safeName(state.title)+'_미저장응답.json');
 $('latestCloud').onclick=()=>switchEditor(async()=>{if(!confirm('현재 변경사항을 버리고 최신 저장본을 열까요? 필요한 내용은 먼저 응답 백업하세요.'))return false;await openCloud(state.id);return true;});
-$('copyCloud').onclick=()=>switchEditor(async()=>{resetEditor({...clone(state),id:uid()});persist();return flushCurrent();});
+$('copyCloud').onclick=()=>switchEditor(async()=>{resetEditor({...privateCopy(clone(state)),id:uid()});persist();return flushCurrent();});
 $('saveRecord').onclick=async()=>{if(!state.title)return notify('수업명을 먼저 입력해주세요.');if(await flushCurrent())notify('Firestore에 저장했어요.');};
 const createdDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
 function formatCreatedDate(value){
@@ -325,8 +346,50 @@ const own=d.ownerUid===cloud.uid;
 el.innerHTML=`<div><h3>${esc(d.title||'제목 없는 노트')}</h3><p>${esc(d.equipment)} · ${esc(d.teacher)} · ${d.moveCount}개 동작${d.date?' · 수업일 '+esc(d.date):''}</p><p style="margin-top:5px">${createdLabel} ${createdDate||'확인 필요'}</p><p style="margin-top:5px">${esc(d.goal)}</p></div><div class="record-actions"><button class="btn sm" data-act="open">${own?'수정':'보기'}</button>${own?'<button class="btn sm" data-act="copy">사본 만들기</button>':''}<button class="btn sm" data-act="export">PDF 저장</button>${own?'<button class="btn sm danger" data-act="delete">삭제</button>':''}</div>`;
 el.dataset.noteId=d.id;
 el.querySelector('[data-act=open]').onclick=()=>own?switchEditor(async()=>{if(!(await flushCurrent()))return false;await openCloud(d.id);await generate();return true;}):viewForeignSequence(d.id);
-if(own){el.querySelector('[data-act=copy]').onclick=()=>switchEditor(async()=>{if(!(await flushCurrent()))return false;const version=editVersion,loaded=await cloud.get(d.id);if(!loaded)throw Error('노트를 찾지 못했습니다.');if(editVersion!==version)throw Object.assign(Error('불러오는 동안 입력이 변경됐습니다. 현재 응답을 먼저 저장하세요.'),{code:'sequence/conflict'});resetEditor({...clone(loaded.state),id:uid()});persist();changeTab('write');return flushCurrent();});el.querySelector('[data-act=delete]').onclick=()=>switchEditor(async()=>{if(!confirm('저장한 시퀀스와 사진을 삭제할까요?'))return false;if(state.id===d.id&&cloudDirty&&!(await flushCurrent()))return false;await cloud.remove(d.id,state.id===d.id?revision:d.revision);if(state.id===d.id)resetEditor(blank());notify('삭제했어요.');return true;});}
+if(own){el.querySelector('[data-act=copy]').onclick=()=>switchEditor(async()=>{if(!(await flushCurrent()))return false;const version=editVersion,loaded=await cloud.get(d.id);if(!loaded)throw Error('노트를 찾지 못했습니다.');if(editVersion!==version)throw Object.assign(Error('불러오는 동안 입력이 변경됐습니다. 현재 응답을 먼저 저장하세요.'),{code:'sequence/conflict'});resetEditor({...privateCopy(clone(loaded.state)),id:uid()});persist();changeTab('write');return flushCurrent();});el.querySelector('[data-act=delete]').onclick=()=>switchEditor(async()=>{if(!confirm('저장한 시퀀스와 사진을 삭제할까요?'))return false;if(state.id===d.id&&cloudDirty&&!(await flushCurrent()))return false;await cloud.remove(d.id,state.id===d.id?revision:d.revision);if(state.id===d.id)resetEditor(blank());notify('삭제했어요.');return true;});}
 el.querySelector('[data-act=export]').disabled=libraryPdfExports.has(d.id);el.querySelector('[data-act=export]').onclick=e=>exportLibraryPDF(d.id,e.currentTarget);$('library').appendChild(el);}switchControls();}
+let commonVersion=0,commonRows=null;
+function clearCommon(){
+ commonVersion++;
+ commonRows=null;
+ $('commonLibrary').replaceChildren();
+ $('commonStatus').textContent='';
+ $('commonRetry').hidden=true;
+}
+async function loadCommon(){
+ clearCommon();
+ const version=commonVersion;
+ $('commonStatus').textContent='공통 시퀀스를 불러오는 중입니다.';
+ try{
+  const rows=await cloud.readCommon();
+  if(version!==commonVersion)return;
+  commonRows=rows;
+  renderCommon();
+ }catch{
+  if(version!==commonVersion)return;
+  $('commonStatus').textContent='공통 시퀀스를 불러오지 못했습니다.';
+  $('commonRetry').hidden=false;
+ }
+}
+function renderCommon(){
+ if(!commonRows)return;
+ const q=$('commonSearch').value.trim().toLowerCase();
+ const rows=commonRows.filter(d=>[d.title,d.teacher,d.equipment,d.goal].some(v=>v.toLowerCase().includes(q)));
+ $('commonStatus').textContent=rows.length?'':q?'검색 결과가 없어요.':'등록된 공통 시퀀스가 없어요.';
+ $('commonLibrary').replaceChildren(...rows.map(d=>{
+  const row=document.createElement('div');
+  row.className='record';
+  row.dataset.noteId=d.id;
+  const meta=[d.equipment,d.teacher,d.moveCount+'개 동작',d.date].filter(Boolean).join(' · ');
+  row.innerHTML=`<div><h3>${esc(d.title)}</h3><p>${esc(meta)}</p><p>${esc(d.goal)}</p></div><div class="record-actions"><button class="btn sm" data-act="open">보기</button></div>`;
+  const button=row.querySelector('button');
+  button.setAttribute('aria-label',d.title+' 보기');
+  button.onclick=()=>viewForeignSequence(d.id);
+  return row;
+ }));
+}
+$('commonRetry').onclick=loadCommon;
+$('commonSearch').oninput=renderCommon;
 const reader=$('sequenceReader');
 // Use the CORE shell's history: WebKit can discard a nested studio on iframe traversal.
 const menuFrame=window.parent.frameElement?.closest('[data-core-navigation-frame]');
@@ -349,17 +412,17 @@ document.addEventListener('keydown',event=>{
 function restoreReader(event){
  if(!readerEntry)return;
  if(event.state?.sequenceReader===readerEntry.key){
-  if(reader.hidden&&currentTab==='library')showReader(readerEntry.id);
+  if(reader.hidden&&currentTab===readerEntry.tab)showReader(readerEntry.id);
  }else if(!reader.hidden){
   readVersion++;
   setReaderVisible(false);
   $('readerContent').replaceChildren();
   const entry=readerEntry;
   requestAnimationFrame(()=>{
-   if(!reader.hidden||currentTab!=='library')return;
-   const button=$('library').querySelector('[data-note-id="'+CSS.escape(entry.id)+'"] [data-act=open]');
+   if(!reader.hidden||currentTab!==entry.tab)return;
+   const button=$(entry.tab==='common'?'commonLibrary':'library').querySelector('[data-note-id="'+CSS.escape(entry.id)+'"] [data-act=open]');
    window.scrollTo({top:entry.scroll,behavior:'instant'});
-   (button||$('libSearch')).focus({preventScroll:true});
+   (button||$(entry.tab==='common'?'commonSearch':'libSearch')).focus({preventScroll:true});
   });
  }
 }
@@ -368,11 +431,11 @@ window.addEventListener('pagehide',()=>{
  readerHost.removeEventListener('popstate',restoreReader);
  if(!reader.hidden)setReaderVisible(false);
 });
-async function savedSequenceHTML(id){
- const loaded=await cloud.get(id);
+async function savedSequenceHTML(id,tab){
+ const loaded=tab==='common'?await cloud.readCommon(id):await cloud.get(id);
  if(!loaded)throw Error('노트를 찾지 못했습니다.');
  await fontsReady;
- return finishedHTML(validState(loaded.state),'saved-finished');
+ return finishedHTML(validState(loaded.state),'saved-finished',tab==='common');
 }
 async function showReader(id){
  const version=++readVersion;
@@ -383,7 +446,7 @@ async function showReader(id){
  window.scrollTo({top:0,behavior:'instant'});
  $('readerBack').focus({preventScroll:true});
  try{
-  const content=await savedSequenceHTML(id);
+  const content=await savedSequenceHTML(id,readerEntry.tab);
   if(version!==readVersion)return;
   $('readerContent').innerHTML=content;
   $('readerStatus').textContent='';
@@ -392,17 +455,19 @@ async function showReader(id){
  }
 }
 async function viewForeignSequence(id){
- if(!reader.hidden)return;
+ if(!reader.hidden||document.querySelector('dialog.sequence-readonly[open]'))return;
+ const tab=currentTab, version=commonVersion;
+ const request=++readVersion;
  try{
   if(matchMedia('(max-width: 760px)').matches){
    // Push during the tap, before the read. Only an opaque navigation key leaves memory.
    const key=uid();
    readerHost.history.pushState({sequenceReader:key},'');
-   readerEntry={id,key};
+   readerEntry={id,key,tab};
    return showReader(id);
   }
-  const content=await savedSequenceHTML(id);
-  if(!reader.hidden||currentTab!=='library')return;
+  const content=await savedSequenceHTML(id,tab);
+  if(request!==readVersion||!reader.hidden||currentTab!==tab||(tab==='common'&&version!==commonVersion))return;
   const dialog=document.createElement('dialog');
   dialog.className='sequence-readonly';
   dialog.setAttribute('aria-label','시퀀스 읽기 전용');
@@ -412,14 +477,14 @@ async function viewForeignSequence(id){
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.appendChild(dialog);
   dialog.showModal();
- }catch(error){notify(error.message);}
+ }catch(error){if(request===readVersion&&currentTab===tab)notify(error.message);}
 }
 $('libSearch').oninput=renderLibrary;
 const PROMPT=`아래 시퀀스 메모를 짧은 설문 응답으로 정리해줘.\n\n출력 순서:\n1. 수업명 / 사용 기구 / 수업 목표\n2. WARM UP\n3. MAIN\n4. COOL DOWN\n5. 핵심 큐 3개\n\n각 구간은 동작당 한 줄로:\n동작명 | 간단 설명 | 주요 근육·힘 | 동작 목적\n\n기준:\n- 내가 쓴 순서, 동작 이름, 큐를 보존해줘.\n- 설명은 한 문장, 근육과 목적은 짧게 써줘.\n- 메모에 없는 근육, 세팅, 반복 횟수, 수행법은 추측하지 말고 빈칸으로 둬.\n- 목적도 메모에서 확인할 수 있을 때만 넣어줘.\n- 잘 읽히지 않는 부분은 별도로 확인 질문해줘.\n- 창작한 수업 대신 내 메모를 정리해줘.\n\n내 메모:\n[여기에 직접 작성한 수업 메모를 붙여넣기]`;
 $('aiBtn').onclick=()=>{$('aiPrompt').value=PROMPT;$('aiDialog').showModal();};$('copyPrompt').onclick=async()=>{try{await navigator.clipboard.writeText(PROMPT);notify('정리 요청문을 복사했어요.');}catch(e){$('aiPrompt').select();try{document.execCommand('copy');notify('복사했어요.');}catch(e){notify('요청문을 길게 눌러 복사해주세요.');}}};
 // Reading view uses actual record fields. The PDF proof and export share print coordinates.
 const finishedStageNames={warm:'준비',main:'메인',cool:'마무리'};
-function finishedHTML(d,prefix){
+function finishedHTML(d,prefix,common=false){
  const moveCount=STAGES.reduce((n,{key})=>n+d.moves[key].length,0);
  const equipment=d.equipment==='기타'?(d.equipmentOther||'기타'):d.equipment;
  const meta=[equipment,d.audience,d.duration?d.duration+'분':'',d.teacher,d.date,'동작 '+moveCount+'개'].filter(Boolean);
@@ -445,7 +510,7 @@ function finishedHTML(d,prefix){
   }).join('')||'<p class="finished-empty">등록된 동작이 없어요.</p>'}</section>`;
  }).join('');
  const cues=d.cues.filter(c=>c.trim());
- return `<article class="finished-sheet" aria-labelledby="${prefix}-title"><div class="finished-intro"><p class="finished-eyebrow">ARCHIVE METHOD / SEQUENCE NOTE</p><h2 id="${prefix}-title">${esc(d.title||'제목 없는 시퀀스')}</h2><ul class="finished-meta">${meta.map(v=>'<li>'+esc(v)+'</li>').join('')}</ul><div class="finished-goal"><strong>수업 목표</strong><p>${esc(d.goal||'미기재')}</p></div></div><nav class="finished-jump" aria-label="완성본 구간 바로가기">${STAGES.map(({key},i)=>`<a href="#${prefix}-${key}"><span class="finished-number">0${i+1}</span> ${finishedStageNames[key]}</a>`).join('')}</nav><div class="finished-grid">${cols}</div><div class="finished-notes"><section><p class="finished-eyebrow">KEY CUES</p><h3>핵심 큐</h3>${cues.length?`<ol>${cues.map(c=>'<li>'+esc(c)+'</li>').join('')}</ol>`:'<p>미기재</p>'}</section><section><p class="finished-eyebrow">AFTER CLASS</p><h3>수업 후 메모</h3><p>${esc(d.memo||'미기재')}</p></section></div><footer class="finished-footer"><span>${d.source?'기준: '+esc(d.source)+' · ':''}그림은 시작 자세 식별용</span><b>MOVE. NOTICE. RECORD.</b></footer></article>`;
+ return `<article class="finished-sheet" aria-labelledby="${prefix}-title"><div class="finished-intro"><p class="finished-eyebrow">ARCHIVE METHOD / SEQUENCE NOTE</p><h2 id="${prefix}-title">${esc(d.title||'제목 없는 시퀀스')}</h2><ul class="finished-meta">${meta.map(v=>'<li>'+esc(v)+'</li>').join('')}</ul><div class="finished-goal"><strong>수업 목표</strong><p>${esc(d.goal||'미기재')}</p></div></div><nav class="finished-jump" aria-label="완성본 구간 바로가기">${STAGES.map(({key},i)=>`<a href="#${prefix}-${key}"><span class="finished-number">0${i+1}</span> ${finishedStageNames[key]}</a>`).join('')}</nav><div class="finished-grid">${cols}</div><div class="finished-notes"><section><p class="finished-eyebrow">KEY CUES</p><h3>핵심 큐</h3>${cues.length?`<ol>${cues.map(c=>'<li>'+esc(c)+'</li>').join('')}</ol>`:'<p>미기재</p>'}</section>${common?'':`<section><p class="finished-eyebrow">AFTER CLASS</p><h3>수업 후 메모</h3><p>${esc(d.memo||'미기재')}</p></section>`}</div><footer class="finished-footer"><span>${d.source?'기준: '+esc(d.source)+' · ':''}그림은 시작 자세 식별용</span><b>MOVE. NOTICE. RECORD.</b></footer></article>`;
 }
 document.addEventListener('click',event=>{
  const link=event.target.closest('.finished-jump a');
