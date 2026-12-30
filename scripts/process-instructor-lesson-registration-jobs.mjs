@@ -660,7 +660,7 @@ async function preparePostTicketSteps(ref, claimToken, job) {
     const now = FieldValue.serverTimestamp();
     const newMember = String(job.mode || currentJob.mode || "") === "new_member";
     const policy = (await transaction.get(db.doc("archiveSignPolicy/combined"))).data();
-    const selection = signupCutover(registrationData, policy, eformSnapshot.exists);
+    const selection = signupCutover(registrationData, policy, eformSnapshot.exists, paidOrder?.order);
     const flow = newMember || (selection?.mode === "instructor-v1" && registrationData.evidence?.returningFirstConfirmation)
       ? selection : null;
     const eformStep = currentSteps.eformsign || {};
