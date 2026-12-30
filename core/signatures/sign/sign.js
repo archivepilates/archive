@@ -3,7 +3,8 @@ let inline;
 import { $, add, run, api, download } from "../common.js";
 let [, id, link] =
   /^#v1\.([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(location.hash) || [];
-let practiceKey = /^#v1\.OWNER-([a-f0-9]{64})$/.exec(location.hash)?.[1];
+let compact = /^#v1\.([a-f0-9]{24}\.[A-Za-z0-9_-]{22})$/.exec(location.hash)?.[1];
+let practiceKey = /^#v1\.OWNER-([a-f0-9]{40})$/.exec(location.hash)?.[1];
 const practice = Boolean(practiceKey);
 history.replaceState(null, "", location.pathname);
 let session,
@@ -37,8 +38,10 @@ $("request").onclick = () =>
       $("sign").textContent = "체험 완료";
       return;
     }
-    if (top !== self || !link) throw Error("전용 링크를 다시 확인해 주세요.");
-    const r = await api({ op: "open", id, link });
+    if (top !== self || (!link && !compact)) throw Error("전용 링크를 다시 확인해 주세요.");
+    const r = await api(compact ? {op:"open",compact} : { op: "open", id, link });
+    if (compact) id = r.id;
+    compact = null;
     link = null;
     if (r.alreadySigned === true) {
       $("identity").replaceChildren();

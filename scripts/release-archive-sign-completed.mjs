@@ -13,9 +13,9 @@ import { makeManifest, assertManifest } from "./release-e261017-classroom.mjs";
 const SITE = "archive-pilates-core";
 const notice = "/signatures/index.html";
 const initialBefore =
-  "8254d8ed699cd44f221b481fd768a18fec64be3d0386195ed4c7d47cf4ccebdf";
-const initialAfter =
   "60301bf1e1c271652498b0ecf733758471e43dd928b7d9f58762f60e885d293f";
+const initialAfter =
+  "11bb3a29c723682b6ae0f4ac6adc8ab62a1d1acabd363124a543492348daa959";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validVersion = (value) =>
   /^sites\/archive-pilates-core\/versions\/[A-Za-z0-9_-]+$/.test(value || "");
@@ -226,7 +226,7 @@ export async function releaseSign(args) {
     root,
     adminNotice
       ? "artifacts/archive-sign/core-notice-release"
-      : "artifacts/archive-sign/core-completed-release",
+      : "artifacts/archive-sign/core-compact-release",
   );
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
