@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
-import formBundle from "./instructorSignForm.json";
+import { originalHash, signupVersion } from "./instructorSignVersion";
 import {
   returningConfirmationSourceMatches,
   returningTicketJobMatches,
 } from "../instructorLessonRegistration/returningInstructorConfirmationPolicy";
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const formHash = sha(JSON.stringify(formBundle));
+
 const mode = "instructor-v1";
 type Row = Record<string, any>;
 
@@ -16,7 +16,7 @@ function approved(p: Row, r: Row, now: number) {
   return (
     p.enabled === true &&
     p.mode === mode &&
-    p.formHash === formHash &&
+    p.formHash === originalHash &&
     p.channelId === "KA01PF260511123407631PSoAflYAVXs" &&
     p.templateId === "KA01TP261224083550357lGLOcldpjNu" &&
     Number.isSafeInteger(cutoff) &&
@@ -103,6 +103,11 @@ export async function inspectSignup(
     (!needs && r.mode !== "returning_member")
   )
     return hold;
+  const selection = signupVersion(p, r, now);
+  if (selection === "wait") return { kind: "wait" } as const;
+  if (!selection) return hold;
+  const { formBundle, formHash } = selection;
+  const binding = "termsBinding" in selection ? { termsBinding: selection.termsBinding } : {};
   const id = sha(order),
     recipientHash = sha(c.memberPhone);
   const consentId = "consent_5330_" + memberId;
@@ -155,6 +160,9 @@ export async function inspectSignup(
       j.ticketName !== r.ticketName ||
       j.attempts !== 0 ||
       j.archiveSignFlow?.cutoff !== flow.cutoff ||
+      (["orderNo", "submittedAt", "paidAt"] as const).some(
+        (k) => j.archiveSignFlow?.purchase?.[k] !== flow.purchase?.[k],
+      ) ||
       j.archiveSignFlow?.mode !== mode ||
       j.documentId ||
       j.documentUrl ||
@@ -235,6 +243,7 @@ export async function inspectSignup(
     date: r.lessonDate,
     amount: r.ticketPrice,
     confirmationCandidate: c.candidateId,
+    ...binding,
     template: formBundle.form,
     attachments: formBundle.attachments,
     review,
@@ -274,6 +283,8 @@ export async function inspectSignup(
         checkedAt,
         sourceHash,
         formHash,
+        formVersion: formBundle.form.version,
+        ...binding,
         fingerprint: l.fingerprint,
         amount: r.ticketPrice,
         status: "reserved",
