@@ -16,6 +16,7 @@ export async function exerciseTerms({
   name,
   width,
   pageDigest,
+  selected,
 }) {
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:48080");
   const server = preview().listen(0, "127.0.0.1");
@@ -48,10 +49,12 @@ export async function exerciseTerms({
       if (body.op === "open") {
         assert.deepEqual(body, open);
         response = await api(body);
+        assert.equal(response.lessonDate, selected);
         assert.equal(response.pages.length, 3);
         assert.equal(
           hash(Buffer.from(response.pages[1], "base64")),
           pageDigest,
+          selected,
         );
         return route.fulfill({ json: response });
       }
@@ -70,6 +73,7 @@ export async function exerciseTerms({
     assert.equal(calls.length, 0);
     await page.locator("#request").click();
     await page.locator("#document").waitFor();
+    await page.getByText("수강일 " + selected, { exact: true }).waitFor();
     assert.equal(await page.locator(".original").count(), 3);
     const click = (t) => page.getByText(t, { exact: true }).first().click();
     await page

@@ -61,6 +61,10 @@ async function run(scenario) {
     holdFrom: Timestamp.fromMillis(Math.floor(ms / 1000) * 1000 - 2000),
     publishedAt: Timestamp.fromMillis(Math.floor(ms / 1000) * 1000 - 1000),
   });
+  // A shared calendar does not choose the paid option or its D-7 date.
+  const jan9 = scenario === "auto-updated-mobile";
+  const selected = jan9 ? "2027-01-09" : "2027-01-10";
+  const lessonDateText = jan9 ? "1월 9일" : "1월 10일";
   const seed = demo(),
     source = seed.fixtures,
     k = paths("sample1"),
@@ -76,7 +80,7 @@ async function run(scenario) {
       "test-" + key.slice(-9).replace(/[0-9]/g, "z") + "-270110",
     candidateId = confirm.instructorLessonConfirmationCandidateId({
       phone: source[k.registration].memberPhone,
-      lessonDate: "2027-01-10",
+      lessonDate: selected,
       managementNumber,
     }),
     cpath = "alimtalkCandidates/" + candidateId;
@@ -87,6 +91,7 @@ async function run(scenario) {
     done = scenario.endsWith("returning"),
     auto = scenario.startsWith("auto");
   for (const o of [r, j, v, l]) o.registrationId = key;
+  r.lessonDate = j.lessonDate = v.lessonDate = selected;
   r.externalOrder.orderNo = r.source.sourceId = l.orderNo = v.orderNo = order;
   r.evidence.confirmationCandidateId = candidateId;
   delete r.evidence.confirmationSolapiMessageId;
@@ -186,7 +191,7 @@ async function run(scenario) {
       queueSource: "ticket_verified_trigger",
       memberName: r.memberName,
       managementNumber,
-      lessonDateText: "1월 10일",
+      lessonDateText,
       lessonTimeText: "10:00",
       lessonComposition: "가상 세션",
     },
@@ -416,7 +421,7 @@ async function run(scenario) {
   }
   const variables = {
     "#{이름}": c.memberName,
-    "#{수업일}": "1월 10일",
+    "#{수업일}": lessonDateText,
     "#{수업시간}": "10:00",
     "#{수업구성}": "가상 세션",
     "#{관리번호}": managementNumber,
@@ -475,13 +480,13 @@ async function run(scenario) {
         ...live.payload,
         calendarUrl: "https://calendar.invalid/",
         icsUrl: "https://calendar.invalid/test.ics",
-        icsStart: "20270110T010000Z",
+        icsStart: "20270109T010000Z",
         icsEnd: "20270110T031000Z",
       });
       globalThis.fetch = async (url, init) =>
         String(url).startsWith("https://calendar.invalid/")
           ? new Response(
-              "BEGIN:VCALENDAR\nDTSTART:20270110T010000Z\nDTEND:20270110T031000Z\nLOCATION:ARCHIVE PILATES 명지",
+              "BEGIN:VCALENDAR\nDTSTART:20270109T010000Z\nDTEND:20270110T031000Z\nLOCATION:ARCHIVE PILATES 명지",
             )
           : request(url, init);
       assert.equal(
@@ -588,6 +593,26 @@ async function run(scenario) {
     assert(!(await read("archiveSignDocs/" + id)));
     return;
   }
+  if (revised) {
+    const source = JSON.parse((await read("archiveSignDocs/" + id)).source);
+    assert.equal(source.date, selected);
+    assert.equal(source.amount, 80000);
+    const deadline =
+      Date.parse(source.date + "T23:59:59.999+09:00") - 7 * 86400000;
+    assert.equal(
+      deadline,
+      Date.parse((jan9 ? "2027-01-02" : "2027-01-03") + "T23:59:59.999+09:00"),
+    );
+    assert.equal(Date.parse("2027-01-03T23:00:00+09:00") <= deadline, !jan9);
+    console.log(
+      "selected option",
+      source.date,
+      source.amount,
+      "deadline",
+      new Date(deadline + 32400000).toISOString().slice(0, 16),
+      "KST",
+    );
+  }
   const signed = revised
     ? await (
         await import("./terms-browser.mjs")
@@ -596,6 +621,7 @@ async function run(scenario) {
         open,
         spec,
         name: r.memberName,
+        selected,
         width: scenario.endsWith("mobile") ? 390 : 1366,
         pageDigest: demoPages("instructor", "31-inline-2").map(hash)[1],
       })
