@@ -54,7 +54,7 @@ export function service({
   const refs = (k) =>
     contracts && k.startsWith("case-") ? contractPaths(k) : paths(k);
   const pages = (s) => {
-    const buffers = loadPages(s.template.kind);
+    const buffers = loadPages(s.template.kind,s.template.version);
     check(
       JSON.stringify(buffers.map(hash)) === JSON.stringify(s.attachments),
       "첨부 원본 불일치",

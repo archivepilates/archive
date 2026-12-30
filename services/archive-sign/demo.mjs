@@ -4,11 +4,11 @@ const originalDir = new URL(
   "../../artifacts/archive-sign/blank/",
   import.meta.url,
 );
-export const demoPages = (kind) =>
+export const demoPages = (kind,version) =>
   kind !== "instructor"
     ? []
     : existsSync(originalDir)
-      ? pinnedPages(originalDir, catalog)(kind)
+      ? pinnedPages(originalDir, catalog)(kind,version)
       : Array(3).fill(
           Buffer.from(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",

@@ -19,3 +19,11 @@
 3. 실제 템플릿과 채널, 3버튼, 원본 묶음 SHA-256 대조 후 운영자 승인 범위에서만 정책을 create한다. mode는 instructor-v1, enabled는 true, activatedAt은 serverTimestamp, formHash는 instructorSignForm.json을 파싱한 뒤 JSON.stringify한 값의 SHA-256이다. channelId, templateId, 배포 commit과 revision을 함께 기록한다. 이전 문서를 수정하지 않는다.
 4. 점검 순서는 등록 archiveSignFlow, archiveSignRoutes, instructorLessonConfirmationTransports, alimtalkSends, archiveSignDocs, archiveSignFinal, instructorMemberConsents, archiveSignFollowups, studiomateMemoWriteJobs, 등록 완료다. sent는 접수이며 서명 완료는 done으로 별도 기록한다. SOLAPI 접수 불명·실패·선점 잔존 시 재전송하지 말고 원장과 제공자 이력을 수동 대조한다. 링크는 24시간 유효하며 만료·철회·세션 유실 시 자동 재발급을 하지 않는다.
 5. 긴급 중지는 정책 enabled만 false로 갱신한다. 이후 생성되는 신규 건부터 기존 경로를 사용한다. 이미 선점한 건은 별도 검토로 격리한다. 이미 발송된 전용 링크와 완료본 열람 및 후속 처리를 위해 신규 서명 서비스와 작업자를 유지한다. 미완료 건을 확인하기 전 과거 코드로 일괄 롤백하거나 이폼싸인 큐에 재등록하지 않는다.
+
+## ARCHIVE METHOD 변경·취소 조항 개정 (2026-12-30)
+
+- 아임웹 상품 1의 저장 시작은 11:53:55.307 KST, 서버 editTime은 11:53:56 KST다. 이 두 초에 걸친 신청 또는 결제는 구버전 유지 또는 수동 검토한다. 신청(wtime)과 단일 정상 결제(paymentCompleteTime)가 모두 11:53:57 이후(해당 초 포함)인 신규 가입서만 31-inline-2를 사용한다. 다른 주문, 결제 근거 불일치, 시각 누락 등은 신규 양식 발급 근거가 될 수 없다. 환불 판단과 금액 처리에는 관여하지 않는다.
+- 비공개 빈 원본을 유지한다. build-instructor-terms.mjs로 2쪽의 변경·취소 구역만 교체한 8-1-31-inline-2.png를 검증한다. 1·3쪽, 기존 2쪽 및 서명별 source와 완료 PDF는 수정하지 않는다. 검증된 파일을 포함한 package-production.sh 결과만 배포한다.
+- Cloud Run 양 버전 지원, Mac 주문 검증 작업자, 4개 발송 함수 배포를 확인한 다음 archiveSignPolicy/combined의 기존 formHash와 activatedAt을 보존하고 termsRevision만 조건부 추가한다. previousFormHash는 기존 해시, formHash는 승인된 새 해시, version은 31-inline-2이다. holdFrom은 2026-12-30T02:53:55Z, publishedAt은 2026-12-30T02:53:56Z인 Firestore Timestamp다. state는 staged에서 approved로만 전환하고 승인한 배포를 기록한다. 설정 전후 원본 주문 및 전환 공백 등록을 재대조한다. 기존 발급 건을 다시 처리하지 않는다.
+- 문제 발생 시 해당 termsRevision.state만 staged로 되돌려 신규 발급을 보류한다. 게시 이후 설정을 삭제하거나 원본 formHash를 바꾸지 않는다. 기존 링크와 PDF 조회를 위해 양 버전 지원을 유지한다. 고객에게 이미 발급된 가입서는 일괄 취소, 재발급 또는 소급 적용하지 않는다.
+- 운영자 체험은 OWNER- 접두사로 분리한다. 무작위 256비트 키의 해시와 24시간 이내 만료 시각만 서버에 지정한다. practice 호출은 빈 양식과 합성 표시 정보만 반환하고 입력과 연습 서명은 브라우저 밖으로 전송하지 않는다. 키가 만료되면 열리지 않는다. 테스트 발송은 운영자 전용 사전 검증 후 별도 선점 1회로 제한한다. 과거 성공한 12/27 테스트 한 건만 이력에서 구분한다. 접수 불명 시에도 재발송하지 않는다.

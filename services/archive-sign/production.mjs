@@ -1,3 +1,4 @@
+import { practice } from "./practice.mjs";
 import { createServer } from "node:http";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
@@ -16,7 +17,8 @@ const db = getFirestore(app),
 const material = JSON.parse(process.env.ARCHIVE_SIGN_MATERIAL);
 const privateKey = createPrivateKey(material.privateKey);
 const loadPages = pinnedPages(new URL("./blank/", import.meta.url), catalog);
-check(loadPages("instructor").length === 3);
+for (const version of ["31-inline-1", "31-inline-2"])
+  check(loadPages("instructor", version).length === 3);
 const api = service({
   db: firestore(db),
   loadPages,
@@ -78,6 +80,8 @@ createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (body?.op === "practice")
+      return reply(200, practice(body, loadPages, process.env));
     if (["open", "sign", "copy", "withdraw"].includes(body?.op)) {
       check(/^[a-f0-9]{64}$/.test(body.id) && typeof body.id === "string");
       const credential = body.op === "open" ? body.link : body.session;

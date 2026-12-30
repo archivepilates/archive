@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
@@ -47,6 +48,19 @@ const channel = "KA01PF260511123407631PSoAflYAVXs",
 const privacy = "합성 테스트 전용",
   version = "31-inline-1";
 async function run(scenario) {
+  const revised = scenario.startsWith("auto-updated");
+  const { updatedHash, originalHash } = loadTS(
+    "../../firebase/kangsain-functions/functions/lib/alimtalk/instructorSignVersion.js",
+  );
+  const { Timestamp } = await import("firebase-admin/firestore");
+  const grant = (ms) => ({
+    version: "31-inline-2",
+    state: "approved",
+    formHash: updatedHash,
+    previousFormHash: originalHash,
+    holdFrom: Timestamp.fromMillis(Math.floor(ms / 1000) * 1000 - 2000),
+    publishedAt: Timestamp.fromMillis(Math.floor(ms / 1000) * 1000 - 1000),
+  });
   const seed = demo(),
     source = seed.fixtures,
     k = paths("sample1"),
@@ -257,7 +271,21 @@ async function run(scenario) {
       ),
       null,
     );
-    r.archiveSignFlow = signupCutover(r, active, false);
+    const paidMs = Date.parse(asOf);
+    const submitted = paidMs - (scenario === "auto-straddle" ? 3000 : 0);
+    if (revised || scenario === "auto-straddle")
+      active.termsRevision = grant(paidMs);
+    r.archiveSignFlow = signupCutover(r, active, false, {
+      orderNo: order,
+      wtime: new Date(submitted).toISOString(),
+      payments: [
+        {
+          paymentCompleteTime: asOf,
+          paymentStatus: "PAYMENT_COMPLETE",
+          isCancel: "N",
+        },
+      ],
+    });
     assert.equal(r.archiveSignFlow.mode, "instructor-v1");
     Object.assign(j, {
       archiveSignFlow: r.archiveSignFlow,
@@ -354,6 +382,17 @@ async function run(scenario) {
       false,
     );
     return;
+  }
+  if (revised) {
+    const policyRef = db.doc("archiveSignPolicy/combined");
+    await policyRef.update({ "termsRevision.state": "staged" });
+    assert.equal(await queue.claimCandidate(c, undefined, true), null);
+    assert.equal(
+      (await db.doc("archiveSignRoutes/" + key).get()).exists,
+      false,
+    );
+    assert.equal((await db.doc(p.job).get()).data().attempts, 0);
+    await policyRef.update({ "termsRevision.state": "approved" });
   }
   const reserve = auto
     ? async () => {
@@ -464,6 +503,23 @@ async function run(scenario) {
     status: "sent",
     solapiMessageId: result.messageId,
   });
+  if (auto && !done) {
+    const route = await read("archiveSignRoutes/" + key);
+    assert.equal(route.formHash, revised ? updatedHash : originalHash);
+    const frozen = JSON.parse((await read("archiveSignDocs/" + id)).source);
+    assert.equal(
+      frozen.template.version,
+      revised ? "31-inline-2" : "31-inline-1",
+    );
+    assert.deepEqual(
+      frozen.attachments,
+      demoPages("instructor", frozen.template.version).map(hash),
+    );
+    if (scenario === "auto-new")
+      await db
+        .doc("archiveSignPolicy/combined")
+        .update({ termsRevision: grant(Date.now() - 10) });
+  }
   const api = service({
     db: store,
     enabled: true,
@@ -481,8 +537,8 @@ async function run(scenario) {
   await db
     .doc(p.registration)
     .update({ "evidence.confirmationSolapiMessageId": result.messageId });
-  const response = await api(open);
-  await assert.rejects(() => api(open));
+  const response = revised ? null : await api(open);
+  if (!revised) await assert.rejects(() => api(open));
   if (done) {
     assert.deepEqual(response, { alreadySigned: true });
     if (process.env.CHROME_BIN) {
@@ -532,29 +588,41 @@ async function run(scenario) {
     assert(!(await read("archiveSignDocs/" + id)));
     return;
   }
-  const signed = await api({
-    op: "sign",
-    id,
-    session: response.session,
-    sourceHash: response.sourceHash,
-    answers: {
-      birth: "1990-01-01",
-      affiliation: "가상센터",
-      web: "동의",
-      media: "동의",
-      personal: "동의",
-      signer: r.memberName,
-    },
-    ink: [
-      [
-        [4, 5],
-        [44, 16],
-      ],
-    ],
-    privacy: true,
-    consent: true,
-  });
+  const signed = revised
+    ? await (
+        await import("./terms-browser.mjs")
+      ).exerciseTerms({
+        api,
+        open,
+        spec,
+        name: r.memberName,
+        width: scenario.endsWith("mobile") ? 390 : 1366,
+        pageDigest: demoPages("instructor", "31-inline-2").map(hash)[1],
+      })
+    : await api({
+        op: "sign",
+        id,
+        session: response.session,
+        sourceHash: response.sourceHash,
+        answers: {
+          birth: "1990-01-01",
+          affiliation: "가상센터",
+          web: "동의",
+          media: "동의",
+          personal: "동의",
+          signer: r.memberName,
+        },
+        ink: [
+          [
+            [4, 5],
+            [44, 16],
+          ],
+        ],
+        privacy: true,
+        consent: true,
+      });
   assert.equal(signed.status, "done");
+  if (revised) await assert.rejects(() => api(open));
   assert.equal((await read(p.registration)).steps.eformsign.status, "verified");
   const followup = await read("archiveSignFollowups/" + id);
   assert.equal(followup.status, "queued");
@@ -625,10 +693,38 @@ async function run(scenario) {
       (x) => x.id === id && x.status === "done",
     ),
   );
-  assert((await api({ op: "download", id }, manager)).pdf.startsWith("JVBER"));
+  const bytes = Buffer.from(
+    (await api({ op: "download", id }, manager)).pdf,
+    "base64",
+  );
+  assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+  const { PDFDocument } = await import("pdf-lib");
+  assert.equal((await PDFDocument.load(bytes)).getPageCount(), 3);
+  if (revised || scenario === "auto-new" || scenario === "auto-straddle") {
+    const final = await read("archiveSignFinal/" + id);
+    if (revised)
+      assert.equal(
+        JSON.parse(final.manifest).source.termsBinding.formHash,
+        updatedHash,
+      );
+    await db
+      .doc("archiveSignPolicy/combined")
+      .update({ termsRevision: { state: "staged" } });
+    assert.deepEqual(await read("archiveSignFinal/" + id), final);
+    assert.equal(
+      hash(
+        Buffer.from((await api({ op: "download", id }, manager)).pdf, "base64"),
+      ),
+      hash(bytes),
+    );
+    writeFileSync("../../artifacts/archive-sign/" + scenario + ".pdf", bytes);
+  }
 }
 try {
   for (const scenario of [
+    "auto-updated-mobile",
+    "auto-updated-desktop",
+    "auto-straddle",
     "auto-night",
     "auto-conflict",
     "auto-new",
