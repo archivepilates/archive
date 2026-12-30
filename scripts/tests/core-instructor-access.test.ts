@@ -662,6 +662,107 @@ function call(data: Record<string, unknown> = {}, session = auth()): any {
   return { data, auth: session };
 }
 
+const commonCode = compiled("callable/coreCommonSequences.ts");
+function commonFixture(current = staff()) {
+  const id = "shared", hash = "a".repeat(64), title = "(공통)기초";
+  const asset = { ownerUid: "author", noteId: id, dataUrl: "data:image/jpeg;base64,AQID" };
+  const raw = { schema: "archive.sequence.v1", id, title, audience: "hidden", memo: "hidden", source: "hidden",
+    moves: { warm: [], main: [{ name: "QA 동작", image: hash, positionId: "a", private: "hidden" }], cool: [] },
+    positions: { main: [{ id: "a", label: "QA 자세", private: "hidden" }] } };
+  const note = { ownerUid: "author", title, deleted: false, moveCount: 1, payload: JSON.stringify(raw) };
+  const notes = new Map<string, any>([[id, note]]);
+  const owners = new Map([["author", ["studio-1"]], ["foreign", ["studio-2"]], ["ambiguous", ["studio-1", "studio-1"]]]);
+  const reads: string[] = [];
+  function collection(path: string) {
+    const q = {
+      path, key: "", fields: [] as string[], max: 0, start: "", end: "", owner: "",
+      where(field: string, op: string, value: string) {
+        assert.equal(field, "uid"); assert.equal(op, "=="); this.owner = value; return this;
+      },
+      orderBy(field: string) { assert.equal(field, "title"); return this; },
+      startAt(v: string) { this.start = v; return this; },
+      endBefore(v: string) { this.end = v; return this; },
+      limit(v: number) { this.max = v; return this; },
+      select(...fields: string[]) { this.fields = fields; return this; },
+      doc(key: string) { this.key = key; return this; },
+    };
+    return q;
+  }
+  const tx = { async get(q: ReturnType<typeof collection>) {
+    reads.push(q.path + "/" + q.key);
+    if (q.path === "staffs") {
+      const docs = (owners.get(q.owner) || []).slice(0, q.max).map(studio => ({ get: () => studio }));
+      return { docs, size: docs.length };
+    }
+    if (q.path === "sequenceNoteImages") {
+      assert.equal(q.key, id + "_" + hash);
+      return { data: () => asset };
+    }
+    assert.equal(q.path, "sequenceNotes");
+    if (q.key) return { data: () => notes.get(q.key) };
+    assert.ok(!q.fields.includes("payload"));
+    const docs = [...notes].filter(([, n]) => n.title >= q.start && n.title < q.end).slice(0, q.max)
+      .map(([key, n]) => ({ id: key, data: () => Object.fromEntries(q.fields.map(f => [f, n[f]])) }));
+    return { docs, size: docs.length };
+  } };
+  const db = { collection, runTransaction: (fn: Function, opts: any) => {
+    assert.equal(opts.readOnly, true); return fn(tx);
+  } };
+  const { getCoreCommonSequencesHandler: read } = loadMocked(commonCode, {
+    "../config/firebase": { db }, "../security/authGuards": runtime({ current }).guards, "../utils/errors": { AppError },
+  }, () => NOW);
+  return { read, reads, notes, note, asset, raw };
+}
+
+test("common sequences: only explicit current same-studio notes, no private fields or old assets", async () => {
+  const { read, notes, note, reads } = commonFixture();
+  for (const [key, change] of Object.entries({ personal: { title: "개인 (공통)" }, lookalike: { title: "공통" },
+    other: { ownerUid: "foreign" }, ambiguous: { ownerUid: "ambiguous" }, missing: { ownerUid: "unknown" },
+    deleted: { deleted: true }, absentFlag: { deleted: undefined }, mismatch: { studioId: "studio-2" } })) {
+    notes.set(key, { ...note, ...change });
+    await assert.rejects(read(call({ id: key })), { code: "NOT_FOUND" });
+  }
+  const list = await read(call());
+  assert.equal(list.notes.length, 1);
+  assert.equal(list.notes[0].id, "shared");
+  assert.doesNotMatch(JSON.stringify(list), /ownerUid|payload|hidden|author/);
+  assert.ok(!reads.some(p => p.startsWith("sequenceNoteImages/")));
+  const { state } = await read(call({ id: "shared" }));
+  assert.equal(state.moves.main[0].image, "data:image/jpeg;base64,AQID");
+  assert.equal(state.positions.main[0].label, "QA 자세");
+  assert.doesNotMatch(JSON.stringify(state), /hidden|ownerUid|payload|author|memo|audience/);
+  for (let i = 0; i < 102; i++) notes.set("qa" + i, { ...note, title: "(공통) " + i });
+  assert.equal((await read(call())).notes.length, 103);
+});
+
+test("common sequences: recheck removal, title, payload binding, attachments and request shape", async () => {
+  const { read, note, raw, asset } = commonFixture();
+  const open = () => read(call({ id: "shared" }));
+  await read(call());
+  for (const patch of [{ deleted: true }, { title: "개인" }, { payload: "broken" },
+    { payload: JSON.stringify({ ...raw, id: "different" }) }, { payload: JSON.stringify({ ...raw, title: "개인" }) }]) {
+    const saved = { ...note }; Object.assign(note, patch);
+    await assert.rejects(open(), { code: "NOT_FOUND" }); Object.assign(note, saved);
+  }
+  asset.noteId = "different"; await assert.rejects(open(), { code: "NOT_FOUND" });
+  asset.noteId = "shared"; asset.ownerUid = "foreign"; await assert.rejects(open(), { code: "NOT_FOUND" });
+  for (const input of [{ id: "../staffs" }, { id: "" }, { ownerUid: "author" }, { id: "shared", studioId: "studio-1" }])
+    await assert.rejects(read(call(input)), { code: "NOT_FOUND" });
+});
+
+test("common sequences: no reads before current instructor, password change and fresh session gates", async () => {
+  for (const [, changes, session] of accessDenials) {
+    const { read, reads } = commonFixture(staff(changes));
+    await assert.rejects(read({ auth: session, data: {} }));
+    assert.equal(reads.length, 0);
+  }
+  for (const role of ["manager", "owner"]) {
+    const { read, reads } = commonFixture(staff({ role }));
+    await assert.rejects(read(call({}, auth({ role }))), { code: "PERMISSION_DENIED" });
+    assert.equal(reads.length, 0);
+  }
+});
+
 for (const role of ["owner", "manager"] as const) {
   test(`${role} session returns manager while preserving full shared-guard authority`, async () => {
     const current = staff({

@@ -8,6 +8,7 @@ import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/fire
 import { climateHandler, lgThinQConnection } from "../climate/climateCallables";
 import { getInstructorHomeHandler } from "../callable/getInstructorHome";
 import { completeCoreFirstLoginHandler, getCoreAccessSessionHandler, getCoreInstructorWorkspaceHandler } from "../callable/coreInstructorAccess";
+import { getCoreCommonSequencesHandler } from "../callable/coreCommonSequences";
 import {
   getKioskParkingJobStatusHandler,
   lookupKioskCheckinHandler,
@@ -78,7 +79,7 @@ import {
   instructorApplicantEvaluationApiHandler,
   submitInstructorEvaluationQuizHandler,
 } from "../staffEvaluation/instructorEvaluationQuiz";
-import { toHttpsError } from "../utils/errors";
+import { AppError, toHttpsError } from "../utils/errors";
 import { getVideoWatchDashboardHandler, videoWatchEventApiHandler } from "../videoAnalytics/videoWatchAnalytics";
 
 const secretlessCallableOptions = { ...callableOptions, secrets: [] };
@@ -124,6 +125,10 @@ export const completeCoreFirstLogin = onCall({
 });
 export const getCoreInstructorWorkspace = onCall(secretlessCallableOptions, async request => {
   try { return await getCoreInstructorWorkspaceHandler(request); } catch (err) { throw toHttpsError(err); }
+});
+export const getCoreCommonSequences = onCall(secretlessCallableOptions, async request => {
+  try { return await getCoreCommonSequencesHandler(request); }
+  catch (err) { throw toHttpsError(err instanceof AppError ? err : new Error("공통 시퀀스를 불러오지 못했습니다.")); }
 });
 
 const parkingDiscountJobOptions = {

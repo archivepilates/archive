@@ -315,6 +315,14 @@ function firebaseModule(kind) {
         fixture.mustChangePassword = false;
         return { data: { ok: true, requireFreshLogin: true } };
       }
+      if (name === "getCoreCommonSequences") {
+        if (state.session?.role !== "instructor" || fixture.mustChangePassword || state.commonOffline) throw denied("Unavailable");
+        const note = { id: "shared-note", title: "(공통)기본 동작", teacher: "QA B", equipment: "체어", date: "", goal: "QA 목표", moveCount: 1 };
+        if (!Object.keys(payload).length) return { data: { notes: state.commonEmpty ? [] : [note] } };
+        if (payload.id !== note.id || Object.keys(payload).length !== 1) throw denied("Invalid note");
+        return { data: { state: { ...note, schema: "archive.sequence.v1", cues: ["QA 호흡"],
+          moves: { warm: [], main: [{ name: "QA 동작", description: "QA 설명" }], cool: [] } } } };
+      }
       if (name === "getCoreInstructorWorkspace") {
         if (state.session?.role !== "instructor" || fixture.mustChangePassword) throw denied("Workspace before access");
         state.workspaceAttempts++;
@@ -592,7 +600,8 @@ async function noOperatorReads(page, sequence = false) {
     }
   }
   const names = state.callables.map(call => call.name);
-  assert.ok(names.every(name => ["getCoreAccessSession", "getCoreInstructorWorkspace", "completeCoreFirstLogin"].includes(name)));
+  assert.ok(names.every(name => ["getCoreAccessSession", "getCoreInstructorWorkspace", "completeCoreFirstLogin"].includes(name)
+    || (sequence && name === "getCoreCommonSequences")));
   await page.getByTestId("qa-operator-shell").waitFor({ state: "hidden" });
   return state;
 }
@@ -828,6 +837,47 @@ async function sequenceChromeLayout(page, frame, name, manager = false) {
   await frame.getByRole("tab", { name: "작성", exact: true }).click();
   await page.screenshot({ path: path.join(output, `${name}-sequence-write.png`), fullPage: true });
   return { chrome, layout, screenshot, noWrites: true };
+}
+
+async function commonSequenceCase(page, frame, name) {
+  const tab = frame.getByRole("tab", { name: "공통 시퀀스" });
+  const before = await frame.evaluate(() => window.ARCHIVE_TEST.getState());
+  await visibleFocus(tab);
+  await tab.press("Enter");
+  const open = frame.getByRole("button", { name: "(공통)기본 동작 보기" });
+  await open.waitFor();
+  assert.equal(await frame.locator("#commonLibrary button").count(), 1);
+  assert.equal(await frame.getByRole("contentinfo").isVisible(), false);
+  assert.equal(await frame.locator('#pickSource option[value="shared-note"]').count(), 0);
+  assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  assert.ok((await open.boundingBox()).height >= 44);
+  await page.screenshot({ path: path.join(output, name + "-common.png"), fullPage: true });
+  const search = frame.getByRole("searchbox", { name: "공통 시퀀스 검색" });
+  await search.fill("없는 수업");
+  await frame.getByText("검색 결과가 없어요.").waitFor();
+  await search.fill("체어");
+  await open.click();
+  const mobile = await frame.evaluate(() => matchMedia("(max-width:760px)").matches);
+  const viewer = frame.locator(mobile ? "#sequenceReader" : "dialog.sequence-readonly");
+  await viewer.getByText("QA 호흡").waitFor();
+  await viewer.getByText("QA 동작").click();
+  await viewer.getByText("QA 설명").waitFor();
+  assert.equal(await viewer.getByText("수업 후 메모").count(), 0);
+  assert.equal(await viewer.locator("input,textarea,[contenteditable]").count(), 0);
+  await viewer.getByRole("button", { name: mobile ? "목록으로" : "시퀀스 보기 닫기" }).click();
+  await viewer.waitFor({ state: "hidden" });
+  assert.equal(await search.inputValue(), "체어");
+  await search.fill("");
+  await frame.locator("#tab-library").click();
+  assert.equal(await frame.locator("#commonLibrary button").count(), 0);
+  await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = true; });
+  await tab.click();
+  await frame.locator("#commonRetry").waitFor();
+  await page.evaluate(() => { window.__coreFirebaseQA.commonOffline = false; window.__coreFirebaseQA.commonEmpty = true; });
+  await frame.locator("#commonRetry").click();
+  await frame.getByText("등록된 공통 시퀀스가 없어요.").waitFor();
+  await frame.locator("#tab-write").click();
+  assert.deepEqual(await frame.evaluate(() => window.ARCHIVE_TEST.getState()), before);
 }
 
 async function managerSequenceGeometry(page, frame) {
@@ -1989,6 +2039,7 @@ async function runCase(page, base, kind, name) {
     await frame.getByRole("tab", { name: /내 시퀀스/ }).waitFor();
     await frame.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth);
     const sequenceLayout = await sequenceChromeLayout(page, frame, name);
+    await commonSequenceCase(page, frame, name);
     const state = await noOperatorReads(page, true);
     state.sequenceLayout = sequenceLayout;
     assert.equal(state.callables.some(call => call.name === "getCoreInstructorWorkspace"), false);

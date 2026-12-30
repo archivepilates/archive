@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { ACTIONS as CALLABLE_ACTIONS, UNSUPPORTED } from '../../services/archive-core-mcp/src/actions.mjs';
 import { ACTIONS as CATALOG } from '../../services/archive-core-mcp/src/catalog.mjs';
@@ -26,7 +27,7 @@ test('fixed callable exports are covered without inventing endpoints or exposing
   const supported = new Set(CALLABLE_ACTIONS.map(action => action.name));
   assert.equal(supported.size, CALLABLE_ACTIONS.length);
   const excludedNames = ['memberInquiryStaff', 'operatorCaptureStudioMateReferral', 'getStudioMateReferralDashboard',
-    'getCoreAccessSession', 'coreCleaningChecklist', 'managePrivateReportEdition', 'completeCoreFirstLogin', 'loginStaffWithPin',
+    'getCoreAccessSession', 'getCoreCommonSequences', 'coreCleaningChecklist', 'managePrivateReportEdition', 'completeCoreFirstLogin', 'loginStaffWithPin',
     'setupStaffPinWithTempCode', 'adminIssueStaffTempCode', 'registerFcmToken',
     'adminSyncLecturesRange', 'adminSyncManagerStaffs', 'adminPollManagerNotices'];
   const excluded = new Set(excludedNames);
@@ -194,8 +195,8 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
           });
           reports.push(report);
           // Capture before assertions so any layout regression leaves inspectable evidence.
-          await page.screenshot({ path: new URL(`viewport-${width}.png`, output).pathname });
-          await section.screenshot({ path: new URL(`section-${width}.png`, output).pathname });
+          await page.screenshot({ path: fileURLToPath(new URL(`viewport-${width}.png`, output)) });
+          await section.screenshot({ path: fileURLToPath(new URL(`section-${width}.png`, output)) });
           assert.ok(report.heading.trim());
           assert.equal(report.labels.length, 5);
           assert.equal(new Set(report.labels.map(label => label.trim()).filter(Boolean)).size, 5);
@@ -223,7 +224,7 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
           assert.ok(recoveryLayout.left >= -1 && recoveryLayout.right <= width + 1);
           assert.ok(recoveryLayout.scroll <= recoveryLayout.client + 1);
           assert.equal(recoveryLayout.overflow, false);
-          await recovery.screenshot({ path: new URL(`${policyId}-${width}.png`, output).pathname });
+          await recovery.screenshot({ path: fileURLToPath(new URL(`${policyId}-${width}.png`, output)) });
           }
           if (report.documentWidth > width + 1) {
             t.diagnostic(`Existing rules overflow outside MCP section at ${width}px: ${JSON.stringify(report.outside)}`);
@@ -233,7 +234,7 @@ test('actual CORE MCP rules remain readable with real styles at 320/390/768/1440
       assert.deepEqual(errors, [], 'no browser script errors');
       assert.deepEqual(network.filter(request => request.decision === 'blocked'), [], 'no unexpected network attempts');
       assert.ok(network.every(request => request.method === 'GET' && assets.has(request.url)));
-      t.diagnostic(`Screenshots: ${output.pathname} (4 viewport + 4 full-section captures)`);
+      t.diagnostic(`Screenshots: ${fileURLToPath(output)} (4 viewport + 4 full-section captures)`);
     } finally {
       await context.close();
     }

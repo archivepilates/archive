@@ -235,6 +235,7 @@ export const UNSUPPORTED = [
   { name: 'coreCleaningChecklist', reason: '센터관리 화면 전용입니다. 강사 청소 기록 및 관리자 구역 편집을 MCP 액션으로 자동화하거나 노출하지 않습니다.' },
   { name: 'managePrivateReportEdition', reason: '담당 강사 전용입니다. 원본 전달 확인, 수정본 작성과 미리보기, 발송 확인은 CORE 강사 화면에서만 진행합니다.' },
   { name: 'getCoreAccessSession', reason: '인증·접근 세션 조회는 auth 모듈 전용입니다. 업무 액션으로 중복 노출하지 않습니다.' },
+  { name: 'getCoreCommonSequences', reason: 'CORE 재직 강사 화면 전용 공통 시퀀스 조회입니다. 운영자 도구에 별도 노출하지 않습니다.' },
   { name: 'completeCoreFirstLogin', reason: '최초 비밀번호 설정은 인증 정보 변경이므로 업무 MCP에서 제외합니다.' },
   { name: 'loginStaffWithPin', reason: 'PIN 인증과 인증 토큰 발급은 업무 액션이 아닙니다.' },
   { name: 'setupStaffPinWithTempCode', reason: '임시코드·PIN 변경은 업무 MCP에서 제외합니다.' },
