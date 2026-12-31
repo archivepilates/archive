@@ -1,4 +1,5 @@
 export const ROUND_CORRECTION_POLICY = "imweb_instructor_round_correction_v1";
+export const VERIFIED_MANUAL_ROUND_BASIS = "manual_native_date_with_original_paid_order_v1";
 export const ROUND_CORRECTION_SOURCE_MAX_AGE_MS = 45 * 60_000;
 
 const registrationId = /^ilr_[a-f0-9]{24}$/;
@@ -21,8 +22,14 @@ export function verifiedInstructorRoundCorrection(row: Record<string, any> | nul
       && row?.orderAllocation?.resolutionKey === allocation && row?.externalOrder?.attendeeResolutionKey === allocation
       && row?.externalOrder?.quantity === 2 && row?.externalOrder?.paidAmount === 80000
       && row?.externalOrder?.totalPaidAmount === 160000 && row?.ticketPrice === 80000;
+  const manual = p?.basis === VERIFIED_MANUAL_ROUND_BASIS;
+  const lifecycle = manual ? allocation === undefined && typeof p.approvalDigest === "string" && digest.test(p.approvalDigest)
+    && row?.mode === "returning_member" && row.status === "completed" && !row.externalOrderReviewRequired && !row.lastError
+    && row.operatorChecks?.paymentConfirmed === true && row.operatorChecks?.seatConfirmed === true
+    && row.ticketPrice === 80000 && row.externalOrder?.paidAmount === 80000 && row.evidence?.ticketPaymentAmount === 80000
+    : p?.basis === undefined && row?.status === "action_required" && row.externalOrderReviewRequired === true;
   if (!row || !p || p.policy !== ROUND_CORRECTION_POLICY || p.status !== "verified"
-    || row.status !== "action_required" || row.externalOrderReviewRequired !== true
+    || !lifecycle
     || row.cancellation || row.newMemberSimulation || row.evidence?.newMemberSimulation
     || row.externalEffectStarted || row.intakeOnly || (row.courseKind && row.courseKind !== "standard")
     || row.studioId !== p.studioId || p.studioId !== "5330"
@@ -47,7 +54,7 @@ export function verifiedInstructorRoundCorrection(row: Record<string, any> | nul
     || Date.parse(p.sourceObservedAt) < Date.parse(p.verifiedAt))) return null;
   return p as { policy: typeof ROUND_CORRECTION_POLICY; status: "verified"; studioId: string;
     registrationId: string; orderNo: string; itemNo: string; fromLessonDate: string; toLessonDate: string;
-    sourceFingerprint: string; memberId: string; ticketId: string; attendeeResolutionKey?: string; verifiedAt: string; sourceObservedAt?: string };
+    sourceFingerprint: string; basis?: typeof VERIFIED_MANUAL_ROUND_BASIS; approvalDigest?: string; memberId: string; ticketId: string; attendeeResolutionKey?: string; verifiedAt: string; sourceObservedAt?: string };
 }
 
 export function freshInstructorRoundCorrection(row: Record<string, any> | null | undefined, now = Date.now()) {
