@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { IMWEB_LESSON_POLICY as policy, assessInstructorOrder, assertSamePaidOrder, orderFingerprint, orderLedgerId, needsPaymentMethodReassessment } from './imweb-instructor-order-policy.mjs';
-import { normalizeInstructorLessonPhone, isInstructorLessonWaitlist } from './instructor-lesson-registration-contract.mjs';
+import { instructorLessonRegistrationId, normalizeInstructorLessonPhone, isInstructorLessonWaitlist } from './instructor-lesson-registration-contract.mjs';
 import { recordAutomationStatus } from './archive-core-ops-logging.mjs';
 import { acquireStudioMateBrowserLock } from './studiomate-browser-lock.mjs';
 import { imwebRequestFailure, isTransientReadFailure, sanitizeImwebFailureDetails } from './imweb-read-failure.mjs';
@@ -12,7 +12,8 @@ import { observeAutomationRun, sendAutomationHealthEmail } from './automation-fa
 import { formatOperationsReport } from './operations-email-format.mjs';
 import { classifyCompletedInstructorRefunds } from './instructor-order-refund-reporting.mjs';
 import { classifyInstructorOrderHealthHolds } from './instructor-order-health-holds.mjs';
-import { freshInstructorRoundCorrection, hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim,
+import { dbManualRoundConflicts, readManualRoundMirror } from './instructor-round-exchange-operator.mjs';
+import { VERIFIED_MANUAL_ROUND_BASIS, freshInstructorRoundCorrection, hasInstructorRoundCorrectionClaim, instructorRoundCorrectionSeatClaim,
   verifiedInstructorRoundCorrection } from '../../firebase/kangsain-functions/functions/src/instructorLessonRegistration/instructorLessonRoundCorrection.ts';
 
 const emailContext = { area: '강사레슨', title: '홈페이지 자동접수', link: 'https://core.archivepilates.com/instructor-lessons/' };
@@ -182,7 +183,13 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
       }
       const retainedRef = db.collection('instructorLessonRegistrations').doc(old.registrationId);
       const retained = old.registrationId === input.registrationId ? registration : await tx.get(retainedRef);
-      const correction = verifiedInstructorRoundCorrection(retained.data());
+      const retainedRow = retained.data();
+      const correction = verifiedInstructorRoundCorrection(retainedRow);
+      if (old.roundCorrection.basis === VERIFIED_MANUAL_ROUND_BASIS
+        || retainedRow?.roundCorrection?.basis === VERIFIED_MANUAL_ROUND_BASIS) {
+        return observeManualInstructorRound({ db, tx, ledgerRef, old, retainedRef, retainedRow, correction, input,
+          fingerprint, now, job: old.registrationId === input.registrationId ? job.data() : undefined });
+      }
       if (correction && old.fingerprint === fingerprint && correction.sourceFingerprint === fingerprint
         && Object.entries(correction).every(([key, value]) => old.roundCorrection[key] === value)
         && correction.toLessonDate === input.lessonDate && correction.orderNo === input.orderNo
@@ -312,6 +319,51 @@ export async function importInstructorOrder(db, order, { apply = false, now = ne
   });
 }
 
+async function observeManualInstructorRound({ db, tx, ledgerRef, old, retainedRef, retainedRow, correction, input, fingerprint, now, job }) {
+  const evidence = old.roundCorrection;
+  const review = { status: 'review_required', orderNo: input.orderNo,
+    reason: '수동 회차 정정 이후 결제 원본 또는 수강권 연결 확인필요',
+    ...(evidence?.toLessonDate ? { roundCorrectionWatchDate: evidence.toLessonDate } : {}) };
+  if (evidence?.status === 'source_changed') return review;
+  const eligible = correction?.basis === VERIFIED_MANUAL_ROUND_BASIS && old.status === 'queued'
+    && old.fingerprint === fingerprint && correction.sourceFingerprint === fingerprint
+    && correction.orderNo === input.orderNo && old.orderNo === input.orderNo && old.registrationId === input.registrationId
+    && correction.registrationId === input.registrationId && correction.itemNo === input.itemNo
+    && correction.fromLessonDate === input.lessonDate && old.paymentAmount === 80000 && input.paidAmount === 80000
+    && !old.attendeeResolution && !old.jointRoundCorrection && retainedRow.evidence?.ticketId === job?.ticketId
+    && job?.externalOrder?.orderNo === input.orderNo && job.status === 'done' && job.currentStep === 'complete'
+    && !job.cancellation && !job.externalEffectStarted && !job.externalOrderReviewRequired
+    && Object.entries(correction).every(([key, value]) => evidence[key] === value)
+    && Object.keys(correction).length === Object.keys(evidence).length;
+  if (eligible) {
+    const elapsed = now.getTime() - Date.parse(correction.sourceObservedAt ?? correction.verifiedAt);
+    const toId = instructorLessonRegistrationId(policy.studioId, retainedRow.memberPhone, correction.toLessonDate);
+    const [destination, newJob, form, conflicts, mirror] = await Promise.all([
+      ...['instructorLessonRegistrations', 'studiomateInstructorLessonJobs', 'eformsignInstructorMemberJobs']
+        .map(root => tx.get(db.collection(root).doc(toId))),
+      dbManualRoundConflicts(db, tx, correction, retainedRow), readManualRoundMirror(db, tx, correction, retainedRow, now),
+    ]);
+    if (!destination.exists && !newJob.exists && !form.exists && !conflicts) {
+      // A delayed native or Excel observation is not proof of drift. Do not advance the clock.
+      if (!mirror.ok || elapsed < 0) return review;
+      if (elapsed >= policy.intervalMs) {
+        const sourceObservedAt = now.toISOString();
+        tx.update(retainedRef, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
+        tx.update(ledgerRef, { 'roundCorrection.sourceObservedAt': sourceObservedAt });
+      }
+      return { status: 'unchanged', orderNo: input.orderNo, roundCorrectionVerified: true,
+        roundCorrectionWatchDate: correction.toLessonDate };
+    }
+  }
+  // Keep original payment, date and receipt data untouched; mark only the correction as needing review.
+  if (retainedRow?.source?.type === 'imweb_paid_order' && retainedRow.source.sourceId === input.orderNo
+    && retainedRow.roundCorrection?.basis === VERIFIED_MANUAL_ROUND_BASIS) {
+    tx.update(retainedRef, { 'roundCorrection.status': 'source_changed' });
+  }
+  if (evidence?.basis === VERIFIED_MANUAL_ROUND_BASIS) tx.update(ledgerRef, { 'roundCorrection.status': 'source_changed' });
+  return review;
+}
+
 export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '', force = false, read = imwebOrderRead,
   recordStatus = recordAutomationStatus, attention = notifyAttention,
   notify = event => sendAutomationHealthEmail(emailContext, event),
@@ -346,6 +398,17 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
     const corrections = Object.fromEntries(Object.entries(state.corrections || {}).filter(([no, until]) =>
       /^\d{15}$/.test(no) && until > Date.now() && Boolean(watch[no])));
     if (!orderNo) {
+      // Discovery cannot depend on a changed order fingerprint: the paid Imweb order deliberately keeps its old date.
+      const manual = await db.runTransaction(tx => tx.get(db.collection('imwebInstructorLessonOrders')
+        .where('roundCorrection.basis', '==', VERIFIED_MANUAL_ROUND_BASIS).limit(101)), { readOnly: true });
+      if (manual.docs.length > 100) throw new Error('수동 회차 정정 조회 상한 초과: 확인필요');
+      for (const entry of manual.docs) {
+        const data = entry.data(), value = data?.roundCorrection;
+        if (!/^\d{15}$/.test(value?.orderNo || '') || entry.id !== orderLedgerId(value.orderNo)
+          || !/^2027-\d{2}-\d{2}$/.test(value.toLessonDate || '')) continue;
+        const until = Date.parse(value.toLessonDate + 'T23:59:59+09:00') + 86400000;
+        if (until > Date.now()) watch[value.orderNo] = corrections[value.orderNo] = until;
+      }
       const listed = new Set(orders.map(o => String(o.orderNo)));
       for (const no of Object.keys(watch)) if (!listed.has(no)) orders.push(readImwebOrder(no, read));
     }
@@ -368,8 +431,9 @@ export async function syncImwebInstructorOrders(db, { apply = false, orderNo = '
       else if (resolvedPaymentMethodIssue(item)) delete issues[item.orderNo];
       fingerprints[order.orderNo] = orderFingerprint(fresh);
       const assessment = assessInstructorOrder(fresh);
-      if (assessment.lessonDate) {
-        watch[order.orderNo] = Date.parse(`${assessment.lessonDate}T23:59:59+09:00`) + 86400000;
+      const effectiveWatchDate = item.roundCorrectionWatchDate ?? assessment.lessonDate;
+      if (effectiveWatchDate) {
+        watch[order.orderNo] = Math.max(watch[order.orderNo] || 0, Date.parse(`${effectiveWatchDate}T23:59:59+09:00`) + 86400000);
         if (item.roundCorrectionVerified === true) corrections[order.orderNo] = watch[order.orderNo];
       }
     }

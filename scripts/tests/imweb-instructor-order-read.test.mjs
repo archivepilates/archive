@@ -136,8 +136,23 @@ test('partial scan makes no registration writes and preserves failure details in
   await writeFile(path.join(stateDir, 'state.json'), JSON.stringify(baseline), { mode: 0o600 });
   const notifications = [];
   const statuses = [];
-  const db = { collection: () => assert.fail('partial scan cannot create member-facing jobs'),
-    runTransaction: () => assert.fail('partial scan cannot write registrations') };
+  let listComplete = false;
+  const correctionQuery = { label: 'corrections' };
+  const db = {
+    collection: name => {
+      assert.ok(listComplete);
+      assert.equal(name, 'imwebInstructorLessonOrders');
+      return { where: (field, op) => {
+        assert.deepEqual([field, op], ['roundCorrection.basis', '==']);
+        return { limit: n => { assert.equal(n, 101); return correctionQuery; } };
+      } };
+    },
+    runTransaction: async (callback, options) => {
+      assert.ok(listComplete);
+      assert.deepEqual(options, { readOnly: true });
+      return callback({ get: ref => { assert.equal(ref, correctionQuery); return { docs: [] }; } });
+    },
+  };
   const notify = async event => { notifications.push(event); return { messageId: 'fixture' }; };
   const read = args => {
     if (args[0] === 'config') return context;
@@ -160,6 +175,7 @@ test('partial scan makes no registration writes and preserves failure details in
   assert.equal(skipped.skipped, 'throttled');
   assert.equal(notifications.length, 1);
   assert.equal(JSON.parse(await readFile(path.join(stateDir, 'query-alert-state.json'), 'utf8')).consecutiveFailures, 3);
+  listComplete = true;
   const completeRead = args => args[0] === 'config' ? context : page();
   await syncImwebInstructorOrders(db, { apply: true, force: true, stateDir, read: completeRead, notify, recordStatus: async () => {} });
   await syncImwebInstructorOrders(db, { apply: true, force: true, stateDir, read: completeRead, notify, recordStatus: async () => {} });

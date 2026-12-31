@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, link, mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   parseRoundExchangeArgs, planInstructorRoundExchange, readRoundExchangeImwebEvidence, readRoundExchangeProofFile,
-  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange, planJointInstructorRoundExchange, jointRoundNativeProofScope,
+  ROUND_EXCHANGE_PROOF_MAX_AGE_MS, runInstructorRoundExchange, planJointInstructorRoundExchange, jointRoundNativeProofScope, manualRoundNativeProofScope, VERIFIED_MANUAL_ROUND_BASIS,
 } from '../lib/instructor-round-exchange-operator.mjs';
 import { IMWEB_LESSON_POLICY as policy, orderFingerprint, orderLedgerId,
   createInstructorOrderAttendeeResolution, INSTRUCTOR_ORDER_JOINT_HOLD_REASON } from '../lib/imweb-instructor-order-policy.mjs';
@@ -16,7 +16,7 @@ import {
   instructorLessonRegistrationId,
 } from '../lib/instructor-lesson-registration-contract.mjs';
 
-import { importInstructorOrder, resolvedPaymentMethodIssue } from '../lib/imweb-instructor-orders.mjs';
+import { importInstructorOrder, resolvedPaymentMethodIssue, syncImwebInstructorOrders } from '../lib/imweb-instructor-orders.mjs';
 
 const now = new Date('2026-12-09T12:00:00.000Z');
 const seenAt = new Date(+now - 1000).toISOString();
@@ -88,14 +88,14 @@ function fakeDb(fixture) {
   }
   const snapshot = ([ref, value]) => ({ id: ref.split('/').at(-1), ref: { ref }, exists: value !== undefined, data: () => structuredClone(value) });
   const doc = ref => ({ ref, get: async () => snapshot([ref, docs.get(ref)]) });
-  function query(root, field, op, value, count = 1000) {
-    return { root, field, op, value, limit: count };
+  function query(root, fields, count = 1000) {
+    return { root, fields, limit: n => ({ root, fields, count: n }), count,
+      where: (...field) => query(root, [...fields, field], count) };
   }
   const calls = [];
   return { docs, calls,
     doc,
-    collection: root => ({ doc: id => doc(root + '/' + id), where: (field, op, value) =>
-      ({ ...query(root, field, op, value), limit: limit => query(root, field, op, value, limit) }) }),
+    collection: root => ({ doc: id => doc(root + '/' + id), where: (...field) => query(root, [field]) }),
     async runTransaction(callback, options = {}) {
       const call = { options, reads: [], updates: [] };
       calls.push(call);
@@ -106,11 +106,12 @@ function fakeDb(fixture) {
             call.reads.push(target.ref);
             return snapshot([target.ref, docs.get(target.ref)]);
           }
-          assert.equal(target.op, '==');
           const found = [...docs].filter(([key, value]) => key.startsWith(target.root + '/')
-            && target.field.split('.').reduce((store, field) => store?.[field], value) === target.value)
-            .slice(0, target.limit).map(snapshot);
-          call.reads.push(target.root + '?' + target.value);
+            && target.fields.every(([field, op, expected]) => {
+              assert.equal(op, '==');
+              return field.split('.').reduce((store, field) => store?.[field], value) === expected;
+            })).slice(0, target.count).map(snapshot);
+          call.reads.push(target.root + '?' + target.fields.map(([, , expected]) => expected).join(','));
           return { docs: found, empty: found.length === 0 };
         },
         update(target, patch) {
@@ -584,4 +585,129 @@ test('native proof collector admits both exact paid rows, including returning at
   assert.equal(jointRoundNativeProofScope(f.state.ledger, '202612090000009', f.scope.registrationIds, registrations), false);
   f.state.ledger.attendeeResolution.status = 'approved';
   assert.equal(allowed(), false);
+});
+
+function manualFixture() {
+  const f = fixture(), { order, sectionRead, itemRead } = f.imweb;
+  f.scope.manualApprovalId = 'Sentinel_' + 'b'.repeat(32);
+  order.orderStatus = 'CLOSED';
+  for (const section of [order.sections[0], sectionRead]) {
+    section.orderSectionStatus = 'PURCHASE_CONFIRMATION';
+    section.exchangeCount = 0;
+    delete section.exchangeInfo;
+  }
+  for (const item of [order.sections[0].sectionItems[0], sectionRead.sectionItems[0], itemRead])
+    item.productInfo.optionInfo.수강일 = '2027년 1월 9일(토)';
+  Object.assign(f.state.ledger, { status: 'queued', reason: 'verified paid order', fingerprint: orderFingerprint(order) });
+  Object.assign(f.state.registration, { status: 'completed', mode: 'returning_member', lastError: null,
+    externalOrderReviewRequired: false, operatorChecks: { paymentConfirmed: true, seatConfirmed: true } });
+  f.state.registration.steps.eformsign.status = 'not_required';
+  delete f.state.registration.evidence.eformsignDocumentId;
+  delete f.state.form;
+  f.state.job.mode = 'returning_member';
+  f.state.mirror = { ok: true, binding: { profileId: 'synthetic-profile', to: toLessonDate, price } };
+  return f;
+}
+
+function seedManualMirror(db, instant = now) {
+  const memberImportId = 'c'.repeat(32), bookingImportId = 'd'.repeat(32);
+  db.docs.set('automationStatus/studiomate-excel-sync', { lastRunAt: instant, status: 'warning',
+    sourceImportIds: [memberImportId, bookingImportId] });
+  const run = { studioId, status: 'applied', importedAt: instant, rowCount: 7 };
+  db.docs.set('sourceImports/' + memberImportId, { ...run, sourceKind: 'studiomate_member_excel' });
+  db.docs.set('sourceImports/' + bookingImportId, { ...run, sourceKind: 'studiomate_reservation_excel',
+    sourceFileName: '예약내역_2027-01-08_2027-01-11-ab0.xlsx' });
+  db.docs.set('memberProfiles/synthetic-profile', { studioId, name, phone, studiomateMemberId: memberId,
+    syncedAt: new Date(+instant - 24 * 60 * 60_000), activeTickets: [{ name: ticketName, status: '사용예정', availableFrom: toLessonDate,
+      expiresAt: toLessonDate, userTicketId: '', paymentAmount: 80000 }] });
+}
+
+test('no-exchange operator and ordinary replay preserve one original payment, receipt, notice and exact record date', async () => {
+  const f = manualFixture(), db = fakeDb(f);
+  seedManualMirror(db);
+  const original = structuredClone(db.docs);
+  const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+  assert.equal(parseRoundExchangeArgs([...args, '--manual-approval-id=' + f.scope.manualApprovalId]).manualApprovalId, f.scope.manualApprovalId);
+  assert.equal(manualRoundNativeProofScope(f.state.ledger, orderNo, f.state.registration), true);
+  const dry = await run(f.scope);
+  assert.equal(dry.status, 'dry_run');
+  assert.deepEqual(db.docs, original);
+  const scope = { ...f.scope, apply: true, digest: dry.digest };
+  f.failWriteAt = 2;
+  await assert.rejects(run(scope), /injected transaction failure/);
+  assert.deepEqual(db.docs, original);
+  f.failWriteAt = 0;
+  assert.equal((await run(scope)).status, 'applied');
+  assert.equal((await run(scope)).status, 'already_applied');
+  assert.deepEqual([...db.docs.keys()], [...original.keys()]);
+  const registrationPath = roots.registration + '/' + registrationId;
+  const { roundCorrection: marker, ...r } = db.docs.get(registrationPath);
+  const { roundCorrection: orderMarker, ...l } = db.docs.get(ledgerPath);
+  assert.deepEqual(r, original.get(registrationPath));
+  assert.deepEqual(l, original.get(ledgerPath));
+  assert.deepEqual(orderMarker, marker);
+  assert.equal(marker.basis, VERIFIED_MANUAL_ROUND_BASIS);
+  assert.ok(!JSON.stringify(marker).includes(f.scope.manualApprovalId));
+  assert.deepEqual(db.docs.get(roots.job + '/' + registrationId), original.get(roots.job + '/' + registrationId));
+  const later = new Date('2027-02-01T04:00:00.000Z');
+  // The historical source date is past. The watch still uses the destination and never asks for a second issuance.
+  seedManualMirror(db, later);
+  const replay = await importInstructorOrder(db, f.imweb.order, { apply: true, now: later, tracked: true });
+  assert.equal(replay.roundCorrectionVerified, true);
+  assert.equal(replay.roundCorrectionWatchDate, toLessonDate);
+  assert.equal(db.docs.get(ledgerPath).roundCorrection.sourceObservedAt, later.toISOString());
+  const refunded = structuredClone(f.imweb.order);
+  refunded.totalRefundedPrice = price;
+  assert.equal((await importInstructorOrder(db, refunded, { apply: true, now: later, tracked: true })).status, 'review_required');
+  assert.equal(db.docs.get(registrationPath).roundCorrection.status, 'source_changed');
+  assert.equal(db.docs.get(ledgerPath).roundCorrection.status, 'source_changed');
+  assert.equal(db.docs.get(ledgerPath).fingerprint, orderFingerprint(f.imweb.order), 'retain original paid source');
+  assert.deepEqual([...db.docs.keys()], [...original.keys()]);
+});
+
+test('normal scan discovers a manual correction after the earlier order is out of both cache and recent list', async t => {
+  const f = manualFixture(), db = fakeDb(f);
+  seedManualMirror(db);
+  const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+  const dry = await run(f.scope);
+  await run({ ...f.scope, apply: true, digest: dry.digest });
+  const later = new Date('2027-02-01T04:00:00.000Z');
+  seedManualMirror(db, later);
+  t.mock.timers.enable({ apis: ['Date'], now: later });
+  const base = await mkdtemp(path.join(os.tmpdir(), 'manual-order-watch-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  await writeFile(path.join(base, 'state.json'), JSON.stringify({ fingerprints: { [orderNo]: orderFingerprint(f.imweb.order) },
+    watch: {}, issues: {} }), { mode: 0o600 });
+  const read = (...[args]) => {
+    if (args[0] === 'config') return { resolved_profile: { site_code: policy.siteCode, unit_code: policy.unitCode } };
+    if (args[1] === 'list') return { data: { currentPage: 1, totalPage: 0, totalCount: 0, list: [] } };
+    assert.deepEqual(args, ['order', 'get', orderNo]);
+    return { data: f.imweb.order };
+  };
+  const summary = await syncImwebInstructorOrders(db, { apply: true, stateDir: base, read,
+    recordStatus: async () => {}, attention: async () => assert.fail(), notify: async () => assert.fail() });
+  assert.equal(summary.items[0]?.roundCorrectionVerified, true);
+  assert.equal(db.docs.get(ledgerPath).roundCorrection.sourceObservedAt, later.toISOString());
+  const cached = JSON.parse(await readFile(path.join(base, 'state.json'), 'utf8'));
+  assert.ok(cached.watch[orderNo] >= Date.parse(toLessonDate));
+});
+
+test('manual correction stops on exchange, missing mirror, pre-existing native origin booking or competing destination', async t => {
+  for (const name of ['exchange', 'later ticket', 'no mirror', 'origin booking', 'same destination', 'missing approval']) await t.test(name, async () => {
+    const f = manualFixture(), db = fakeDb(f);
+    seedManualMirror(db);
+    let code;
+    if (name === 'exchange') { f.imweb.sectionRead.exchangeCount = 1; code = 'ORIGINAL_PAID_ORDER_NOT_UNCHANGED'; }
+    if (name === 'later ticket') { f.native.proof.members[0].ticketRead.tickets[0].userTicketId = '98999'; code = 'NATIVE_TICKET_NOT_UNIQUE_ACTIVE_ON_DESTINATION'; }
+    if (name === 'no mirror') { db.docs.delete('memberProfiles/synthetic-profile'); code = 'MANUAL_DESTINATION_NOT_CONFIRMED_IN_CURRENT_MIRROR'; }
+    if (name === 'origin booking') {
+      db.docs.set('bookings/synthetic-old', { studioId, lectureDate: fromLessonDate, memberId, appStatus: 'reserved' });
+      code = 'MANUAL_DESTINATION_NOT_CONFIRMED_IN_CURRENT_MIRROR';
+    }
+    if (name === 'same destination') { db.docs.set(roots.registration + '/' + destinationId, {});
+      code = 'DESTINATION_RECORD_EXISTS_OR_UNVERIFIED'; }
+    if (name === 'missing approval') { delete f.scope.manualApprovalId; code = 'ORDER_NOT_CLEAN_COMPLETED_OFFLINE_EXCHANGE'; }
+    await assert.rejects(runInstructorRoundExchange({ db, scope: f.scope, native: f.native, readImweb: () => f.imweb, now: () => now }), { code });
+    assert.ok(db.calls.every(c => !c.updates.length));
+  });
 });

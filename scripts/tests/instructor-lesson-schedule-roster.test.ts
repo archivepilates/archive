@@ -418,3 +418,32 @@ test("two seats from a joint paid order move once each; native discrepancies are
   const invalid = { ...rows[0], externalOrder: { ...rows[0].externalOrder, totalPaidAmount: 80_000 } };
   assert.equal(buildInstructorLessonScheduleSummaries({ ...input, registrations: [invalid] })[0].occupiedCount, 1);
 });
+
+test("a verified CORE-only manual change retains the paid origin but maps the existing native pass to one new seat", () => {
+  const to = range.endDate, row = correctionRow();
+  const manual = { ...row, status: "completed", mode: "returning_member", lastError: null,
+    operatorChecks: { paymentConfirmed: true, seatConfirmed: true }, externalOrderReviewRequired: false,
+    ticketPrice: 80000, externalOrder: { ...row.externalOrder, paidAmount: 80000 },
+    evidence: { ...row.evidence, ticketPaymentAmount: 80000 },
+    roundCorrection: { ...row.roundCorrection, basis: "manual_native_date_with_original_paid_order_v1",
+      approvalDigest: "c".repeat(64) },
+  };
+  const { memberId } = manual.roundCorrection;
+  const ticketHolder = { ...holder(1, to), memberId };
+  const roster = (record: Record<string, any>, bookings: ReturnType<typeof booking>[] = [], now = correctionNow) =>
+    buildInstructorLessonScheduleSummaries({ ...range, studioId: "5330", now, officialDates: [date, to],
+      lectures: [{ id: "target", date: to, title: "강사레슨", startAt: to + "T13:00:00+09:00" }],
+      registrations: [record], bookings, ticketHolders: [ticketHolder] });
+  const [origin, destination] = roster(manual);
+  assert.equal(origin.occupiedCount, 0);
+  assert.equal(destination.occupiedCount, 1);
+  assert.equal(destination.roster?.[0].memberId, memberId);
+  assert.equal(destination.roster?.[0].issuedTicketVerified, true);
+  assert.equal(destination.roster?.[0].canCancel, false);
+  assert.equal(destination.roster?.[0].registrationId, undefined);
+  assert.equal(manual.lessonDate, date);
+  assert.equal(roster(manual, [booking(1)])[0].occupiedCount, 1, "independent older booking is not hidden");
+  assert.equal(roster(manual, [], correctionNow + 46 * 60_000)[0].occupiedCount, 1, "stale evidence is not enough");
+  assert.equal(roster({ ...manual, roundCorrection: { ...manual.roundCorrection, approvalDigest: "" } })[0].occupiedCount, 1);
+  assert.equal(roster({ ...manual, operatorChecks: { paymentConfirmed: false, seatConfirmed: true } })[0].occupiedCount, 1);
+});
