@@ -25,9 +25,9 @@ ${notes.length ? `<section><ul class="note-list">${notes.map(n=>`<li>${escape(n)
 }
 
 // The inline index intentionally excludes the standalone notes, including payment-account details.
-export function renderSettlementRecipientDetail({name, role='강사', totalClasses, payout,
+export function renderSettlementRecipientDetail({name, hireDate, role='강사', totalClasses, payout,
   payoutLabel='최종 지급 기준액', payoutDescription='지급액', metrics=[], sections=[]}) {
-  return `<section class="person"><div class="panel"><div class="label">${escape(role)}</div><div class="name">${escape(name)}</div><div class="role">총 수업 ${escape(totalClasses)}회</div></div>
+  return `<section class="person"><div class="panel"><div class="label">${escape(role)}</div><div class="name">${escape(name)}</div>${hireDate ? '<div class="role">입사일 ' + escape(hireDate) + '</div>' : ''}<div class="role">총 수업 ${escape(totalClasses)}회</div></div>
 <div class="panel"><div class="label">${escape(payoutLabel)}</div><div class="total">${escape(payout)}</div><div class="role">${escape(payoutDescription)}</div></div></section>
 <section class="grid">${metrics.map(m=>`<div class="metric"><div class="label">${escape(m.label)}</div><div class="value${String(m.value).endsWith('원') ? ' money' : ''}">${escape(m.value)}</div>${(m.details || []).map(detail=>`<div class="metric-detail">${escape(detail)}</div>`).join('')}</div>`).join('')}</section>
 ${sections.map(s=>`<section>${s.heading ? `<h2>${escape(s.heading)}</h2>` : ''}${s.html}</section>`).join('')}`;
