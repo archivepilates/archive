@@ -17,6 +17,7 @@ import {
 } from '../lib/instructor-lesson-registration-contract.mjs';
 
 import { importInstructorOrder, resolvedPaymentMethodIssue, syncImwebInstructorOrders } from '../lib/imweb-instructor-orders.mjs';
+import { recordAutomationStatus } from '../lib/archive-core-ops-logging.mjs';
 
 const now = new Date('2026-12-09T12:00:00.000Z');
 const seenAt = new Date(+now - 1000).toISOString();
@@ -87,7 +88,13 @@ function fakeDb(fixture) {
     if (row[kind]) docs.set(root + '/' + row.registration.registrationId, structuredClone(row[kind]));
   }
   const snapshot = ([ref, value]) => ({ id: ref.split('/').at(-1), ref: { ref }, exists: value !== undefined, data: () => structuredClone(value) });
-  const doc = ref => ({ ref, get: async () => snapshot([ref, docs.get(ref)]) });
+  const doc = ref => ({ ref, get: async () => snapshot([ref, docs.get(ref)]),
+    async set(data, options) {
+      assert.equal(ref, 'automationStatus/studiomate-excel-sync');
+      assert.deepEqual(options, { merge: true });
+      docs.set(ref, { ...docs.get(ref), ...structuredClone(data) });
+    },
+  });
   function query(root, fields, count = 1000) {
     return { root, fields, limit: n => ({ root, fields, count: n }), count,
       where: (...field) => query(root, [...fields, field], count) };
@@ -621,6 +628,63 @@ function seedManualMirror(db, instant = now) {
     syncedAt: new Date(+instant - 24 * 60 * 60_000), activeTickets: [{ name: ticketName, status: '사용예정', availableFrom: toLessonDate,
       expiresAt: toLessonDate, userTicketId: '', paymentAmount: 80000 }] });
 }
+
+const automationId = 'studiomate-excel-sync';
+const syncPath = 'automationStatus/' + automationId;
+const runId = '2026-12-09T11-38-00-000Z-run-apply';
+const healthCheck = (db, status, observedRunId = runId) => recordAutomationStatus(db, {
+  automationId, observedRunId, status, runId: 'health_quick', lastResult: 'Health observation',
+  lastRunAt: now.toISOString(), warnings: ['synthetic finding'],
+});
+
+test('health observation preserves the applied Excel run and the next ordinary order scan verifies the correction', async () => {
+  const f = manualFixture(), db = fakeDb(f);
+  seedManualMirror(db, new Date(+now - 22 * 60_000));
+  Object.assign(db.docs.get(syncPath), { runId, status: 'healthy' });
+  const before = structuredClone(db.docs.get(syncPath));
+  const run = scope => runInstructorRoundExchange({ db, scope, native: f.native, readImweb: () => f.imweb, now: () => now });
+  const dry = await run(f.scope);
+  await run({ ...f.scope, apply: true, digest: dry.digest });
+  await healthCheck(db, 'warning');
+  const after = db.docs.get(syncPath);
+  assert.equal(after.status, 'warning');
+  assert.deepEqual(after.warnings, ['synthetic finding']);
+  for (const field of ['runId', 'lastRunAt', 'sourceImportIds']) assert.deepEqual(after[field], before[field]);
+  const later = new Date(+now + 11 * 60_000);
+  const result = await importInstructorOrder(db, f.imweb.order, { apply: true, now: later, tracked: true });
+  assert.equal(result.roundCorrectionVerified, true);
+  for (const key of [roots.registration + '/' + registrationId, ledgerPath]) {
+    assert.equal(db.docs.get(key).roundCorrection.sourceObservedAt, later.toISOString());
+  }
+  const expired = new Date(+before.lastRunAt + 95 * 60_000 + 1);
+  assert.equal((await importInstructorOrder(db, f.imweb.order, { apply: true, now: expired, tracked: true })).status, 'review_required');
+});
+
+test('health check cannot overwrite a different run, create source evidence or revive failed imports', async () => {
+  const f = manualFixture(), db = fakeDb(f);
+  await healthCheck(db, 'healthy');
+  assert.equal(db.docs.has(syncPath), false);
+  seedManualMirror(db);
+  const sync = db.docs.get(syncPath);
+  Object.assign(sync, { runId, status: 'healthy' });
+  const before = structuredClone(sync);
+  for (const missingOrOlder of ['', '2026-12-09T10-35-00-000Z-run-apply']) {
+    await healthCheck(db, 'failed', missingOrOlder);
+    assert.deepEqual(db.docs.get(syncPath), before);
+  }
+  await healthCheck(db, 'failed');
+  assert.equal(db.docs.get(syncPath).status, 'failed');
+  await healthCheck(db, 'healthy');
+  assert.equal(db.docs.get(syncPath).status, 'failed');
+  const nextRunId = '2026-12-09T12-40-00-000Z-run-apply';
+  await recordAutomationStatus(db, { automationId, status: 'healthy', runId: nextRunId, sourceImportIds: [] });
+  assert.equal(db.docs.get(syncPath).runId, nextRunId);
+  assert.equal(db.docs.get(syncPath).status, 'healthy');
+  await healthCheck(db, 'warning', nextRunId);
+  assert.deepEqual(db.docs.get(syncPath).sourceImportIds, []);
+  await assert.rejects(runInstructorRoundExchange({ db, scope: f.scope, native: f.native,
+    readImweb: () => f.imweb, now: () => now }), /MANUAL_DESTINATION_NOT_CONFIRMED_IN_CURRENT_MIRROR/);
+});
 
 test('no-exchange operator and ordinary replay preserve one original payment, receipt, notice and exact record date', async () => {
   const f = manualFixture(), db = fakeDb(f);

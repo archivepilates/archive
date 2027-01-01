@@ -803,6 +803,8 @@ test("health checker reports Help and contract holds separately from primary syn
     stdoutOk: false, stderr: "member_coverage_review_1" };
   const partial = report({ status: "partial", finishedAt: finish, steps: [...report().steps, contract, helpFailure()] });
   const audit = await helpRosterAudit([entry("2026-09-05T02", partial), older]);
+  assert.equal(audit.status.observedRunId, "2026-09-05T02-run-apply");
+  assert.equal((await helpRosterAudit([])).status.observedRunId, "");
   const helpKey = "sync:studiomate-excel-sync:help-member-roster";
   assert.deepEqual(audit.findings.map(f => f.checkKey), ["sync:studiomate-excel-sync:membership-contract", helpKey]);
   assert.equal(audit.findings[1].severity, "action_required");
@@ -814,6 +816,7 @@ test("health checker reports Help and contract holds separately from primary syn
   assert.equal(audit.checked[0].syncEvidence.consecutiveFailures, 0);
 
   const launchExit = await helpRosterAudit([entry("2026-09-05T02", partial)], 1);
+  assert.equal(launchExit.status.observedRunId, "2026-09-05T02-run-apply");
   assert.equal(launchExit.status.status, "failed");
   assert.ok(launchExit.findings.some(f => f.checkKey === "sync:studiomate-excel-sync:execution"));
   const oldSource = { ...partial, steps: [{ ...step("download"), stdout: { ok: true, startedAt: "2026-09-04T10:00:00Z" } },

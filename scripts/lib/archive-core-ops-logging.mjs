@@ -47,6 +47,21 @@ export async function recordSourceImport(db, input) {
 export async function recordAutomationStatus(db, input) {
   const now = new Date().toISOString();
   const automationId = input.automationId || "unknown";
+  const ref = db.collection("automationStatus").doc(automationId);
+  // An observer can report a problem, but cannot replace the runner's evidence
+  // or clear a failed run. A concurrent import wins on transaction retry.
+  if (Object.hasOwn(input, "observedRunId")) {
+    const { observedRunId, status, lastResult } = input;
+    if (!observedRunId) return null;
+    return db.runTransaction(async (tx) => {
+      const current = (await tx.get(ref)).data();
+      if (current?.runId !== observedRunId || !["healthy", "warning"].includes(current.status)
+        || (current.status === "warning" && status === "healthy")) return null;
+      const patch = { status, lastResult, warnings: cleanArray(input.warnings), updatedAt: now };
+      tx.update(ref, patch);
+      return { ...current, ...patch };
+    });
+  }
   const doc = {
     automationId,
     title: input.title || automationId,
@@ -60,7 +75,7 @@ export async function recordAutomationStatus(db, input) {
     runId: input.runId || "",
     warnings: cleanArray(input.warnings),
   };
-  await db.collection("automationStatus").doc(automationId).set(removeUndefined(doc), { merge: true });
+  await ref.set(removeUndefined(doc), { merge: true });
   return doc;
 }
 

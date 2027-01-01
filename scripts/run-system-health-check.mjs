@@ -696,6 +696,9 @@ async function checkLaunchAgents() {
       launchState.runs > 0 && launchState.lastExitCode === 0))) completedChecks.add(`${checkKey}:execution`);
     if (!READ_ONLY) await recordAutomationStatus(db, {
       automationId: item.id,
+      // The manual round verifier needs the Excel runner's original import IDs and clock.
+      ...(item.id === "studiomate-excel-sync"
+        ? { observedRunId: path.basename(pipeline?.latestPath || "", ".json") } : {}),
       title: item.title,
       ownerArea: item.area,
       status: !plistExists || !launchState.loaded || executionFailed ? "failed" : stale || missingEvidence || sidecarWarnings.length ? "warning" : "healthy",
