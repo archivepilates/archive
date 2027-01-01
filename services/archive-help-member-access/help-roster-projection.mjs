@@ -1,13 +1,14 @@
 import {createHash} from 'node:crypto';
 import {auditCurrentPassRoster,currentPassMemberKey,validSnapshotCard} from './current-pass-snapshot.mjs';
 import {rosterPhoneKey} from './help-roster-binding.mjs';
+import {isHelpProductId} from './help-roster-product-evidence.mjs';
 
 const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'});
 const statusByNative=new Map([['using','active'],['stopped','held'],['to_use','future']]);
 const categories=new Set(['group','private','duet','triple']);
 const isCandidate=row=>['G','P'].includes(row.sourceClass)&&['T','P'].includes(row.type);
+const isClassScope=row=>['G','P','group','private'].includes(row.sourceClass)||['T','P'].includes(row.type);
 const validContact=phone=>/^010[0-9]{8}$/u.test(phone??'');
-const productId=id=>/^[1-9][0-9]{0,15}$/u.test(id??'');
 const sourceDayFor=value=>Number.isFinite(Date.parse(value??''))?localDay.format(Date.parse(value)):null;
 const registrationObserved=(profile,observedAt)=>{
   const proof=profile.helpRegistration;
@@ -49,8 +50,31 @@ export function helpRosterPublicationBlockers(batch){
   return [
     ...(!batch.members.length?['no_projected_members']:[]),
     ...(batch.nativeContacts?.length!==batch.summary.sourceMembers?['native_contact_count_mismatch']:[]),
-    ...(batch.summary.unreviewedProducts>0?['unreviewed_products']:[])
   ];
+}
+
+function reviewProductVariants(profiles,productMap){
+  const rows=profiles.flatMap(profile=>profile.activeTickets);
+  const relevant=new Set(rows.filter(row=>isClassScope(row)||productMap.has(row.productId)).map(row=>row.productId));
+  const unreviewed=new Map(),variants=new Map();
+  function add(id,reason){
+    if(!unreviewed.has(id))unreviewed.set(id,new Set());
+    unreviewed.get(id).add(reason);
+  }
+  for(const row of rows){
+    const id=row.productId;
+    if(!relevant.has(id))continue;
+    if(typeof row.name!=='string'||!row.name.trim()||typeof row.sourceClass!=='string'||typeof row.type!=='string')
+      throw Error('native_roster_unverified');
+    const variant=JSON.stringify([row.sourceClass,row.type,row.name]);
+    if(!variants.has(id))variants.set(id,variant);
+    else if(variants.get(id)!==variant)add(id,'source_variant_conflict');
+    const product=productMap.get(id);
+    if(!product)add(id,isCandidate(row)?'catalog_missing':'unsupported_class_pass');
+    else if(product.sourceClass!==row.sourceClass||product.sourceType!==row.type)add(id,'class_or_type_mismatch');
+    else if(product.sourceTitle!==row.name)add(id,'title_mismatch');
+  }
+  return unreviewed;
 }
 
 export function makeHelpRosterGeneration({inventory,products,sourceDigest,memberKeySecret,contactKey,onlyMembers,now=Date.now()}={}){
@@ -62,7 +86,8 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
     throw Error('roster_generation_unverified');
   const productMap=new Map();
   for(const row of products){
-    if(!productId(row?.productId)||productMap.has(row.productId)
+    if(!isHelpProductId(row?.productId)||productMap.has(row.productId)
+      ||typeof row.sourceTitle!=='string'||!row.sourceTitle.trim()
       ||!['G','P'].includes(row.sourceClass)||!['T','P'].includes(row.sourceType)
       ||!(row.category==='excluded'||categories.has(row.category)&&(row.sourceClass==='G')===(row.category==='group')))
       throw Error('roster_catalog_unverified');
@@ -71,23 +96,18 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
   const contactCounts=countContacts(inventory.profiles);
   const members=[];
   const held={contactMissing:0,contactAmbiguous:0,invalidCard:0,withoutCards:0,registrationUnverified:0};
-  const unreviewed=new Map();
+  const unreviewed=reviewProductVariants(inventory.profiles,productMap);
+  let heldProductMembers=0;
   const sourceDay=localDay.format(began);
   for(const profile of inventory.profiles){
     if(onlyMembers&&!onlyMembers.has(profile.memberId))continue;
+    // Withhold the entire projection, not an apparently complete subset of its cards.
+    if(profile.activeTickets.some(row=>unreviewed.has(row.productId))){heldProductMembers++;continue;}
     const cards=[];
     let invalid=false;
     for(const row of [...profile.activeTickets].sort((a,b)=>a.userTicketId.localeCompare(b.userTicketId))){
       if(!isCandidate(row))continue;
       const product=productMap.get(row.productId);
-      const discrepancy=!product?'catalog_missing':
-        product.sourceClass!==row.sourceClass||product.sourceType!==row.type?'class_or_type_mismatch':
-        product.sourceTitle!==undefined&&product.sourceTitle!==row.name?'title_mismatch':null;
-      if(discrepancy){
-        const reasons=unreviewed.get(row.productId)??new Set();
-        reasons.add(discrepancy);unreviewed.set(row.productId,reasons);
-        invalid=true;continue;
-      }
       if(product.category==='excluded')continue;
       const status=statusByNative.get(row.usableStatus);
       const type=row.type==='P'?'period':'count';
@@ -120,8 +140,8 @@ export function makeHelpRosterGeneration({inventory,products,sourceDigest,member
   const material=nativeContacts?{members,nativeContacts}:members;
   return {observedAt,sourceDigest:createHash('sha256').update('archive-help-roster:v1\0'+sourceDigest+'\0'+observedAt+'\0'+JSON.stringify(material)).digest('hex'),
     members,...(nativeContacts?{nativeContacts}:{}),
-    unreviewedProductEvidence:[...unreviewed.entries()].filter(([id])=>productId(id)).sort(([a],[b])=>a.localeCompare(b))
+    unreviewedProductEvidence:[...unreviewed.entries()].sort(([a],[b])=>a.localeCompare(b))
       .map(([productId,reasons])=>({productId,reasons:[...reasons].sort()})),
     summary:{sourceMembers:audit.members,candidates:audit.classPassCandidateHolders,projected:members.length,
-      unreviewedProducts:unreviewed.size,held}};
+      unreviewedProducts:unreviewed.size,heldProductMembers,held}};
 }

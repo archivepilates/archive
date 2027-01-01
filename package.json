@@ -13,7 +13,7 @@
     "health:system:repair": "node scripts/run-system-health-check.mjs --mode=quick --repair",
     "test:system-health-alimtalk": "node --test scripts/tests/system-health-alimtalk.test.mjs",
     "health:system:read-only": "node scripts/run-system-health-check.mjs --mode=quick --read-only",
-    "test:system-health": "node --test scripts/tests/system-health*.test.mjs scripts/tests/operational-retention.test.mjs",
+    "test:system-health": "node --test scripts/tests/system-health*.test.mjs scripts/tests/operational-retention.test.mjs scripts/tests/help-roster-product-review-state.test.mjs services/archive-help-member-access/help-roster-projection.test.mjs",
     "test:system-hardening": "node --test scripts/tests/studiomate-browser-lock.test.mjs scripts/tests/functions-predeploy.test.mjs scripts/tests/worktree-cleanup.test.mjs && firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/private-notion-identity-hardening.test.ts",
     "test:operational-retention": "node --test scripts/tests/operational-retention.test.mjs",
     "test:contact-staff-precedence": "firebase/kangsain-functions/functions/node_modules/.bin/tsx --test scripts/tests/contact-staff-precedence.test.ts",

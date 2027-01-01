@@ -8,7 +8,8 @@ import {createWebRosterConsultationOtp} from '../../services/archive-help-member
 import {createConsultationMemberHandler,createConsultationCardLookup,CONVERSATION_HEADER} from '../../services/archive-help-member-access/consultation-http.mjs';
 import {createHelpRosterBindingLoader,rosterPhoneKey} from '../../services/archive-help-member-access/help-roster-binding.mjs';
 import {createPostgresAuthStore} from '../../services/archive-help-member-access/postgres-auth-store.mjs';
-import {createSupabaseCurrentPassLookup,createSupabasePassSessionIssuer} from '../../services/archive-help-member-access/current-pass-snapshot.mjs';
+import {createSupabaseCurrentPassLookup,createSupabasePassSessionIssuer,currentPassMemberKey} from '../../services/archive-help-member-access/current-pass-snapshot.mjs';
+import {makeHelpRosterGeneration} from '../../services/archive-help-member-access/help-roster-projection.mjs';
 
 const require=createRequire(process.env.ARCHIVE_HELP_PGLITE_PACKAGE_JSON||
   '/Users/archivepilates/archive-automation/operations/2026-11-20-supabase-history-pilot/package.json');
@@ -152,6 +153,60 @@ test('native registration publishing is atomic, role-scoped and never transfers 
   assert.equal((await scalar(approve,sql,await args([aRow,bRow],contacts(aRow,bRow)))).members,1);
   assert.equal(await find(p),null);
   await assert.rejects(scalar(approve,sql,initial),{code:'22023'});
+});
+
+test('publishing an isolated product hold removes old self access without disrupting an unrelated session',async()=>{
+  const makeProfile=(id,phone,remaining)=>({memberId:id,_id:id,studioId:'5330',phone,
+    helpRegistration:{source:'native_member_registration_v1',registeredAt:'2025-01-01T00:00:00.000Z',inactive:false},
+    activeTickets:[{userTicketId:id+'01',productId:'333',sourceClass:'G',type:'T',name:'Fixture group',
+      status:'active',usableStatus:'using',ownerVerified:true,remainingCount:remaining,usableCoupon:remaining,
+      availableFrom:day+'T00:00:00+09:00',expiresAt:end+'T00:00:00+09:00'}]});
+  const a=makeProfile('10001','01000000661',3),b=makeProfile('10002','01000000662',7);
+  const subjectA=currentPassMemberKey(key,a.memberId),subjectB=currentPassMemberKey(key,b.memberId);
+  const phoneA=rosterPhoneKey(key,a.phone),phoneB=rosterPhoneKey(key,b.phone);
+  const publishBatch=async profiles=>{
+    await new Promise(r=>setTimeout(r,5));
+    const observed=new Date().toISOString();
+    const batch=makeHelpRosterGeneration({
+      inventory:{profiles,startedAt:observed,checkedAt:observed,coverage:{kind:'native_member_pages',
+        scope:'member_roster',ticketScope:'member_list_userTickets',complete:true,traversalComplete:true,
+        nativeTotal:2,scannedMembers:2,pagesTraversed:1,pageCount:1}},
+      products:[{productId:'333',sourceClass:'G',sourceType:'T',sourceTitle:'Fixture group',category:'group'}],
+      sourceDigest:'a'.repeat(64),contactKey:key,memberKeySecret:key
+    });
+    const value=await scalar(approve,'SELECT archive_help_roster.publish_native_registration($1,$2,$3,$4) AS value',[
+      observed,batch.sourceDigest,JSON.stringify(batch.members),JSON.stringify(batch.nativeContacts)
+    ]);
+    return {batch,value};
+  };
+  assert.equal((await publishBatch([a,b])).value.members,2);
+  const binding=phone=>scalar(auth,'SELECT archive_help_roster.find_binding($1) AS value',[phone]);
+  const grant=async (session,subject,revision)=>scalar(issuer,'SELECT archive_help_roster.issue_read_session($1,$2,$3,$4) AS value',[
+    session,subject,revision,new Date(Date.now()+60_000).toISOString()
+  ]);
+  const read=session=>scalar(reader,'SELECT archive_help_roster.read_own($1) AS value',[session]);
+  const bindA=await binding(phoneA),bindB=await binding(phoneB);
+  const grantA='4'.repeat(64),grantB='5'.repeat(64);
+  assert.equal(await grant(grantA,subjectA,bindA.revision),true);
+  assert.equal(await grant(grantB,subjectB,bindB.revision),true);
+  assert.deepEqual((await read(grantA)).cards,cards(3));
+  const held={...a,activeTickets:[...a.activeTickets,{...a.activeTickets[0],userTicketId:'1000102',productId:'334'}]};
+  const {batch,value}=await publishBatch([held,b]);
+  assert.equal(batch.nativeContacts.length,2);
+  assert.equal(batch.summary.heldProductMembers,1);
+  assert.equal(value.members,1);
+  assert.equal(await binding(phoneA),null);
+  assert.equal(await grant('6'.repeat(64),subjectA,bindA.revision),false);
+  assert.equal(await read(grantA),null);
+  assert.equal((await binding(phoneB)).revision,bindB.revision);
+  assert.deepEqual((await read(grantB)).cards,cards(7));
+  assert.equal((await publishBatch([a,b])).value.members,2);
+  const restored=await binding(phoneA);
+  assert.notEqual(restored.revision,bindA.revision);
+  assert.equal(await read(grantA),null);
+  assert.equal(await grant('6'.repeat(64),subjectA,restored.revision),true);
+  assert.deepEqual((await read('6'.repeat(64))).cards,cards(3));
+  assert.deepEqual((await read(grantB)).cards,cards(7));
 });
 
 test('recent attendance is private, follows the active roster grant, and vanishes on replacement',async()=>{
