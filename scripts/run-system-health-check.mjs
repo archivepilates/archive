@@ -694,14 +694,20 @@ async function checkLaunchAgents() {
     // A missing service, in-flight execution, or an unobserved exit cannot prove recovery.
     if (checkKey && (!settlement || (launchState.loaded && launchState.state !== "running" &&
       launchState.runs > 0 && launchState.lastExitCode === 0))) completedChecks.add(`${checkKey}:execution`);
+    const observesExcel = item.id === "studiomate-excel-sync";
+    // Source age starts at download, not when the last import step finished.
+    const sourceUnavailable = observesExcel && (stale || missingEvidence);
     if (!READ_ONLY) await recordAutomationStatus(db, {
       automationId: item.id,
       // The manual round verifier needs the Excel runner's original import IDs and clock.
-      ...(item.id === "studiomate-excel-sync"
-        ? { observedRunId: path.basename(pipeline?.latestPath || "", ".json") } : {}),
+      ...(observesExcel ? {
+        observedRunId: path.basename(pipeline?.latestPath || "", ".json"),
+        observationStartedAt: now.toISOString(),
+      } : {}),
       title: item.title,
       ownerArea: item.area,
-      status: !plistExists || !launchState.loaded || executionFailed ? "failed" : stale || missingEvidence || sidecarWarnings.length ? "warning" : "healthy",
+      status: !plistExists || !launchState.loaded || executionFailed || sourceUnavailable
+        ? "failed" : stale || missingEvidence || sidecarWarnings.length ? "warning" : "healthy",
       // Manual finalization can replace the Drive index without a scheduled launch.
       lastRunAt: settlement ? null : latest.mtimeIso || null,
       runId,
