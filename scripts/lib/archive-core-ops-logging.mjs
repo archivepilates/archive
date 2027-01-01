@@ -47,6 +47,29 @@ export async function recordSourceImport(db, input) {
 export async function recordAutomationStatus(db, input) {
   const now = new Date().toISOString();
   const automationId = input.automationId || "unknown";
+  const ref = db.collection("automationStatus").doc(automationId);
+  // An observer can report a problem, but cannot replace the runner's evidence
+  // or clear a failed run. A concurrent import wins on transaction retry.
+  if (Object.hasOwn(input, "observedRunId")) {
+    const { observedRunId, status, lastResult } = input;
+    return db.runTransaction(async (tx) => {
+      const current = (await tx.get(ref)).data();
+      if (!current || !["healthy", "warning"].includes(current.status)
+        || (current.status === "warning" && status === "healthy")) return null;
+      if (!observedRunId || current.runId !== observedRunId) {
+        // The runner writes a timestamped report before Firestore. A newer failed
+        // attempt must block old evidence even if it crashed between those writes.
+        const appliedRun = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-run-apply$/;
+        const newerReport = appliedRun.test(observedRunId) && appliedRun.test(current.runId)
+          && observedRunId > current.runId;
+        const missingReport = !observedRunId && Date.parse(current.lastRunAt) < Date.parse(input.observationStartedAt);
+        if (status !== "failed" || !(newerReport || missingReport)) return null;
+      }
+      const patch = { status, lastResult, warnings: cleanArray(input.warnings), updatedAt: now };
+      tx.update(ref, patch);
+      return { ...current, ...patch };
+    });
+  }
   const doc = {
     automationId,
     title: input.title || automationId,
@@ -60,7 +83,7 @@ export async function recordAutomationStatus(db, input) {
     runId: input.runId || "",
     warnings: cleanArray(input.warnings),
   };
-  await db.collection("automationStatus").doc(automationId).set(removeUndefined(doc), { merge: true });
+  await ref.set(removeUndefined(doc), { merge: true });
   return doc;
 }
 

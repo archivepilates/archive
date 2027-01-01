@@ -29,9 +29,17 @@ function fixture() {
     verification: { nativeVerified: true, userTicketId: 123, bookingCount: 1, cancelledBookingCount: 1 } };
   const docs = { ['imwebInstructorLessonOrders/imweb_' + no]: ledger, ['instructorLessonRegistrations/' + id]: registration,
     ['studiomateInstructorLessonCancellations/' + jobId]: job };
-  const db = { collection: name => ({ doc: doc => name + '/' + doc }), runTransaction: async (callback, options) => {
+  const manualCorrections = Symbol('manual corrections');
+  const db = { collection: name => ({
+    doc: doc => name + '/' + doc,
+    where(...filter) {
+      assert.equal(name, 'imwebInstructorLessonOrders');
+      assert.deepEqual(filter, ['roundCorrection.basis', '==', 'manual_native_date_with_original_paid_order_v1']);
+      return { limit(n) { assert.equal(n, 101); return manualCorrections; } };
+    },
+  }), runTransaction: async (callback, options) => {
     assert.deepEqual(options, { readOnly: true });
-    return callback({ get: async path => ({ data: () => docs[path] }) });
+    return callback({ get: async path => path === manualCorrections ? { docs: [] } : { data: () => docs[path] } });
   } };
   return { db, order, ledger, registration, job };
 }

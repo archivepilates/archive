@@ -13,6 +13,7 @@ import {
 import { canAutoRetryQueueDocument, classifyNotionDocument, classifyQueueDocument, notionAttentionSummary, privateChartFolderHealth, queryCoverage } from "../lib/system-health-queue-policy.mjs";
 import { classifyCloudReadError, readSystemHealthCloudState } from "../lib/system-health-cloud-state.mjs";
 import { inspectHealthWorktrees } from "../lib/system-health-worktrees.mjs";
+import { recordAutomationStatus } from "../lib/archive-core-ops-logging.mjs";
 import { reviewedChartIds } from "../lib/system-health-operator-decisions.mjs";
 
 const now = new Date("2026-09-05T02:00:00Z");
@@ -803,6 +804,8 @@ test("health checker reports Help and contract holds separately from primary syn
     stdoutOk: false, stderr: "member_coverage_review_1" };
   const partial = report({ status: "partial", finishedAt: finish, steps: [...report().steps, contract, helpFailure()] });
   const audit = await helpRosterAudit([entry("2026-09-05T02", partial), older]);
+  assert.equal(audit.status.observedRunId, "2026-09-05T02-run-apply");
+  assert.equal((await helpRosterAudit([])).status.observedRunId, "");
   const helpKey = "sync:studiomate-excel-sync:help-member-roster";
   assert.deepEqual(audit.findings.map(f => f.checkKey), ["sync:studiomate-excel-sync:membership-contract", helpKey]);
   assert.equal(audit.findings[1].severity, "action_required");
@@ -814,13 +817,44 @@ test("health checker reports Help and contract holds separately from primary syn
   assert.equal(audit.checked[0].syncEvidence.consecutiveFailures, 0);
 
   const launchExit = await helpRosterAudit([entry("2026-09-05T02", partial)], 1);
+  assert.equal(launchExit.status.observedRunId, "2026-09-05T02-run-apply");
   assert.equal(launchExit.status.status, "failed");
   assert.ok(launchExit.findings.some(f => f.checkKey === "sync:studiomate-excel-sync:execution"));
   const oldSource = { ...partial, steps: [{ ...step("download"), stdout: { ok: true, startedAt: "2026-09-04T10:00:00Z" } },
     ...partial.steps.slice(1)] };
   const stale = await helpRosterAudit([entry("2026-09-05T02", oldSource)]);
+  assert.equal(stale.status.status, "failed");
   assert.ok(stale.findings.some(f => f.checkKey === "sync:studiomate-excel-sync"));
   assert.ok(!stale.findings.some(f => f.checkKey === "sync:studiomate-excel-sync:execution"));
+});
+
+test("Excel health updates keep source evidence, but newer failures and stale downloads block its use", async () => {
+  const first = "2026-09-05T01-59-00-000Z", later = "2026-09-05T01-59-30-000Z";
+  const receipt = { runId: first + "-run-apply", status: "healthy",
+    lastRunAt: "2026-09-05T01:59:01.000Z", sourceImportIds: ["a".repeat(32), "b".repeat(32)] };
+  const healthy = report({ finishedAt: receipt.lastRunAt, steps: [...report().steps, helpPublished("2026-09-05T01:58:00Z")] });
+  const oldDownload = { ...healthy, steps: [{ ...step("download"), stdout: { ok: true, startedAt: "2026-09-05T00:20:00Z" } },
+    ...healthy.steps.slice(1)] };
+  const check = async (entries, before = receipt) => {
+    const { status } = await helpRosterAudit(entries);
+    const current = structuredClone(before);
+    const db = { collection: () => ({ doc: id => id }), runTransaction: cb => cb({
+      get: () => ({ data: () => current }),
+      update: (id, patch) => { assert.equal(id, "studiomate-excel-sync"); Object.assign(current, patch); },
+    }) };
+    await recordAutomationStatus(db, status);
+    for (const key of ["runId", "lastRunAt", "sourceImportIds"]) assert.deepEqual(current[key], before[key]);
+    return current;
+  };
+  const partial = { ...healthy, steps: [...report().steps, helpFailure()] };
+  assert.equal((await check([entry(first, partial)])).status, "warning");
+  assert.equal((await check([entry(first, oldDownload)])).status, "failed");
+  const failed = report({ ok: false, steps: [], finishedAt: now.toISOString() });
+  assert.equal((await check([entry(later, failed), entry(first, healthy)])).status, "failed");
+  assert.equal((await check([])).status, "failed");
+  const newer = { ...receipt, runId: later + "-run-apply", lastRunAt: "2026-09-05T02:00:10Z" };
+  assert.deepEqual(await check([entry(first, failed)], newer), newer);
+  assert.deepEqual(await check([], newer), newer);
 });
 
 test("only a verified receipt in the latest run can resolve a Help finding", async () => {
