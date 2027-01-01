@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import { readFile } from "node:fs/promises";
 import {
   assertRefundSmsSourceUnchanged,
@@ -7,6 +7,11 @@ import {
   normalizeRefundSmsJob,
   staleRefundSmsJobRecoveryStatus,
 } from "../lib/studiomate-refund-sms-contract.mjs";
+
+// Exercise both valid and expired fixtures independently of the runner's calendar.
+beforeEach(t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-15T12:00:00+09:00") });
+});
 
 const baseJob = {
   jobId: "refund_sms_test",
