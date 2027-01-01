@@ -121,8 +121,32 @@ async function main() {
   summary.privateSettlementUnits = statement.instructors.reduce((sum, row) => sum + row.classCounts.privateSettlementUnits, 0);
   const payoutIndex = buildSettlementPayoutIndex(statement.instructors, ym);
   const generatedAt = new Date();
+  // Optional private HR input; never infer employment from a first lesson or a payout.
+  const privateDates = path.join(archiveAutomationRoot(HOME), 'secrets', 'payroll-hire-dates.json');
+  const datesFile = process.env.ARCHIVE_PAYROLL_HIRE_DATES_FILE ||
+    (rootDir === DEFAULT_ROOT && existsSync(privateDates) ? privateDates : null);
+  const dates = new Map();
+  if (datesFile) {
+    const info = lstatSync(datesFile);
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0)
+      throw new Error('UNSAFE_PAYROLL_HIRE_DATES');
+    for (const { name, hireDate } of JSON.parse(readFileSync(datesFile, 'utf8'))) {
+      const key = clean(name).normalize('NFC');
+      if (!key || dates.has(key) || typeof hireDate !== 'string' || !/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(hireDate)
+        || !Number.isFinite(Date.parse(hireDate)) || new Date(hireDate).toISOString().slice(0, 10) !== hireDate)
+        throw new Error('INVALID_PAYROLL_HIRE_DATE');
+      dates.set(key, hireDate);
+    }
+  }
   const files = statement.instructors.map((instructor) => {
     const document = instructorPayrollDocument({ ym, instructor, generatedAt });
+    const key = clean(instructor.name).normalize('NFC');
+    const hireDate = dates.get(key);
+    if (hireDate && hireDate.slice(0, 7).replace('-', '') <= ym) {
+      if (statement.instructors.filter(i => clean(i.name).normalize('NFC') === key).length !== 1)
+        throw new Error('AMBIGUOUS_PAYROLL_HIRE_DATE');
+      document.hireDate = hireDate;
+    } else if (document.regularRows?.length) document.hireDate = '확인 필요';
     const fileName = `아카이브 정산명세서 ${ym} ${instructor.name}.html`;
     return {
       fileName, html: renderStandardPayrollDocument(document),

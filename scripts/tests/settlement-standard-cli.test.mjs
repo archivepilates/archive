@@ -66,7 +66,9 @@ test('monthly CLI defaults to the approved offline payroll format without rewrit
   const runner = fileURLToPath(new URL('../generate-monthly-settlement-statements.mjs', import.meta.url));
   const run = () => spawnSync(process.execPath, ['--import', mock, runner, '--apply', `--month=${month}`,
     `--root=${root}`, `--settlement-drive-root=${root}`, `--credentials=${credentials}`, '--delegated-user=test@example.invalid'],
-  { encoding: 'utf8' });
+  { encoding: 'utf8', env: {...process.env, ARCHIVE_PAYROLL_HIRE_DATES_FILE: datesFile} });
+  const datesFile = join(root, 'dates.json');
+  writeFileSync(datesFile, JSON.stringify([{name:names[0],hireDate:'2025-06-01'}]), {mode:0o600});
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   for (const [index, file] of [statement, calculation, source].entries()) assert(readFileSync(file).equals(before[index]));
@@ -80,6 +82,10 @@ test('monthly CLI defaults to the approved offline payroll format without rewrit
   assert.match(second, /정규직 급여\(세전\)<\/div><div class="value">확인 필요/);
   assert(!freelance.includes('정규직 급여(세전)'));
   assert(first.includes('TEST-ACCOUNT'));
+  assert(first.includes('입사일 2025-06-01'));
+  assert(second.includes('입사일 확인 필요') && !second.includes('2025-06-01'));
+  assert(!freelance.includes('입사일'));
+  assert.equal(indexHtml.split('입사일 2025-06-01').length, 2);
   for (const html of [indexHtml, first, second, freelance]) {
     assert(html.includes('96,700원'));
     assert(!html.includes('가상 회원'));
