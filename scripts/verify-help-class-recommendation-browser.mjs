@@ -98,7 +98,13 @@ try{
           }
           await modal.getByRole('button',{name:'조건 바꾸기'}).click();
           assert(await modal.getByRole('radio',{name:'평일 저녁'}).isChecked());
-          await page.clock.setFixedTime(new Date('2026-11-30T15:00:00Z'));
+          // December now has a published schedule. For the local rollover
+          // exercise, add a price month only in the page's isolated module.
+          if(!live)await page.evaluate(async()=>{
+            const {publicMonths}=await import('/chatbot/content.js');
+            publicMonths.push({...publicMonths[1],label:'1월',start:'2027-01-01',end:'2027-01-31'});
+          });
+          await page.clock.setFixedTime(new Date('2026-12-31T15:00:00Z'));
           await modal.getByRole('button',{name:'추천 수업 보기'}).click();
           assert.equal(await entries.count(),0);
           assert.match(await modal.innerText(),/최신 공개 시간표가 확인되지 않아/);
@@ -111,6 +117,8 @@ try{
           const chat=page.getByRole('textbox',{name:'궁금한 내용'});
           await page.getByRole('button',{name:'시간표',exact:true}).click();
           assert(await page.getByText('명지점 시간표 보여줘',{exact:true}).isVisible());
+          assert.match(await page.locator('.turn.assistant').last().innerText(),/회원 앱/);
+          assert.equal(await page.locator('.timetable').count(),0);
           assert(await trigger.isVisible());
           const shortcuts=page.getByRole('group',{name:'추천 질문',exact:true});
           const topics=['시간표','수강료','홀딩 규정','내 수강권'];
@@ -199,7 +207,9 @@ try{
             }
             await page.getByRole('list',{name:'화요일 예정 수업'}).waitFor();
             if(width<500){
-              const keyboardHeight=height-300;
+              // The entire reply must fit for the visibility assertion below.
+              // Keep the separate 300px keyboard stress check for the composer.
+              const keyboardHeight=height-(width===320?210:300);
               await chat.focus();
               await page.evaluate(h=>window.setTestViewport(h,40),keyboardHeight);
               await page.waitForFunction(h=>{
