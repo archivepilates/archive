@@ -61,10 +61,8 @@ export function hasScheduleDate(question){
   return hasScheduleAnchor(question)||weekdayPattern.test(question)||/주말/u.test(question);
 }
 
-export const hasScheduleAnchor=question=>/오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|20\d{2}\s*년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(question);
+export const hasScheduleAnchor=question=>/신정|크리스마스|성탄절|오늘|내일|모레|어제|(?:이번|다음|담|지난|저번)\s*주(?!말)|(?:다음|지난|저번)\s*(?:달|월)|십이\s*월|내년|작년|20\d{2}\s*년|(?<!\d)\d{1,2}\s*[월일](?!요일)|(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/u.test(question);
 export function publishedTimetable(question,now,{suggestedDay=null}={}){
-  const published=currentPublicMonth(now);
-  if(!published)return null;
   const corrected=question.split(/(?:이|가)?\s*(?:아니라|말고|아니[,，])/u);
   const rest=corrected.at(-1)?.trim()??'';
   if(corrected.length>1&&hasScheduleAnchor(rest))question=rest;
@@ -73,6 +71,11 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   if(/크리스마스|성탄절/u.test(question)&&!/(?:크리스마스|성탄절)\s*(?:이브|전날|다음\s*날|다음\s*날짜|다음날|이후|이전|전까지|부터|연휴)/u.test(question)&&
     !numericDate.test(question)&&!koreanDate.test(question)&&(!holidayMonth||Number(holidayMonth)===12)&&!relativeDay.test(question)){
     question=(holidayMonth?'25일 ':'12월 25일 ')+question;
+  }
+  if(/신정/u.test(question)&&!numericDate.test(question)&&!koreanDate.test(question)){
+    if(relativeDay.test(question)||holidayMonth&&Number(holidayMonth)!==1||
+      /신정\s*(?:전날|다음|이후|이전|전까지|부터|연휴)/u.test(question))return null;
+    question=(holidayMonth?'1일 ':'1월 1일 ')+question;
   }
   const latest=question;
   const numericCandidates=latest.match(/(?<!\d)(?:20\d{2}[-/.])?\d{1,2}\s*[-/.]\s*\d{1,2}(?![\d/-]|[.~]\s*\d|\s*(?:회|번))/gu)??[];
@@ -84,13 +87,17 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
   const numeric=question.match(numericDate);
   const month=numeric?.[2]??question.match(explicitMonth)?.[1];
   const year=numeric?.[1]?.slice(0,4)??question.match(explicitYear)?.[1];
-  if((month&&Number(month)!==Number(today.slice(5,7)))||(year&&year!==today.slice(0,4)))return null;
+
 
   const relative=question.match(relativeDay)?.[0];
   const explicitDay=numeric?.[3]??question.match(koreanDate)?.[1];
   const week=question.match(namedWeek)?.[1];
   const namedDay=question.match(weekdayPattern)?.[1]??(/주말/u.test(question)?'토':null);
   const [y,m,d]=today.split('-').map(Number);
+  // Only exact dates can resolve an exception outside the current publication window.
+  const targetMonth=Number(month??m);
+  const targetYear=Number(year??(m===12&&targetMonth===1?y+1:y));
+  if((targetMonth!==m||targetYear!==y)&&explicitDay===undefined)return null;
   // Represent the Seoul civil date on a UTC-only calendar; never use host-local setters.
   const target=new Date(Date.UTC(y,m-1,d,12));
   if(week){
@@ -100,7 +107,8 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
     target.setUTCDate(d-mondayIndex(target.getUTCDay())+offset+mondayIndex(days.indexOf(namedDay)));
   }else if(explicitDay!==undefined){
     if(relative)return null;
-    target.setUTCDate(Number(explicitDay));
+    target.setUTCFullYear(targetYear,targetMonth-1,Number(explicitDay));
+    if(target.getUTCMonth()+1!==targetMonth)return null;
     if(target.getUTCDate()!==Number(explicitDay))return null;
   }else if(relative){
     target.setUTCDate(d+{오늘:0,내일:1,모레:2,어제:-1}[relative]);
@@ -108,11 +116,16 @@ export function publishedTimetable(question,now,{suggestedDay=null}={}){
     const requested=days.indexOf(namedDay??suggestedDay);
     target.setUTCDate(d+(requested-target.getUTCDay()+7)%7);
   }
-  if(target.toISOString().slice(0,7)!==today.slice(0,7))return null;
   const dateDay=days[target.getUTCDay()];
   if((relative||explicitDay!==undefined||week)&&namedDay&&namedDay!==dateDay)return null;
   const selectedDate=target.toISOString().slice(0,10);
   const closure=(relative||explicitDay!==undefined||week||namedDay&&!month)?timetableClosure(selectedDate):null;
-  return {...timetables.find(t=>t.endDate===published.end),selectedDate,closure,selectedDay:namedDay??(relative||explicitDay!==undefined?dateDay:
-    days.includes(suggestedDay)?suggestedDay:dateDay)};
+  if(closure)return {closure,selectedDate,selectedDay:dateDay};
+  if(selectedDate.slice(0,7)!==today.slice(0,7))return null;
+  const published=currentPublicMonth(now);
+  const timetable=published&&timetables.find(t=>t.endDate===published.end);
+  const selectedDay=namedDay??(relative||explicitDay!==undefined?dateDay:
+    days.includes(suggestedDay)?suggestedDay:dateDay);
+  if(!Array.isArray(timetable?.byDay?.[selectedDay]))return null;
+  return {...timetable,selectedDate,closure:null,selectedDay};
 }

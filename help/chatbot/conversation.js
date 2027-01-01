@@ -186,7 +186,7 @@ export function conversationTurn(question, previous={}, {rules=null,now=new Date
     (shortWeekday.test(q)||shortDate.test(q)||scheduleContinuation.test(q)||
       hasScheduleAnchor(q)||hasScheduleDate(q)&&/수업|시간|언제|몇\s*시|있어요|있나요/u.test(q));
   if(scheduleAsk.test(q)||scheduleFollow||previous.topic==='plan'&&shortDate.test(q)||
-    (hasScheduleAnchor(q)||/크리스마스|성탄절/u.test(q))&&/수업.{0,8}(?:있|하나요|해요|열)|영업|휴무|쉬나요|쉬어요|열어요|여나요/u.test(q)&&!rateAsk.test(q)&&!booking.test(q)){
+    hasScheduleAnchor(q)&&/수업.{0,8}(?:있|하나요|해요|열)|영업|휴무|쉬나요|쉬어요|열어요|여나요/u.test(q)&&!rateAsk.test(q)&&!booking.test(q)){
     const scheduleQuestion=scheduleFollow&&!hasScheduleDate(q)?previous.scheduleQuestion||q:q;
     const keepUnverified=scheduleFollow&&previous.scheduleUnavailable&&!hasScheduleAnchor(q);
     const scheduleDay=scheduleQuestion===previous.scheduleQuestion?previous.scheduleDay:null;

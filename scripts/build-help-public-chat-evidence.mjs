@@ -3,6 +3,12 @@ import {pathToFileURL} from 'node:url';
 import {publicMonths} from '../help/chatbot/content.js';
 import {timetables} from '../help/chatbot/timetable.js';
 
+export function timetableTimes(end){
+  const table=timetables.find(t=>t.endDate===end);
+  if(!table?.byDay)return [];
+  return Object.values(table.byDay).map(slots=>slots.map(([time])=>time));
+}
+
 export function buildPublicChatEvidence({check=false}={}){
   const out=new URL('../firebase/kangsain-functions/functions/src/memberInquiries/public-chat-evidence.generated.json',import.meta.url);
   const data=publicMonths.map(month=>({
@@ -14,7 +20,7 @@ export function buildPublicChatEvidence({check=false}={}){
       {kind,name,price,duration,perPerson,conditions}
     )),
     promotionNotice:month.promotionNotice,
-    times:Object.values(timetables.find(t=>t.endDate===month.end).byDay).map(slots=>slots.map(([time])=>time))
+    times:timetableTimes(month.end)
   }));
   const expected=JSON.stringify(data,null,2)+'\n';
   if(check){
